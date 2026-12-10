@@ -1,0 +1,275 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+@import '@fontsource/instrument-serif/400-italic.css';
+
+/* Dark first. Near-black canvas, warm ink, 1px lines. Colour means something:
+   orange is a person's checkpoint, coral is an agent at work, green is done. */
+@theme {
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+  --font-serif: 'Instrument Serif', Georgia, serif;
+
+  --color-bg: #111214;
+  --color-rail: #0c0d0e;
+  --color-panel: #191a1d;
+  --color-panel2: #212226;
+  --color-line: #2b2c31;
+  --color-dim: #3d3e44;
+  --color-ink: #edece7;
+  --color-muted: #a9a8a2;
+  --color-soft: #7f7e79;
+  --color-claude: #e08566;
+  --color-human: #f28b45;
+  --color-ok: #6dbf73;
+  --color-bad: #f2555a;
+  --color-warn: #e3aa4a;
+  --color-plan: #4fb6cc;
+  --color-run: #93a6ea;
+
+  --shadow-card: 0 0 0 1px var(--color-line), 0 1px 2px rgb(0 0 0 / 0.25);
+  --shadow-lift: 0 0 0 1px var(--color-dim), 0 12px 28px -12px rgb(0 0 0 / 0.6);
+  --ease-out-soft: cubic-bezier(0.23, 1, 0.32, 1);
+
+  --animate-pop: pop 0.45s var(--ease-out-soft) both;
+  --animate-breathe: breathe 1.8s ease-in-out infinite;
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+  @keyframes breathe {
+    50% {
+      opacity: 0.45;
+    }
+  }
+}
+
+/* The original board's look: white canvas, near-black ink. */
+.light {
+  color-scheme: light;
+  --color-bg: #fafafa;
+  --color-rail: #f3f3f2;
+  --color-panel: #ffffff;
+  --color-panel2: #f1f1f0;
+  --color-line: #e6e6e4;
+  --color-dim: #c3c3c9;
+  --color-ink: #0a0a0a;
+  --color-muted: #6b6b6b;
+  --color-soft: #9a9a9a;
+  --color-claude: #d97757;
+  --color-human: #e8590c;
+  --color-ok: #2f7d32;
+  --color-bad: #e5484d;
+  --color-warn: #b7791f;
+  --color-plan: #0e7490;
+  --color-run: #4a63c9;
+  --shadow-card:
+    0 0 0 1px rgb(0 0 0 / 0.06), 0 1px 2px -1px rgb(0 0 0 / 0.06), 0 2px 4px 0 rgb(0 0 0 / 0.04);
+  --shadow-lift: 0 0 0 1px rgb(0 0 0 / 0.08), 0 12px 28px -14px rgb(0 0 0 / 0.18);
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-dim) transparent;
+  }
+  body {
+    @apply bg-bg text-ink font-sans text-sm antialiased;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-dim) transparent;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  dialog {
+    @apply bg-panel text-ink shadow-lift m-auto rounded-xl p-0;
+    max-height: calc(100dvh - 32px);
+  }
+  dialog[open] {
+    animation: pop 0.3s var(--ease-out-soft);
+  }
+  dialog::backdrop {
+    background: color-mix(in srgb, var(--color-bg) 70%, transparent);
+    backdrop-filter: blur(6px);
+  }
+  code {
+    @apply bg-panel2 border-line rounded border px-1 py-px font-mono text-[0.86em];
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001s !important;
+      animation-iteration-count: 1 !important;
+      transition: none !important;
+    }
+  }
+}
+
+@layer components {
+  .btn {
+    @apply bg-panel text-ink shadow-card inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg px-3.5 text-sm font-medium whitespace-nowrap transition-[box-shadow,transform,filter,background-color] duration-200;
+  }
+  .btn:hover {
+    @apply shadow-lift;
+  }
+  .btn:active {
+    transform: scale(0.97);
+  }
+  .btn:disabled {
+    @apply pointer-events-none opacity-45;
+  }
+  .btn-pri {
+    @apply bg-ink text-bg shadow-none;
+  }
+  .btn-pri:hover {
+    @apply shadow-none;
+    filter: brightness(0.88);
+  }
+  .btn-sm {
+    @apply h-8 px-3 text-[13px];
+  }
+  .btn-danger {
+    @apply text-bad;
+  }
+  .btn-danger[data-armed='true'] {
+    @apply bg-bad text-white;
+  }
+  .btn-ghost {
+    @apply text-muted hover:bg-panel2 hover:text-ink inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] transition-colors;
+  }
+  .label {
+    @apply text-soft font-mono text-[11px];
+  }
+  .chip {
+    @apply bg-panel2 border-line text-muted hover:border-dim hover:text-ink inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 font-mono text-[11px] whitespace-nowrap transition-colors select-none;
+  }
+  .chip[aria-pressed='true'],
+  .chip:has(input:checked) {
+    @apply bg-ink text-bg border-ink;
+  }
+  .chip:has(input:focus-visible) {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+  .field {
+    @apply bg-panel2 text-ink placeholder:text-soft rounded-lg px-3 py-2 text-sm outline-none;
+    box-shadow: inset 0 0 0 1px var(--color-line);
+  }
+  .field:focus {
+    box-shadow: inset 0 0 0 1px var(--color-muted);
+  }
+  .panel {
+    @apply bg-panel shadow-card rounded-xl;
+  }
+  .th {
+    @apply text-soft border-line bg-panel2 border-b px-3 py-2.5 text-left font-mono text-[11px] font-normal whitespace-nowrap;
+  }
+  .td {
+    @apply border-line border-b px-3 py-2.5 align-middle;
+  }
+
+  /* Rendered Markdown */
+  .md {
+    @apply text-[14.5px] leading-relaxed;
+    overflow-wrap: anywhere;
+  }
+  .md > :first-child {
+    margin-top: 0;
+  }
+  .md > :last-child {
+    margin-bottom: 0;
+  }
+  .md h1,
+  .md h2,
+  .md h3,
+  .md h4 {
+    @apply mt-5 mb-1.5 text-[16px] leading-snug font-medium tracking-tight;
+  }
+  .md h1 {
+    @apply text-[19px];
+  }
+  .md p {
+    @apply my-2;
+  }
+  .md ul,
+  .md ol {
+    @apply my-1.5 pl-6;
+  }
+  .md ul {
+    list-style: disc;
+  }
+  .md ol {
+    list-style: decimal;
+  }
+  .md li {
+    @apply my-0.5;
+  }
+  .md li:has(> input[type='checkbox']) {
+    list-style: none;
+    margin-left: -1.25rem;
+  }
+  .md li > input[type='checkbox'] {
+    @apply mr-1.5 align-[-1px];
+  }
+  .md a {
+    @apply decoration-dim underline underline-offset-2;
+  }
+  .md a:hover {
+    @apply decoration-ink;
+  }
+  .md pre {
+    @apply bg-panel2 my-2 overflow-auto rounded-lg p-3 font-mono text-[12.5px] leading-normal;
+  }
+  .md pre code {
+    @apply border-0 bg-transparent p-0;
+  }
+  .md table {
+    @apply my-3 block w-full border-collapse overflow-x-auto text-[13px];
+  }
+  .md th,
+  .md td {
+    @apply border-line border px-2.5 py-1.5 text-left align-top;
+  }
+  .md th {
+    @apply bg-panel2 font-medium;
+  }
+  .md blockquote {
+    @apply border-dim text-muted my-2 border-l-2 pl-3;
+  }
+
+  /* Plan lines you can comment on */
+  .blk {
+    @apply relative -mx-1.5 cursor-pointer rounded-md px-1.5 transition-colors;
+  }
+  .blk:hover {
+    background: color-mix(in srgb, var(--color-claude) 8%, transparent);
+  }
+  .blk[data-has='true'] {
+    background: color-mix(in srgb, var(--color-claude) 13%, transparent);
+    box-shadow: inset 2px 0 0 var(--color-claude);
+  }
+  .blk[data-selected='true'] {
+    background: color-mix(in srgb, var(--color-claude) 22%, transparent);
+  }
+  .blk-btn {
+    @apply bg-panel text-claude shadow-card absolute top-0 -right-8 grid size-6.5 place-items-center rounded-md opacity-0 transition-opacity;
+  }
+  .blk:hover > .blk-btn,
+  .blk[data-selected='true'] > .blk-btn,
+  .blk-btn:focus-visible {
+    @apply opacity-100;
+  }
+}

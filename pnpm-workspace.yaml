@@ -1,0 +1,3 @@
+# Build scripts are blocked by default; esbuild ships its binary in a platform package.
+allowBuilds:
+  esbuild: false

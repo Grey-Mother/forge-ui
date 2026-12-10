@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "forge-ui",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["-y", "pnpm@11.29.0", "dev"],
+      "port": 5173
+    }
+  ]
+}

@@ -1,0 +1,470 @@
+{
+  "tickets": [
+    {
+      "id": "demo-001",
+      "num": 1,
+      "title": "Rate limit the public API per key",
+      "col": "review",
+      "part": "API",
+      "who": "Maya",
+      "prio": "high",
+      "order": 0,
+      "createdAt": 1789776800000,
+      "updatedAt": 1789992800000,
+      "risk": "R2",
+      "approved": true,
+      "plan": "## Repos\n[example/harbor-api](https://github.com/example/harbor-api)\n\n## Goal\nEvery public endpoint is rate limited per API key. A client over its limit gets `429` with a `Retry-After` header, and nothing else changes for clients under it.\n\n## Approach\nAdd a token-bucket middleware in front of the router, likely in `src/middleware/`. Buckets live in Redis so every replica shares them. Limits come from config, with a default and per-route overrides.\n\n## Design changes\n- API reference: document the `429` response and the `Retry-After` and `X-RateLimit-Remaining` headers.\n\n## Steps\n1. Add the limiter with an in-memory store behind a small store interface the Redis store also fits. Check: unit tests.\n2. Add the Redis store using one Lua script per take, so a take is atomic. Check: integration test against the dev stack.\n3. Mount the middleware and return `429` with `Retry-After`. Check: curl in a loop.\n4. Add per-route overrides to config and validate them at startup.\n5. Document the headers in the API reference.\n\n## Tests\n- Under the limit: requests pass and `X-RateLimit-Remaining` counts down.\n- Over the limit: `429`, with a `Retry-After` that matches the refill time.\n- Two replicas share one bucket.\n- Redis down: requests pass and a warning is logged once per minute.\n\n## Risks and open questions\n- **Redis outage:** fail open, so an outage never blocks traffic. Confirm with the team.\n- **Clock skew:** use Redis time, not the pod's.\n\n## Done when\n- [ ] A client over its limit gets `429` and `Retry-After`.\n- [ ] Limits are shared across replicas.\n- [ ] The API reference documents the headers.\n",
+      "planState": "ready",
+      "planAt": 1789892000000,
+      "planChecks": [
+        {
+          "name": "Cost estimator",
+          "pass": true,
+          "notes": "Total: ≈ $10-$20 one-time, plus none running\nSize: S\nAgent build: ≈ $3-$8\nPeople: ≈ 1-2 hours to review the PR\nRunning cost: none"
+        },
+        {
+          "name": "DoD & scope checker",
+          "pass": true,
+          "notes": "Every done criterion is covered by a step, a test and a checklist item. Nothing outside the ticket's scope."
+        }
+      ],
+      "pr": "https://github.com/example/harbor-api/pull/41",
+      "review": "Verdict: ready for a human. No blockers from any reviewer.\n\n**Review agent: ready for a human.** The PR follows the plan step by step and stays in scope. Nit: the limiter's config test checks only the happy path.\n\n**Security reviewer: PASS.** The API key is hashed before it is used as a bucket name, so keys never reach Redis in the clear.\n\n**Open, not fixed:** the `Retry-After` value rounds down, so a client that waits exactly that long can get one more `429`.",
+      "designUpdate": "# Design update (draft)\n\nDesigns change from this draft only after the PR merges.\n\n## [API reference](https://example.com/designs/api-reference)\n\n### Errors\nAdd a row:\n\n| Status | When | Headers |\n|---|---|---|\n| `429` | The API key is over its rate limit | `Retry-After`, `X-RateLimit-Remaining` |\n",
+      "refs": ["https://example.com/designs/api-reference"],
+      "desc": "Clients can hammer the API today. Limit every public endpoint per API key with a token bucket.\n\n**Done when**\n- A client over its limit gets `429` with `Retry-After`.\n- Limits are shared across replicas."
+    },
+    {
+      "id": "demo-002",
+      "num": 2,
+      "title": "Export the audit log as CSV",
+      "col": "review",
+      "part": "Web",
+      "who": "Jonas",
+      "prio": "medium",
+      "order": 1,
+      "createdAt": 1789766000000,
+      "updatedAt": 1789982000000,
+      "risk": "R1",
+      "approved": true,
+      "plan": "## Repos\n[example/harbor-web](https://github.com/example/harbor-web)\n[example/harbor-api](https://github.com/example/harbor-api)\n\n## Goal\nA person can export the current audit log view as CSV. The file has the same rows, filters and order as the screen.\n\n## Approach\nThe API streams the CSV from the same query the list uses, so the two can't drift. The web app adds an Export button that links to it with the current filters.\n\n## Design changes\nNone.\n\n## Steps\n1. Add `GET /v1/audit/export` that streams rows as CSV with the list's filters. Check: curl.\n2. Cap an export at 100,000 rows and say so in the last line of the file.\n3. Add the Export button next to the filters. Check: the download matches the screen.\n\n## Tests\n- The export matches the list for each filter.\n- Commas, quotes and newlines in a field are escaped.\n- An export over the cap ends with the notice line.\n\n## Risks and open questions\n- **Large exports:** streaming keeps memory flat, but a slow client holds a connection. Set a 60 second limit.\n\n## Done when\n- [ ] Export downloads a CSV that matches the filtered list.\n- [ ] Special characters survive a round trip through a spreadsheet.\n",
+      "planState": "ready",
+      "planAt": 1789856000000,
+      "planChecks": [
+        {
+          "name": "Cost estimator",
+          "pass": true,
+          "notes": "Total: ≈ $8-$15 one-time, plus none running\nSize: S\nAgent build: ≈ $3-$8\nPeople: ≈ 1-2 hours to review the PR\nRunning cost: none"
+        },
+        {
+          "name": "DoD & scope checker",
+          "pass": true,
+          "notes": "Every done criterion is covered by a step, a test and a checklist item. Nothing outside the ticket's scope."
+        }
+      ],
+      "pr": "https://github.com/example/harbor-web/pull/87",
+      "review": "Verdict: needs changes.\n\n**Review agent: needs changes.**\n- blocker: `src/export/csv.ts:41` builds a row with string concatenation, so a field containing a quote breaks the file. Use the escaping helper from step 2 of the plan.\n- should-fix: the export ignores the `actor` filter.\n- nit: the button has no loading state.\n\n**TypeScript reviewer: PASS.** Nothing high.",
+      "refs": ["https://www.figma.com/design/EXAMPLE/harbor-console"],
+      "retries": {
+        "build": 1
+      },
+      "desc": "Compliance asks for the audit log every quarter. Add an Export button that downloads the current view as CSV."
+    },
+    {
+      "id": "demo-003",
+      "num": 3,
+      "title": "Retry failed webhook deliveries",
+      "col": "plan",
+      "part": "API",
+      "who": "Maya",
+      "prio": "high",
+      "order": 0,
+      "createdAt": 1789780400000,
+      "updatedAt": 1789996400000,
+      "risk": "R2",
+      "plan": "## Repos\n[example/harbor-api](https://github.com/example/harbor-api)\n\n## Goal\nA failed webhook delivery is retried with backoff for up to 24 hours, and a person can see each attempt.\n\n## Approach\nDeliveries become rows in a `webhook_deliveries` table. A worker picks due rows with `FOR UPDATE SKIP LOCKED`, sends them, and schedules the next attempt on failure.\n\n## Steps\n1. Migration for `webhook_deliveries` (status, attempt, next_attempt_at, last_error).\n2. Worker loop with exponential backoff and jitter, capped at 1 hour between attempts.\n3. `GET /v1/webhooks/{id}/deliveries` lists attempts, newest first.\n4. Mark a delivery `dead` after 24 hours and count it in a metric.\n\n## Tests\n- A 500 from the receiver schedules a retry; a 200 marks it delivered.\n- Two workers never send the same delivery twice.\n- A delivery older than 24 hours is marked dead.\n\n## Risks and open questions\n- **Blocking: ordering.** Do receivers need deliveries in order per resource? The plan assumes not.\n\n## Done when\n- [ ] A failing endpoint is retried with growing gaps.\n- [ ] The deliveries list shows every attempt and its error.\n",
+      "planState": "ready",
+      "planAt": 1789996400000,
+      "planChecks": [
+        {
+          "name": "Cost estimator",
+          "pass": true,
+          "notes": "Total: ≈ $15-$30 one-time, plus none running\nSize: M\nAgent build: ≈ $3-$8\nPeople: ≈ 1-2 hours to review the PR\nRunning cost: none"
+        },
+        {
+          "name": "DoD & scope checker",
+          "pass": false,
+          "notes": "The ticket asks that a person can replay a dead delivery by hand. No step or test covers it."
+        }
+      ],
+      "refs": [
+        "https://example.com/designs/api-reference",
+        "https://example.com/designs/architecture"
+      ],
+      "desc": "A receiver that is down for a minute loses events for good. Retry failed deliveries with backoff for up to 24 hours, show each attempt, and let a person replay a dead delivery by hand."
+    },
+    {
+      "id": "demo-004",
+      "num": 4,
+      "title": "Runner: cancel a job that outlives its deadline",
+      "col": "plan",
+      "part": "Runner",
+      "who": "Priya",
+      "prio": "medium",
+      "order": 1,
+      "createdAt": 1789783280000,
+      "updatedAt": 1789999280000,
+      "risk": "R1",
+      "planState": "running",
+      "planAt": 1789999280000,
+      "refs": ["https://example.com/designs/architecture"],
+      "desc": "A stuck job holds a worker slot forever. Give every job a deadline and cancel it when the deadline passes."
+    },
+    {
+      "id": "demo-005",
+      "num": 5,
+      "title": "Console: show who changed a setting",
+      "col": "plan",
+      "part": "Web",
+      "who": "Theo",
+      "prio": "low",
+      "order": 2,
+      "createdAt": 1789755200000,
+      "updatedAt": 1789971200000,
+      "planState": "failed",
+      "planAt": 1789971200000,
+      "desc": "The settings page shows the current value only. Show who changed it last, and when."
+    },
+    {
+      "id": "demo-006",
+      "num": 6,
+      "title": "Runner: reuse warm workers between jobs",
+      "col": "doing",
+      "part": "Runner",
+      "who": "Priya",
+      "prio": "high",
+      "order": 0,
+      "createdAt": 1789782200000,
+      "updatedAt": 1789998200000,
+      "risk": "R2",
+      "approved": true,
+      "claude": true,
+      "planState": "ready",
+      "planAt": 1789928000000,
+      "planChecks": [
+        {
+          "name": "Cost estimator",
+          "pass": true,
+          "notes": "Total: ≈ $20-$40 one-time, plus none running\nSize: M\nAgent build: ≈ $3-$8\nPeople: ≈ 1-2 hours to review the PR\nRunning cost: none"
+        },
+        {
+          "name": "DoD & scope checker",
+          "pass": true,
+          "notes": "Every done criterion is covered by a step, a test and a checklist item. Nothing outside the ticket's scope."
+        }
+      ],
+      "plan": "## Repos\n[example/harbor-runner](https://github.com/example/harbor-runner)\n\n## Goal\nA job starts on a warm worker when one is free, so the median start time drops below one second.\n\n## Steps\n1. Keep a worker alive for 60 seconds after its job ends.\n2. Hand a queued job to a warm worker before starting a new one.\n3. Wipe the workspace between jobs.\n\n## Tests\n- A second job reuses the worker and sees an empty workspace.\n- An idle worker exits after 60 seconds.\n\n## Done when\n- [ ] Median start time is under one second in the load test.",
+      "desc": "Every job pays a 9 second cold start. Keep workers warm between jobs and reuse them."
+    },
+    {
+      "id": "demo-007",
+      "num": 7,
+      "title": "API: paginate the projects list",
+      "col": "doing",
+      "part": "API",
+      "who": "Jonas",
+      "prio": "medium",
+      "order": 1,
+      "createdAt": 1789773200000,
+      "updatedAt": 1789989200000,
+      "risk": "R0",
+      "approved": true,
+      "planState": "ready",
+      "planAt": 1789956800000,
+      "plan": "## Repos\n[example/harbor-api](https://github.com/example/harbor-api)\n\n## Goal\n`GET /v1/projects` returns pages of 25 with a total.\n\n## Steps\n1. Add `page` and `limit` to the query, validated in the contract.\n2. Return `{ metadata, data }`.\n\n## Done when\n- [ ] A page past the end returns an empty list and the same total.",
+      "desc": "The projects list returns everything. Page it like the tickets list."
+    },
+    {
+      "id": "demo-008",
+      "num": 8,
+      "title": "Infra: nightly database backups to object storage",
+      "col": "doing",
+      "part": "Infra",
+      "who": "Theo",
+      "prio": "high",
+      "order": 2,
+      "createdAt": 1789762400000,
+      "updatedAt": 1789978400000,
+      "risk": "R3",
+      "pr": "https://github.com/example/harbor-infra/pull/12",
+      "retries": {
+        "build": 1
+      },
+      "desc": "Backups run by hand today. Run them nightly, keep 30 days, and alert when one fails."
+    },
+    {
+      "id": "demo-009",
+      "num": 9,
+      "title": "Console: dark theme",
+      "col": "ready",
+      "part": "Web",
+      "who": "Jonas",
+      "prio": "low",
+      "order": 0,
+      "createdAt": 1789604000000,
+      "updatedAt": 1789820000000,
+      "refs": ["https://www.figma.com/design/EXAMPLE/harbor-console"],
+      "desc": "The console is light only. Add a dark theme that follows the system setting."
+    },
+    {
+      "id": "demo-010",
+      "num": 10,
+      "title": "API: idempotency keys on POST",
+      "col": "ready",
+      "part": "API",
+      "who": "",
+      "prio": "medium",
+      "order": 1,
+      "createdAt": 1789532000000,
+      "updatedAt": 1789748000000,
+      "risk": "R1",
+      "refs": ["https://example.com/designs/api-reference"],
+      "desc": "A client that retries a POST can create two resources. Accept an `Idempotency-Key` header and return the first response for a repeat."
+    },
+    {
+      "id": "demo-011",
+      "num": 11,
+      "title": "Runner: stream job logs while the job runs",
+      "col": "ready",
+      "part": "Runner",
+      "who": "Priya",
+      "prio": "medium",
+      "order": 2,
+      "createdAt": 1789460000000,
+      "updatedAt": 1789676000000,
+      "desc": "Logs appear only after a job ends. Stream them as they are written."
+    },
+    {
+      "id": "demo-012",
+      "num": 12,
+      "title": "Infra: alert when the job queue backs up",
+      "col": "ready",
+      "part": "Infra",
+      "who": "",
+      "prio": "",
+      "order": 3,
+      "createdAt": 1789424000000,
+      "updatedAt": 1789640000000,
+      "desc": "Nobody notices a stuck queue until a customer writes in. Alert when the oldest queued job is over five minutes old."
+    },
+    {
+      "id": "demo-013",
+      "num": 13,
+      "title": "API: project API keys",
+      "col": "done",
+      "part": "API",
+      "who": "Maya",
+      "prio": "high",
+      "order": 0,
+      "createdAt": 1789388000000,
+      "updatedAt": 1789604000000,
+      "risk": "R2",
+      "approved": true,
+      "pr": "https://github.com/example/harbor-api/pull/33",
+      "deployedAt": 1789611200000,
+      "refs": ["https://example.com/designs/api-reference"],
+      "designUpdate": "# Design update\n\n## [API reference](https://example.com/designs/api-reference)\n\n### Authentication\nKeys are scoped to one project and shown once, at creation.",
+      "designApplied": true,
+      "plan": "## Repos\n[example/harbor-api](https://github.com/example/harbor-api)\n\n## Goal\nA project can create, list and revoke API keys.\n\n## Steps\n1. Table and migration for hashed keys.\n2. Create, list and revoke endpoints.\n3. Authenticate requests by key.\n\n## Done when\n- [ ] A revoked key gets `401` within a minute.",
+      "planState": "ready",
+      "review": "Verdict: ready for a human. No blockers.\n\n**Security reviewer: PASS.** Keys are stored hashed and compared in constant time.",
+      "desc": "Projects share one account-wide key. Give each project its own keys."
+    },
+    {
+      "id": "demo-014",
+      "num": 14,
+      "title": "Console: project switcher",
+      "col": "done",
+      "part": "Web",
+      "who": "Jonas",
+      "prio": "medium",
+      "order": 1,
+      "createdAt": 1789244000000,
+      "updatedAt": 1789460000000,
+      "risk": "R0",
+      "pr": "https://github.com/example/harbor-web/pull/71",
+      "deployedAt": 1789463600000,
+      "desc": "Switching projects takes three clicks. Add a switcher to the top bar."
+    },
+    {
+      "id": "demo-015",
+      "num": 15,
+      "title": "Runner: one worker image for every job type",
+      "col": "done",
+      "part": "Runner",
+      "who": "Priya",
+      "prio": "",
+      "order": 2,
+      "createdAt": 1789064000000,
+      "updatedAt": 1789280000000,
+      "risk": "R1",
+      "pr": "https://github.com/example/harbor-runner/pull/9",
+      "deployedAt": 1789287200000,
+      "retries": {
+        "review": 1
+      },
+      "desc": "Three images drift apart. Build one image and pick the job type at start."
+    },
+    {
+      "id": "demo-016",
+      "num": 16,
+      "title": "Infra: CI for the runner repo",
+      "col": "done",
+      "part": "Infra",
+      "who": "Theo",
+      "prio": "low",
+      "order": 3,
+      "createdAt": 1788848000000,
+      "updatedAt": 1789064000000,
+      "pr": "https://github.com/example/harbor-infra/pull/4",
+      "desc": "Lint, type check and unit tests on every pull request."
+    }
+  ],
+  "designs": [
+    {
+      "id": "demo-d1",
+      "name": "API reference",
+      "url": "https://example.com/designs/api-reference",
+      "createdAt": 1788920000000
+    },
+    {
+      "id": "demo-d2",
+      "name": "Console screens",
+      "url": "https://www.figma.com/design/EXAMPLE/harbor-console",
+      "createdAt": 1788992000000
+    },
+    {
+      "id": "demo-d3",
+      "name": "Architecture",
+      "url": "https://example.com/designs/architecture",
+      "createdAt": 1788848000000
+    }
+  ],
+  "planComments": [
+    {
+      "id": "demo-c1",
+      "ticket": "demo-003",
+      "quote": "**Blocking: ordering.** Do receivers need deliveries in order per resource? The plan assumes not.",
+      "text": "They don't. Each event carries a sequence number, so receivers can reorder.",
+      "by": "Maya",
+      "at": 1789997120000,
+      "resolved": false
+    },
+    {
+      "id": "demo-c2",
+      "ticket": "demo-003",
+      "quote": "",
+      "text": "The replay-by-hand part of the ticket is missing. Add an endpoint for it.",
+      "by": "Jonas",
+      "at": 1789997840000,
+      "resolved": false
+    },
+    {
+      "id": "demo-c3",
+      "ticket": "demo-001",
+      "quote": "**Redis outage:** fail open, so an outage never blocks traffic. Confirm with the team.",
+      "text": "Confirmed: fail open.",
+      "by": "Theo",
+      "at": 1789899200000,
+      "resolved": true
+    }
+  ],
+  "agents": [],
+  "loopAgents": [
+    {
+      "id": "demo-a1",
+      "loop": "plan",
+      "name": "Cost estimator",
+      "on": true,
+      "order": 1,
+      "createdAt": 1788560000000,
+      "prompt": "Estimate what this plan costs to build, as rough low-high ranges in US dollars. Don't judge the plan.\n\nReply with a line \"Total: ≈ $X-$Y one-time\", then one line each for size, agent build, people and running cost. Always end with \"VERDICT: PASS\"."
+    },
+    {
+      "id": "demo-a2",
+      "loop": "plan",
+      "name": "DoD & scope checker",
+      "on": true,
+      "order": 2,
+      "createdAt": 1788563600000,
+      "prompt": "Check the plan against its ticket on two things only: every done criterion is covered by a step and a test, and no step does work the ticket didn't ask for.\n\nOne line per finding. End with \"VERDICT: PASS\" or \"VERDICT: CHANGES\"."
+    },
+    {
+      "id": "demo-a3",
+      "loop": "build",
+      "name": "Test gap analyzer",
+      "on": true,
+      "order": 1,
+      "createdAt": 1788567200000,
+      "prompt": "Check whether the diff's tests cover the behaviour it changes. List changed code paths with no test, most important first.\n\nEnd with \"VERDICT: PASS\" or \"VERDICT: CHANGES\"."
+    },
+    {
+      "id": "demo-a4",
+      "loop": "review",
+      "name": "Security reviewer",
+      "on": true,
+      "order": 1,
+      "createdAt": 1788570800000,
+      "prompt": "Review the PR for security problems: secrets, unvalidated input, injection, missing access checks, leaked internals.\n\nEach finding: file and line, severity, fix. End with \"VERDICT: PASS\" or \"VERDICT: CHANGES\"."
+    },
+    {
+      "id": "demo-a5",
+      "loop": "review",
+      "name": "Accessibility reviewer",
+      "on": false,
+      "order": 2,
+      "createdAt": 1788574400000,
+      "prompt": ""
+    }
+  ],
+  "parts": [
+    {
+      "id": "demo-p1",
+      "name": "API",
+      "color": "#d08748"
+    },
+    {
+      "id": "demo-p2",
+      "name": "Runner",
+      "color": "#3fb58f"
+    },
+    {
+      "id": "demo-p3",
+      "name": "Web",
+      "color": "#d9619a"
+    },
+    {
+      "id": "demo-p4",
+      "name": "Infra",
+      "color": "#5b8def"
+    }
+  ],
+  "people": [
+    {
+      "id": "demo-u1",
+      "name": "Maya"
+    },
+    {
+      "id": "demo-u2",
+      "name": "Jonas"
+    },
+    {
+      "id": "demo-u3",
+      "name": "Priya"
+    },
+    {
+      "id": "demo-u4",
+      "name": "Theo"
+    }
+  ]
+}

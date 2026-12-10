@@ -1,0 +1,59 @@
+import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { cx } from '../lib/format';
+import { Icon } from './ui';
+
+/** A modal on the native <dialog>: focus trap, Escape and the backdrop come from the platform. */
+export function Dialog({
+  title,
+  onClose,
+  className,
+  header,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  className?: string;
+  /** Extra controls in the title bar. */
+  header?: ReactNode;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+
+  return (
+    // The click handler only closes on the backdrop; keyboard users have Escape and the Close button.
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      onClose={onClose}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+      className={cx('w-[min(680px,94vw)]', className)}
+    >
+      <div className="flex max-h-[calc(100dvh-32px)] flex-col">
+        <div className="border-line flex items-center gap-3 border-b py-2 pr-2 pl-4">
+          <h2 id={titleId} className="label truncate">
+            {title}
+          </h2>
+          <div className="ml-auto flex items-center gap-2">
+            {header}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="text-soft hover:text-ink hover:bg-panel2 grid size-8 place-items-center rounded-lg"
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+        </div>
+        {children}
+      </div>
+    </dialog>
+  );
+}
