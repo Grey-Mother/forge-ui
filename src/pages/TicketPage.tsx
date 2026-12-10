@@ -223,6 +223,16 @@ export function Component() {
                 ),
               },
               {
+                what: 'Artifacts on a ticket',
+                needs: (
+                  <>
+                    Artifacts exist, but nothing links one to a ticket: a{' '}
+                    <code>ticket_artifacts</code> table and an <code>artifacts</code> field
+                    (GM-020).
+                  </>
+                ),
+              },
+              {
                 what: 'Plan comments',
                 needs: (
                   <>

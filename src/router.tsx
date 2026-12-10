@@ -1,9 +1,5 @@
-import { createBrowserRouter } from 'react-router';
+import { Navigate, createBrowserRouter } from 'react-router';
 import { AppShell, PageError, RouteError } from './components/AppShell';
-
-const gap = (name: 'Designs' | 'Artifacts' | 'Agents') => async () => ({
-  Component: (await import('./pages/GapPages'))[name],
-});
 
 // Each page is its own chunk.
 export const router = createBrowserRouter([
@@ -19,9 +15,10 @@ export const router = createBrowserRouter([
           { path: 'pipeline', lazy: () => import('./pages/PipelinePage') },
           { path: 'tickets', lazy: () => import('./pages/TicketsPage') },
           { path: 'tickets/:id', lazy: () => import('./pages/TicketPage') },
-          { path: 'designs', lazy: gap('Designs') },
-          { path: 'artifacts', lazy: gap('Artifacts') },
-          { path: 'agents', lazy: gap('Agents') },
+          // Designs are artifacts of type design.
+          { path: 'designs', element: <Navigate to="/artifacts?type=design" replace /> },
+          { path: 'artifacts', lazy: () => import('./pages/ArtifactsPage') },
+          { path: 'agents', lazy: () => import('./pages/AgentsPage') },
           { path: 'settings', lazy: () => import('./pages/SettingsPage') },
           { path: '*', element: <RouteError /> },
         ],

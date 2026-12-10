@@ -10,7 +10,6 @@ const NAV = [
   { to: '/', label: 'Board', icon: 'board' },
   { to: '/pipeline', label: 'Pipeline', icon: 'pipeline' },
   { to: '/tickets', label: 'Tickets', icon: 'list' },
-  { to: '/designs', label: 'Designs', icon: 'design' },
   { to: '/artifacts', label: 'Artifacts', icon: 'artifact' },
   { to: '/agents', label: 'Agents', icon: 'agent' },
   { to: '/settings', label: 'Settings', icon: 'settings' },

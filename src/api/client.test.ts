@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setPref } from '../lib/prefs';
-import { ApiError, createTicket, deleteTicket, getTicket, listTickets } from './index';
+import {
+  ApiError,
+  createArtifact,
+  createTicket,
+  deleteArtifact,
+  deleteTicket,
+  getTicket,
+  listArtifacts,
+  listTickets,
+} from './index';
 
 const fetchMock = vi.fn<typeof fetch>();
 const json = (body: unknown, status = 200) =>
@@ -125,4 +134,37 @@ it('says forge is unreachable when the request never gets there', async () => {
     status: 0,
     message: 'Forge is not reachable. Is it running?',
   });
+});
+
+it('asks for one page of artifacts, filtered and sorted by forge', async () => {
+  const page = { metadata: { limit: 25, page: 2, total: 30 }, data: [{ id: 'a1' }] };
+  fetchMock.mockImplementation(() => Promise.resolve(json(page)));
+  expect(await listArtifacts({ type: 'design', sort: 'modified', page: 2 })).toEqual(page);
+  expect(call().url).toBe('/api/v1/artifacts?sort=modified&page=2&limit=25&type=design');
+  await listArtifacts();
+  expect(call(1).url).toBe('/api/v1/artifacts?sort=-created&page=1&limit=25');
+});
+
+it('tells a new artifact (201) from a url forge already had (200)', async () => {
+  setPref('me', 'maya');
+  const body = { type: 'link' as const, name: 'Docs', url: 'https://example.com/docs' };
+  fetchMock.mockResolvedValueOnce(json({ id: 'a1', ...body }, 201));
+  expect(await createArtifact(body)).toEqual({ artifact: { id: 'a1', ...body }, existed: false });
+  expect(call().init.method).toBe('POST');
+  expect(JSON.parse(call().init.body as string)).toEqual(body);
+
+  fetchMock.mockResolvedValueOnce(json({ id: 'a1', ...body, name: 'The first name' }, 200));
+  expect(await createArtifact(body)).toMatchObject({
+    artifact: { name: 'The first name' },
+    existed: true,
+  });
+});
+
+it('deletes an artifact, and passes on a 404', async () => {
+  setPref('me', 'maya');
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  expect(await deleteArtifact('a1')).toBeUndefined();
+  expect(call().url).toBe('/api/v1/artifacts/a1');
+  fetchMock.mockResolvedValueOnce(json({ description: "Artifact 'a1' does not exist" }, 404));
+  await expect(deleteArtifact('a1')).rejects.toMatchObject({ status: 404 });
 });

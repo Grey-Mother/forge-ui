@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  useSuspenseQuery,
+} from '@tanstack/react-query';
 import { toast } from '../lib/toast';
 import * as api from './index';
 
@@ -44,6 +50,32 @@ export function useDeleteTicket() {
     mutationFn: api.deleteTicket,
     // Only the list: the deleted ticket's own page is about to close, and asking for it again is a 404.
     onSuccess: () => qc.invalidateQueries({ queryKey: ['tickets'], exact: true }),
+    onError: say,
+  });
+}
+
+/** One page of artifacts. The last page stays on screen while the next one loads. */
+export const useArtifacts = (query: api.ArtifactQuery) =>
+  useQuery({
+    queryKey: ['artifacts', query],
+    queryFn: () => api.listArtifacts(query),
+    placeholderData: keepPreviousData,
+  });
+
+export function useCreateArtifact() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.createArtifact,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['artifacts'] }),
+    onError: say,
+  });
+}
+
+export function useDeleteArtifact() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.deleteArtifact,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['artifacts'] }),
     onError: say,
   });
 }

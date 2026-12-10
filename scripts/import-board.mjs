@@ -1,5 +1,5 @@
 // Imports a Grey Mother board export into forge's Postgres, keeping each ticket's key and its
-// place on the board. Reads src/seed/board.local.json, or src/seed/demo.json when that is missing.
+// place on the board. The board's designs become artifacts of type `design`. Reads src/seed/board.local.json, or src/seed/demo.json when that is missing.
 //
 //   pnpm import:board             write to Postgres through `docker exec`
 //   pnpm import:board --dry-run   print the SQL instead
@@ -192,6 +192,27 @@ export function mapTicket(ticket, { number, now, prefix = 'GM', uuid = randomUUI
   };
 }
 
+/**
+ * A board design as a forge artifact of type `design`, or undefined when forge would refuse its
+ * url. Forge keeps artifact times as epoch ms, like tickets.
+ */
+export function mapDesign(design, { now, uuid = randomUUID }) {
+  const url = httpsOrS3(design.url);
+  if (!url) return undefined;
+  const created = Number(design.createdAt) || now;
+  return {
+    id: uuid(),
+    type: 'design',
+    name: (design.name?.trim() || url).slice(0, 300),
+    url,
+    user_id: (design.by ?? design.who ?? '').trim().toLowerCase() || 'import',
+    created,
+    modified: created,
+  };
+}
+const httpsOrS3 = (url) =>
+  typeof url === 'string' && url.length <= 512 && /^(https|http|s3):\/\/\S+$/.test(url) ? url : '';
+
 /** Every ticket mapped. Tickets without a number get the next ones, oldest first. */
 export function mapBoard(tickets, options) {
   let next = Math.max(0, ...tickets.map((t) => t.num ?? 0));
@@ -213,7 +234,7 @@ const literal = (v) => {
 const insert = (table, row) =>
   `INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.values(row).map(literal).join(', ')});`;
 
-export function toSql(mapped) {
+export function toSql(mapped, artifacts = []) {
   const max = Math.max(0, ...mapped.map((m) => Number(m.ticket.key.split('-')[1])));
   return [
     'BEGIN;',
@@ -224,6 +245,19 @@ export function toSql(mapped) {
       ...m.stations.map((r) => insert('stations', { reason: null, ...r })),
       ...m.gates.map((g) => insert('gates', g)),
     ]),
+    // Artifacts have no origin to delete by, so a re-run relies on the unique url. The block is
+    // skipped on a forge from before the artifacts table.
+    ...(artifacts.length
+      ? [
+          'DO $import$ BEGIN',
+          "IF to_regclass('artifacts') IS NOT NULL THEN",
+          ...artifacts.map((a) =>
+            insert('artifacts', a).replace(/;$/, ' ON CONFLICT (url) DO NOTHING;'),
+          ),
+          'END IF;',
+          'END $import$;',
+        ]
+      : []),
     // New tickets continue after the highest key, imported or not.
     `SELECT setval('tickets_key_seq', GREATEST(${max}, (SELECT COALESCE(MAX(split_part(key, '-', 2)::int), 0) FROM tickets), 1));`,
     'COMMIT;',
@@ -235,12 +269,14 @@ export function toSql(mapped) {
 function main() {
   const seed = (name) => fileURLToPath(new URL(`../src/seed/${name}`, import.meta.url));
   const file = [seed('board.local.json'), seed('demo.json')].find(existsSync);
-  const { tickets } = JSON.parse(readFileSync(file, 'utf8'));
+  const { tickets, designs = [] } = JSON.parse(readFileSync(file, 'utf8'));
+  const now = Date.now();
+  const artifacts = designs.map((d) => mapDesign(d, { now })).filter(Boolean);
   const mapped = mapBoard(tickets, {
-    now: Date.now(),
+    now,
     prefix: process.env.TICKET_KEY_PREFIX || 'GM',
   });
-  const sql = toSql(mapped);
+  const sql = toSql(mapped, artifacts);
   if (process.argv.includes('--dry-run')) return void process.stdout.write(`${sql}\n`);
 
   const {
@@ -273,6 +309,9 @@ function main() {
   console.log(`Imported ${mapped.length} tickets from ${file}`);
   console.log(`  station: ${count('station')}`);
   console.log(`  status:  ${count('status')}`);
+  console.log(
+    `  designs: ${artifacts.length} sent as design artifacts (a url forge already has is left as it is)`,
+  );
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main();

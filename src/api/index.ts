@@ -1,7 +1,17 @@
 // The Forge API client: every request the UI makes goes through `request`.
 // The browser calls /api on its own origin; Vite (dev) or nginx (container) proxies it to forge.
 import { getPref, toUserId } from '../lib/prefs';
-import type { CreateTicket, Health, Ticket, TicketSummary } from './types';
+import type {
+  Artifact,
+  ArtifactSort,
+  ArtifactType,
+  CreateArtifact,
+  CreateTicket,
+  Health,
+  Page,
+  Ticket,
+  TicketSummary,
+} from './types';
 
 export const API_BASE = '/api';
 const PAGE_SIZE = 50; // the contract's maximum
@@ -36,7 +46,7 @@ function describe(status: number, body: string) {
     : `Forge answered ${status}.`;
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function send<T>(path: string, init: RequestInit = {}): Promise<{ status: number; body: T }> {
   const user = toUserId(getPref('me'));
   // Every ticket request needs both headers. Reads work before you say who you are; writes do not.
   if (!user && init.method) throw new ApiError(0, 'Say who you are in Settings first.');
@@ -55,19 +65,17 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   if (!response.ok)
     throw new ApiError(response.status, describe(response.status, await response.text()));
-  return (response.status === 204 ? undefined : await response.json()) as T;
+  const body = (response.status === 204 ? undefined : await response.json()) as T;
+  return { status: response.status, body };
 }
 
-interface TicketList {
-  metadata: { limit: number; page: number; total: number };
-  data: TicketSummary[];
-}
+const request = async <T>(path: string, init?: RequestInit) => (await send<T>(path, init)).body;
 
 /** Every ticket, newest change first. The list comes in pages of 50, without the runs. */
 export async function listTickets(): Promise<TicketSummary[]> {
   const all: TicketSummary[] = [];
   for (let page = 1; ; page++) {
-    const { data, metadata } = await request<TicketList>(
+    const { data, metadata } = await request<Page<TicketSummary>>(
       `/v1/tickets?sort=-modified&limit=${PAGE_SIZE}&page=${page}`,
     );
     all.push(...data);
@@ -85,3 +93,39 @@ export const deleteTicket = (id: string) =>
   request<void>(`/v1/tickets/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
 export const getHealth = () => request<Health>('/health');
+
+// ---- artifacts ----
+
+export const ARTIFACT_PAGE_SIZE = 25;
+
+export interface ArtifactQuery {
+  type?: ArtifactType;
+  sort?: ArtifactSort;
+  page?: number;
+}
+
+/** One page of artifacts. Forge filters by type and sorts; there is no text search. */
+export function listArtifacts({ type, sort = '-created', page = 1 }: ArtifactQuery = {}) {
+  const query = new URLSearchParams({
+    sort,
+    page: String(page),
+    limit: String(ARTIFACT_PAGE_SIZE),
+  });
+  if (type) query.set('type', type);
+  return request<Page<Artifact>>(`/v1/artifacts?${query}`);
+}
+
+/**
+ * Saves a reference. A url forge already has is not saved again: forge answers with the artifact
+ * it has, unchanged, and `existed` is true.
+ */
+export async function createArtifact(artifact: CreateArtifact) {
+  const { status, body } = await send<Artifact>('/v1/artifacts', {
+    method: 'POST',
+    body: JSON.stringify(artifact),
+  });
+  return { artifact: body, existed: status === 200 };
+}
+
+export const deleteArtifact = (id: string) =>
+  request<void>(`/v1/artifacts/${encodeURIComponent(id)}`, { method: 'DELETE' });

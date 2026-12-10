@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dodOf, mapBoard, mapTicket, repositoriesOf, toSql } from './import-board.mjs';
+import { dodOf, mapBoard, mapDesign, mapTicket, repositoriesOf, toSql } from './import-board.mjs';
 
 const NOW = 1_800_000_000_000;
 let n = 0;
@@ -203,5 +203,52 @@ describe('mapBoard and toSql', () => {
     expect(sql).toContain("ARRAY['forge-backend']::text[]");
     expect(lines.filter((l) => l.startsWith('INSERT INTO stations'))).toHaveLength(2);
     expect(lines.filter((l) => l.startsWith('INSERT INTO gates'))).toHaveLength(1);
+  });
+});
+
+describe('designs', () => {
+  const design = {
+    id: 'd1',
+    name: 'API reference',
+    url: 'https://example.com/designs/api',
+    createdAt: '1000',
+  };
+  const uuid = () => 'a1';
+
+  it('become design artifacts, with times in epoch ms and import as the owner', () => {
+    expect(mapDesign(design, { now: NOW, uuid })).toEqual({
+      id: 'a1',
+      type: 'design',
+      name: 'API reference',
+      url: 'https://example.com/designs/api',
+      user_id: 'import',
+      created: 1000,
+      modified: 1000,
+    });
+  });
+
+  it('keep their creator when the board has one, and fall back to now and the url', () => {
+    expect(mapDesign({ url: design.url, by: 'Maya' }, { now: NOW, uuid })).toMatchObject({
+      name: design.url,
+      user_id: 'maya',
+      created: NOW,
+    });
+  });
+
+  it('are skipped when forge would refuse the url', () => {
+    expect(mapDesign({ ...design, url: 'ftp://example.com/x' }, { now: NOW })).toBeUndefined();
+    expect(
+      mapDesign({ ...design, url: `https://example.com/${'x'.repeat(512)}` }, { now: NOW }),
+    ).toBeUndefined();
+    expect(mapDesign({ ...design, url: undefined }, { now: NOW })).toBeUndefined();
+  });
+
+  it('are inserted once per url, and only where forge has an artifacts table', () => {
+    const sql = toSql([], [mapDesign(design, { now: NOW, uuid })]);
+    expect(sql).toContain("IF to_regclass('artifacts') IS NOT NULL THEN");
+    expect(sql).toContain(
+      "INSERT INTO artifacts (id, type, name, url, user_id, created, modified) VALUES ('a1', 'design', 'API reference', 'https://example.com/designs/api', 'import', 1000, 1000) ON CONFLICT (url) DO NOTHING;",
+    );
+    expect(toSql([])).not.toContain('artifacts');
   });
 });

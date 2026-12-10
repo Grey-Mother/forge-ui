@@ -8,7 +8,8 @@ The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API 
 - **Pipeline**: the factory floor. Every ticket by station (`intake → plan → build → review → deploy`).
 - **Tickets**: a filterable list, and a page per ticket with its description, done criteria, repositories, risk and runs.
 - **New ticket**: submits to forge, which starts the real pipeline at once. A ticket can be deleted from its page.
-- **Designs**, **Artifacts**, **Agents**: forge serves nothing for these yet. Each page names what forge has to add.
+- **Artifacts**: references to plans, designs, data sets and links, from forge's `/v1/artifacts`. Filter by type, sort, add and delete. Designs are the artifacts of type `design`.
+- **Agents**: forge serves nothing for these yet. The page names what forge has to add.
 - **Settings**: who you are (`X-User-Id`), the theme, and forge's health.
 
 ## Quick start
@@ -53,6 +54,7 @@ All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new U
 `pnpm import:board` writes tickets, runs and gates straight into forge's Postgres through `docker exec`, in one transaction. It is for a local forge only.
 
 - It reads `src/seed/board.local.json` (an export of a Grey Mother board, **gitignored**) or, when that is missing, the invented `src/seed/demo.json`.
+- The board's designs become artifacts of type `design`. A link forge already has is left as it is, and a forge without an artifacts table skips them.
 - Each ticket keeps its key (`GM-012`) and its place: Backlog is `intake`/`ready`, Plan is `plan` with an open `plan_approval` gate, Build is `build` with a running run, Review is `review` with an open `code_review` gate, Done is `deploy`/`done`.
 - Run it again at any time: it first deletes what it imported before (`origin = 'import'`). Tickets created in forge are left alone.
 - `pnpm import:board --dry-run` prints the SQL instead.
@@ -70,7 +72,7 @@ The UI names these where they would appear, and shows no stand-in data.
 | Plan text and review notes          | The run's `output`, `reason` and times on the station record                 |
 | Pull request links                  | A `pull_requests` table and field on the ticket                              |
 | Plan comments                       | A `plan_comments` table and endpoints                                        |
-| Designs and artifacts               | `/v1/artifacts`, and `artifacts` on the ticket                               |
+| Artifacts on a ticket               | A `ticket_artifacts` link and `artifacts` on the ticket (GM-020)             |
 | Agent prompts                       | A config table, `GET /v1/config`, `PUT /v1/config/agents/{station}`          |
 | Edit, assign and cancel a ticket    | `PATCH /v1/tickets/{id}` and a cancel action                                 |
 | Station tracks on the board         | `stations` in the list (it comes only with a single ticket)                  |
