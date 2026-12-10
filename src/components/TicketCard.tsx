@@ -1,11 +1,12 @@
 import { Link } from 'react-router';
 import type { TicketSummary } from '../api/types';
+import { isClosed } from '../lib/board';
 import { ago, cx } from '../lib/format';
-import { StationBar } from './StationTrack';
 import { Avatar, PriorityTag, RiskBadge, StatusBadge, Tag } from './ui';
 
 export function TicketCard({ ticket }: { ticket: TicketSummary }) {
-  const quiet = ticket.status === 'ready' || ticket.status === 'done';
+  // Where a ticket is shows in its column; only what needs attention gets a cue.
+  const cue = ticket.status === 'waiting' || isClosed(ticket);
   return (
     <Link
       to={`/tickets/${ticket.id}`}
@@ -34,25 +35,21 @@ export function TicketCard({ ticket }: { ticket: TicketSummary }) {
           {ticket.description}
         </p>
       )}
-      {!quiet && (
-        <div className="mt-2">
-          <StatusBadge status={ticket.status} />
-        </div>
-      )}
-      <div className="mt-2">
-        <StationBar ticket={ticket} />
-      </div>
       <div className="border-line mt-2.5 flex items-center justify-between gap-2 border-t pt-2">
         <span className="text-muted flex min-w-0 items-center gap-1.5 text-[12.5px]">
           <Avatar name={ticket.user_id} />
           <span className="truncate">{ticket.user_id}</span>
         </span>
-        <time
-          dateTime={ticket.modified}
-          className="text-soft shrink-0 font-mono text-[11px] whitespace-nowrap"
-        >
-          {ago(ticket.modified)}
-        </time>
+        {cue ? (
+          <StatusBadge status={ticket.status} />
+        ) : (
+          <time
+            dateTime={ticket.modified}
+            className="text-soft shrink-0 font-mono text-[11px] whitespace-nowrap"
+          >
+            {ago(ticket.modified)}
+          </time>
+        )}
       </div>
     </Link>
   );

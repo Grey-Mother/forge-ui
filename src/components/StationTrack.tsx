@@ -1,3 +1,4 @@
+import type { Station } from '../api/types';
 import { cx } from '../lib/format';
 import { STATION_LABEL, STEP_LABEL, stationSteps, type StepState } from '../lib/pipeline';
 
@@ -79,38 +80,59 @@ function StepNode({ state }: { state: StepState }) {
   );
 }
 
-/** The ticket's journey through the stations, with the state of each station's latest run. */
-export function StationTrack({ ticket }: { ticket: Tracked }) {
+/**
+ * The ticket's journey through the stations. Each station is a button: picking one shows its runs.
+ */
+export function StationTrack({
+  ticket,
+  selected,
+  onSelect,
+}: {
+  ticket: Tracked;
+  selected: Station;
+  onSelect: (station: Station) => void;
+}) {
   const steps = stationSteps(ticket);
   return (
-    <ol aria-label={`Stations. ${describe(ticket)}`} className="grid grid-cols-5">
+    <ol aria-label="Stations" className="grid @md:grid-cols-5">
       {steps.map(({ station, state, attempt }, i) => {
         const reached = state !== 'pending';
+        const on = station === selected;
         return (
-          <li key={station} className="relative flex flex-col items-center gap-2 text-center">
+          <li key={station} className="relative">
             {i > 0 && (
               <span
                 aria-hidden="true"
-                className="absolute top-4 right-1/2 h-0.5 w-full -translate-y-1/2"
+                className="absolute top-6 right-1/2 hidden h-0.5 w-full -translate-y-1/2 @md:block"
                 style={{
                   background: reached ? STEP_COLOR.succeeded : 'var(--color-line)',
                   opacity: reached ? 0.55 : 1,
                 }}
               />
             )}
-            <StepNode state={state} />
-            <div>
-              <div className={cx('text-[13px] font-medium', !reached && 'text-soft')}>
-                {STATION_LABEL[station]}
-              </div>
-              <div
-                className="font-mono text-[11px]"
-                style={{ color: reached ? STEP_COLOR[state] : 'var(--color-soft)' }}
-              >
-                {STEP_LABEL[state]}
-                {attempt > 1 && ` · attempt ${attempt}`}
-              </div>
-            </div>
+            <button
+              type="button"
+              aria-pressed={on}
+              onClick={() => onSelect(station)}
+              className={cx(
+                'relative flex w-full items-center gap-3 rounded-lg px-2 py-1.5 transition-colors @md:flex-col @md:gap-1.5 @md:px-1 @md:py-2 @md:text-center',
+                on ? 'bg-panel2' : 'hover:bg-panel2/60',
+              )}
+            >
+              <StepNode state={state} />
+              <span className="grid min-w-0 gap-0.5 text-left @md:gap-1.5 @md:text-center">
+                <span className={cx('text-[13px] font-medium', !reached && 'text-soft')}>
+                  {STATION_LABEL[station]}
+                </span>
+                <span
+                  className="font-mono text-[11px] leading-tight"
+                  style={{ color: reached ? STEP_COLOR[state] : 'var(--color-soft)' }}
+                >
+                  {STEP_LABEL[state]}
+                  {attempt > 1 && <span className="block">attempt {attempt}</span>}
+                </span>
+              </span>
+            </button>
           </li>
         );
       })}

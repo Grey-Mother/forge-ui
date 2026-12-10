@@ -141,3 +141,10 @@ it('says what is missing instead of sending a bad ticket', async () => {
   await user.click(screen.getByRole('button', { name: 'Submit ticket' }));
   expect(screen.getByRole('alert')).toHaveTextContent('Describe what to build.');
 });
+
+it('keeps cards lean: a cue only for what needs attention, and no station track', async () => {
+  renderBoard();
+  expect((await column('Plan')).getByText('Needs a person')).toBeInTheDocument();
+  expect((await column('Build')).queryByText('In progress')).not.toBeInTheDocument();
+  expect(screen.queryByRole('img', { name: /Intake:/ })).not.toBeInTheDocument();
+});
