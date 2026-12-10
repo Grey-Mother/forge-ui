@@ -1,0 +1,278 @@
+// Imports a Grey Mother board export into forge's Postgres, keeping each ticket's key and its
+// place on the board. Reads src/seed/board.local.json, or src/seed/demo.json when that is missing.
+//
+//   pnpm import:board             write to Postgres through `docker exec`
+//   pnpm import:board --dry-run   print the SQL instead
+//
+// Env: FORGE_PG_CONTAINER (postgres), FORGE_PG_USER (postgres), FORGE_PG_DB (forge),
+// TICKET_KEY_PREFIX (GM).
+// Run it again at any time: it first deletes the tickets it imported before (origin = 'import').
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const FALLBACK_REPO = 'Grey-Mother/forge';
+const FALLBACK_DOD = 'Imported from the Grey Mother board';
+const PRIORITIES = ['low', 'medium', 'high', 'critical'];
+
+const slug = (s) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+
+/** The body of the first `## heading` section whose title matches. */
+function section(markdown, title) {
+  const lines = (markdown ?? '').split('\n');
+  const start = lines.findIndex((l) => /^#{1,6}\s/.test(l) && title.test(l.replace(/^#+\s*/, '')));
+  if (start < 0) return '';
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => /^#{1,6}\s/.test(l));
+  return rest.slice(0, end < 0 ? undefined : end).join('\n');
+}
+
+/** owner/repo names: GitHub links, and "Repo: owner/repo" lines. First spelling wins. */
+export function repositoriesOf(ticket) {
+  const text = [ticket.desc, ticket.pr, section(ticket.plan, /^repos?\b/i)].join('\n');
+  const found = [
+    ...text.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)|\bRepos?:\s*([\w.-]+\/[\w.-]+)/gi),
+  ].map((m) => (m[1] ?? m[2]).replace(/\.git$|\.$/, ''));
+  const seen = new Set();
+  const repos = found.filter((r) => !seen.has(r.toLowerCase()) && seen.add(r.toLowerCase()));
+  return repos.length ? repos : [FALLBACK_REPO];
+}
+
+/** The plan's done criteria, one per bullet. */
+export function dodOf(ticket) {
+  const items = section(ticket.plan, /^(done\b|definition of done|acceptance)/i)
+    .split('\n')
+    .map((l) => l.match(/^\s*(?:[-*]|\d+\.)\s+(?:\[[ xX]\]\s*)?(.+)/)?.[1]?.trim())
+    .filter(Boolean);
+  return items.length ? items : [FALLBACK_DOD];
+}
+
+const pullRequest = (url) => {
+  const m = url?.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/);
+  return m && { repo: m[1], number: Number(m[2]), url };
+};
+
+/**
+ * One board ticket as forge rows: the ticket, its runs (`stations`) and its gates.
+ * `number` is the key's number; `now` is when the import runs.
+ */
+export function mapTicket(ticket, { number, now, prefix = 'GM', uuid = randomUUID }) {
+  const id = uuid();
+  const who = (ticket.who ?? '').trim();
+  const created = ticket.createdAt ?? now;
+  const modified = Math.max(ticket.updatedAt ?? created, created);
+  const repositories = repositoriesOf(ticket);
+  const pr = pullRequest(ticket.pr);
+  const hasPlan = !!ticket.plan?.trim();
+
+  // The agent's output document (agent: docs/output.md), which forge stores whole.
+  const run = (name, status, result, at = modified) => {
+    const runId = uuid();
+    const agent_type = name === 'build' ? 'code' : name;
+    return {
+      id: runId,
+      ticket_id: id,
+      name,
+      status,
+      attempt: 1,
+      output: result
+        ? { version: 1, run_id: runId, ticket_id: id, agent_type, status, error: null, result }
+        : null,
+      created: at,
+      modified: at,
+    };
+  };
+  const gate = (kind, status, at = modified) => ({
+    id: uuid(),
+    ticket_id: id,
+    kind,
+    status,
+    decided_by: status === 'open' ? null : who.toLowerCase() || 'import',
+    decided: status === 'open' ? null : at,
+    comment: null,
+    created: at,
+    modified: at,
+  });
+
+  const planRun = () =>
+    run(
+      'plan',
+      'succeeded',
+      {
+        title: ticket.title,
+        repos: repositories.map((repo) => ({ repo, access: 'write', base: null, changes: '' })),
+        plan_md: ticket.plan,
+      },
+      ticket.planAt ?? modified,
+    );
+  const buildRun = () =>
+    run('build', 'succeeded', {
+      pull_requests: pr ? [{ ...pr, state: 'open' }] : [],
+      unpublished: [],
+    });
+  // forge reads result.reviews[].verdict; the board's review notes go in the summary.
+  const reviewRun = () =>
+    run('review', 'succeeded', {
+      reviews: [{ ...pr, verdict: 'approve', summary: ticket.review ?? '' }],
+      missing: [],
+    });
+
+  let station = 'intake';
+  let status = 'ready';
+  const stations = [];
+  const gates = [];
+  switch (ticket.col) {
+    case 'plan':
+      station = 'plan';
+      if (hasPlan) {
+        status = 'waiting';
+        stations.push(planRun());
+        gates.push(gate('plan_approval', 'open', ticket.planAt ?? modified));
+      } else {
+        status = 'in_progress';
+        // Requested now, so forge's run timeout counts from the import.
+        stations.push(run('plan', 'requested', null, now));
+      }
+      break;
+    case 'doing':
+      station = 'build';
+      status = 'in_progress';
+      if (hasPlan) stations.push(planRun());
+      if (ticket.approved) gates.push(gate('plan_approval', 'approved'));
+      stations.push(run('build', 'running', null, now));
+      break;
+    case 'review':
+      station = 'review';
+      status = 'waiting';
+      if (hasPlan) stations.push(planRun());
+      stations.push(buildRun(), reviewRun());
+      gates.push(gate('code_review', 'open'));
+      break;
+    case 'done':
+      station = 'deploy';
+      status = 'done';
+      if (hasPlan) stations.push(planRun());
+      stations.push(buildRun(), reviewRun());
+      gates.push(gate('plan_approval', 'approved'), gate('code_review', 'approved'));
+      break;
+  }
+
+  return {
+    ticket: {
+      id,
+      key: `${prefix}-${String(number).padStart(3, '0')}`,
+      title: ticket.title.slice(0, 300),
+      description: ticket.desc?.trim() ? ticket.desc : ticket.title,
+      // The values forge's own create sets (tickets.model.ts).
+      type: 'triage',
+      status,
+      origin: 'import',
+      risk_level: null,
+      risk_reason: null,
+      repositories,
+      tags: ticket.part ? [slug(ticket.part)] : [],
+      priority: PRIORITIES.includes(ticket.prio) ? ticket.prio : null,
+      dod: dodOf(ticket),
+      project_id: null,
+      pipeline_id: uuid(),
+      user_id: who.toLowerCase() || 'unassigned',
+      station,
+      auto_approve: false,
+      config_version: 1,
+      created,
+      modified,
+    },
+    stations,
+    gates,
+  };
+}
+
+/** Every ticket mapped. Tickets without a number get the next ones, oldest first. */
+export function mapBoard(tickets, options) {
+  let next = Math.max(0, ...tickets.map((t) => t.num ?? 0));
+  return [...tickets]
+    .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
+    .map((t) => mapTicket(t, { ...options, number: t.num ?? ++next }));
+}
+
+// ---- SQL ----
+
+const text = (v) => `'${String(v).replaceAll('\0', '').replaceAll("'", "''")}'`;
+const literal = (v) => {
+  if (v === null || v === undefined) return 'NULL';
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (Array.isArray(v)) return `ARRAY[${v.map(text).join(', ')}]::text[]`;
+  if (typeof v === 'object') return `${text(JSON.stringify(v))}::jsonb`;
+  return text(v);
+};
+const insert = (table, row) =>
+  `INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.values(row).map(literal).join(', ')});`;
+
+export function toSql(mapped) {
+  const max = Math.max(0, ...mapped.map((m) => Number(m.ticket.key.split('-')[1])));
+  return [
+    'BEGIN;',
+    // Runs and gates go with their ticket (ON DELETE CASCADE).
+    "DELETE FROM tickets WHERE origin = 'import';",
+    ...mapped.flatMap((m) => [
+      insert('tickets', m.ticket),
+      ...m.stations.map((r) => insert('stations', { reason: null, ...r })),
+      ...m.gates.map((g) => insert('gates', g)),
+    ]),
+    // New tickets continue after the highest key, imported or not.
+    `SELECT setval('tickets_key_seq', GREATEST(${max}, (SELECT COALESCE(MAX(split_part(key, '-', 2)::int), 0) FROM tickets), 1));`,
+    'COMMIT;',
+  ].join('\n');
+}
+
+// ---- command line ----
+
+function main() {
+  const seed = (name) => fileURLToPath(new URL(`../src/seed/${name}`, import.meta.url));
+  const file = [seed('board.local.json'), seed('demo.json')].find(existsSync);
+  const { tickets } = JSON.parse(readFileSync(file, 'utf8'));
+  const mapped = mapBoard(tickets, {
+    now: Date.now(),
+    prefix: process.env.TICKET_KEY_PREFIX || 'GM',
+  });
+  const sql = toSql(mapped);
+  if (process.argv.includes('--dry-run')) return void process.stdout.write(`${sql}\n`);
+
+  const {
+    FORGE_PG_CONTAINER = 'postgres',
+    FORGE_PG_USER = 'postgres',
+    FORGE_PG_DB = 'forge',
+  } = process.env;
+  const psql = [
+    'exec',
+    '-i',
+    FORGE_PG_CONTAINER,
+    'psql',
+    '-q',
+    '-U',
+    FORGE_PG_USER,
+    '-d',
+    FORGE_PG_DB,
+    '-v',
+    'ON_ERROR_STOP=1',
+  ];
+  const done = spawnSync('docker', psql, { input: sql, stdio: ['pipe', 'ignore', 'inherit'] });
+  if (done.error || done.status !== 0) {
+    console.error(done.error?.message ?? `psql exited with ${done.status}; nothing was imported.`);
+    process.exit(1);
+  }
+  const count = (key) =>
+    Object.entries(Object.groupBy(mapped, (m) => m.ticket[key]))
+      .map(([k, v]) => `${k} ${v.length}`)
+      .join(', ');
+  console.log(`Imported ${mapped.length} tickets from ${file}`);
+  console.log(`  station: ${count('station')}`);
+  console.log(`  status:  ${count('status')}`);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) main();

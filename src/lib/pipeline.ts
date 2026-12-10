@@ -1,92 +1,60 @@
-import type {
-  ColumnId,
-  Station,
-  StationRecord,
-  StoredTicket,
-  Ticket,
-  TicketStatus,
-} from '../api/types';
+import type { RunStatus, Station, StationRecord, TicketStatus, TicketSummary } from '../api/types';
 import { STATIONS } from '../api/types';
 
-/** The board column a station's work shows up in. */
-export const COLUMN_STATION: Record<ColumnId, Station> = {
-  ready: 'intake',
-  plan: 'plan',
-  doing: 'build',
-  review: 'review',
-  done: 'deploy',
+export type StepState = 'pending' | 'skipped' | 'waiting' | 'cancelled' | RunStatus;
+
+export interface Step {
+  station: Station;
+  state: StepState;
+  attempt: number;
+}
+
+// The list returns tickets without their runs, so there the current station's state is read
+// from the ticket's status alone. `requested` and `running` cannot be told apart that way.
+const FROM_STATUS: Record<TicketStatus, StepState> = {
+  ready: 'pending',
+  in_progress: 'running',
+  waiting: 'waiting',
+  done: 'succeeded',
+  cancelled: 'cancelled',
+  failed: 'failed',
+  rolled_back: 'failed',
 };
 
-// ponytail: until the Forge API owns the pipeline, a ticket's station, status and runs are
-// worked out from its board fields. Delete this file's use in src/api when the API returns them.
-function currentRun(t: StoredTicket): { status: StationRecord['status']; ticket: TicketStatus } {
-  switch (t.col) {
-    case 'ready':
-      return { status: 'succeeded', ticket: 'ready' };
-    case 'plan':
-      if (t.planState === 'failed') return { status: 'failed', ticket: 'waiting' };
-      if (t.planState === 'running') return { status: 'running', ticket: 'in_progress' };
-      // A drafted plan waits for a person to approve it.
-      return t.plan
-        ? { status: 'succeeded', ticket: 'waiting' }
-        : { status: 'requested', ticket: 'in_progress' };
-    case 'doing':
-      return t.claude || t.pr
-        ? { status: 'running', ticket: 'in_progress' }
-        : { status: 'requested', ticket: 'in_progress' };
-    case 'review':
-      // Review notes are in: a person decides. Otherwise the review agents are still reading.
-      return t.review
-        ? { status: 'succeeded', ticket: 'waiting' }
-        : { status: 'running', ticket: 'in_progress' };
-    case 'done':
-      return { status: 'succeeded', ticket: 'done' };
-  }
-}
-
-export function withPipeline(t: StoredTicket): Ticket {
-  const station = COLUMN_STATION[t.col];
-  const at = STATIONS.indexOf(station);
-  const current = currentRun(t);
-  const stations: StationRecord[] = [];
-  // Intake runs no agent, so it has no run records.
-  for (const name of STATIONS.slice(1, at + 1)) {
-    // A ticket built without a plan skipped the plan station (R0 in the API).
-    if (name === 'plan' && t.col !== 'plan' && !t.plan) continue;
-    const retries = t.retries?.[name] ?? 0;
-    for (let attempt = 1; attempt <= retries; attempt++)
-      stations.push({ id: `${t.id}-${name}-${attempt}`, name, status: 'failed', attempt });
-    stations.push({
-      id: `${t.id}-${name}-${retries + 1}`,
-      name,
-      status: name === station ? current.status : 'succeeded',
-      attempt: retries + 1,
-    });
-  }
-  return { ...t, station, status: current.ticket, stations };
-}
-
-export type StepState = 'pending' | 'skipped' | 'waiting' | StationRecord['status'];
-
-/** How each of the five stations looks for a ticket: the state of its latest run. */
-export function stationSteps(t: Ticket): { station: Station; state: StepState; attempt: number }[] {
-  const at = STATIONS.indexOf(t.station);
+/**
+ * How each of the five stations looks for a ticket. With the ticket's runs (`stations`, from
+ * GET /v1/tickets/{id}) each station shows its latest run; without them, a best reading of the
+ * ticket's station and status.
+ */
+export function stationSteps(
+  t: Pick<TicketSummary, 'station' | 'status'> & { stations?: StationRecord[] },
+): Step[] {
+  const at = t.status === 'done' ? STATIONS.length - 1 : STATIONS.indexOf(t.station);
   return STATIONS.map((station, i) => {
-    const run = t.stations.findLast((r) => r.name === station);
+    const run = t.stations?.findLast((r) => r.name === station);
+    const attempt = run?.attempt ?? 1;
+    // Intake and deploy run no agent, so they never have a run of their own.
+    const agentless = station === 'intake' || station === 'deploy';
     let state: StepState;
     if (i > at) state = 'pending';
-    else if (station === 'intake') state = 'succeeded';
-    else if (!run) state = 'skipped';
-    else if (i === at && t.status === 'waiting' && run.status === 'succeeded') state = 'waiting';
+    else if (i < at || t.status === 'done')
+      state = t.stations && !run && !agentless ? 'skipped' : 'succeeded';
+    else if (station === 'intake' && t.status === 'ready') state = 'succeeded';
+    else if (!run || t.status !== 'in_progress') state = FROM_STATUS[t.status];
     else state = run.status;
-    return { station, state, attempt: run?.attempt ?? 1 };
+    return { station, state, attempt };
   });
 }
+
+/** The step of the station the ticket is at now. */
+export const currentStep = (t: Parameters<typeof stationSteps>[0]) =>
+  stationSteps(t)[t.status === 'done' ? STATIONS.length - 1 : STATIONS.indexOf(t.station)]!;
 
 export const STEP_LABEL: Record<StepState, string> = {
   pending: 'not started',
   skipped: 'skipped',
-  waiting: 'waiting for a person',
+  waiting: 'needs a person',
+  cancelled: 'cancelled',
   requested: 'queued',
   running: 'agent working',
   succeeded: 'done',
@@ -97,7 +65,7 @@ export const STEP_LABEL: Record<StepState, string> = {
 export const STATUS_LABEL: Record<TicketStatus, string> = {
   ready: 'Ready',
   in_progress: 'In progress',
-  waiting: 'Needs you',
+  waiting: 'Needs a person',
   done: 'Done',
   cancelled: 'Cancelled',
   failed: 'Failed',

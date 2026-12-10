@@ -1,98 +1,87 @@
-// All data access goes through this module. Today it is an in-memory store persisted to
-// localStorage; moving to the Forge API (config.apiBaseUrl) means rewriting these functions only.
-import { nextTicketNumber } from '../lib/board';
-import { withPipeline } from '../lib/pipeline';
-import { loadSeed, type SeedName } from './seed';
-import type { CollectionName, Collections, Database, StoredTicket } from './types';
+// The Forge API client: every request the UI makes goes through `request`.
+// The browser calls /api on its own origin; Vite (dev) or nginx (container) proxies it to forge.
+import { getPref, toUserId } from '../lib/prefs';
+import type { CreateTicket, Health, Ticket, TicketSummary } from './types';
 
-export type Doc<K extends CollectionName> = Database[K][number];
+export const API_BASE = '/api';
+const PAGE_SIZE = 50; // the contract's maximum
 
-const STORAGE_KEY = 'forge-ui:db:v1';
-
-let seedName: SeedName | undefined;
-let loading: Promise<Database> | undefined;
-
-async function seed(): Promise<Database> {
-  const { name, db } = await loadSeed();
-  seedName = name;
-  return db;
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
-function load(): Promise<Database> {
-  loading ??= (async () => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) return JSON.parse(saved) as Database;
-    } catch {
-      // Unreadable or blocked storage: start from the seed.
-    }
-    return seed();
-  })();
-  return loading;
-}
-
-function persist(db: Database) {
+/** Forge answers `{ description }`; for a validation error the description is a JSON list. */
+function describe(status: number, body: string) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    const { description } = JSON.parse(body) as { description?: unknown };
+    if (typeof description === 'string') {
+      try {
+        const list: unknown = JSON.parse(description);
+        if (Array.isArray(list)) return list.join('; ');
+      } catch {
+        // Plain text.
+      }
+      return description;
+    }
   } catch {
-    // ponytail: a full or blocked localStorage keeps the change in memory only; the API replaces this.
+    // Not JSON: a proxy's error page.
+  }
+  return status >= 502 && status <= 504
+    ? 'Forge is not reachable. Is it running?'
+    : `Forge answered ${status}.`;
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const user = toUserId(getPref('me'));
+  // Every ticket request needs both headers. Reads work before you say who you are; writes do not.
+  if (!user && init.method) throw new ApiError(0, 'Say who you are in Settings first.');
+  let response: Response;
+  try {
+    response = await fetch(API_BASE + path, {
+      ...init,
+      headers: {
+        'X-Request-Id': crypto.randomUUID(),
+        'X-User-Id': user || 'anonymous',
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+    });
+  } catch {
+    throw new ApiError(0, 'Forge is not reachable. Is it running?');
+  }
+  if (!response.ok)
+    throw new ApiError(response.status, describe(response.status, await response.text()));
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+interface TicketList {
+  metadata: { limit: number; page: number; total: number };
+  data: TicketSummary[];
+}
+
+/** Every ticket, newest change first. The list comes in pages of 50, without the runs. */
+export async function listTickets(): Promise<TicketSummary[]> {
+  const all: TicketSummary[] = [];
+  for (let page = 1; ; page++) {
+    const { data, metadata } = await request<TicketList>(
+      `/v1/tickets?sort=-modified&limit=${PAGE_SIZE}&page=${page}`,
+    );
+    all.push(...data);
+    if (!data.length || all.length >= metadata.total) return all;
   }
 }
 
-const rows = <K extends CollectionName>(db: Database, name: K) => db[name] as Doc<K>[];
+export const getTicket = (id: string) => request<Ticket>(`/v1/tickets/${encodeURIComponent(id)}`);
 
-export async function list<K extends CollectionName>(name: K): Promise<Collections[K][]> {
-  const db = await load();
-  const out = name === 'tickets' ? db.tickets.map(withPipeline) : db[name];
-  return structuredClone(out) as Collections[K][];
-}
+/** Submits a ticket. Forge starts its pipeline at once. */
+export const createTicket = (ticket: CreateTicket) =>
+  request<Ticket>('/v1/tickets', { method: 'POST', body: JSON.stringify(ticket) });
 
-/** Create the document, or replace the one with the same id. */
-export async function save<K extends CollectionName>(name: K, doc: Doc<K>): Promise<void> {
-  const db = await load();
-  const all = rows(db, name);
-  const i = all.findIndex((d) => d.id === doc.id);
-  if (i >= 0) all[i] = doc;
-  else {
-    // ponytail: the next number comes from the stored tickets; the API will use a sequence.
-    if (name === 'tickets') (doc as StoredTicket).num ??= nextTicketNumber(db.tickets);
-    all.push(doc);
-  }
-  persist(db);
-}
+export const deleteTicket = (id: string) =>
+  request<void>(`/v1/tickets/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
-export async function update<K extends CollectionName>(
-  name: K,
-  id: string,
-  patch: Partial<Doc<K>>,
-): Promise<void> {
-  const db = await load();
-  const doc = rows(db, name).find((d) => d.id === id);
-  if (!doc) throw new Error(`${name}/${id} not found`);
-  Object.assign(doc, patch);
-  persist(db);
-}
-
-export async function remove<K extends CollectionName>(name: K, id: string): Promise<void> {
-  const db = await load();
-  db[name] = rows(db, name).filter((d) => d.id !== id) as Database[K];
-  // A ticket's plan comments go with it.
-  if (name === 'tickets') db.planComments = db.planComments.filter((c) => c.ticket !== id);
-  persist(db);
-}
-
-/** Throw away local changes and start again from the seed. */
-export async function resetData(): Promise<void> {
-  loading = seed();
-  persist(await loading);
-}
-
-export async function exportData(): Promise<Database> {
-  return structuredClone(await load());
-}
-
-/** Which seed a reset restores: a local board snapshot, or the demo data. */
-export async function seedInfo(): Promise<SeedName> {
-  if (!seedName) seedName = (await loadSeed()).name;
-  return seedName;
-}
+export const getHealth = () => request<Health>('/health');

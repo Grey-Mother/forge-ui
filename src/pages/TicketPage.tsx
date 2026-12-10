@@ -1,260 +1,248 @@
-import type { ReactNode } from 'react';
-import { Link, useParams } from 'react-router';
-import { useList } from '../api/queries';
+import { useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { useDeleteTicket, useTicket } from '../api/queries';
 import { Markdown } from '../components/Markdown';
-import { STEP_COLOR, StationTrack } from '../components/StationTrack';
-import { useTicketDialogs } from '../components/useTicketDialogs';
-import {
-  Avatar,
-  Empty,
-  Icon,
-  PartTag,
-  PriorityTag,
-  RiskBadge,
-  StatusBadge,
-} from '../components/ui';
-import {
-  columnName,
-  httpsUrl,
-  planCost,
-  prNumber,
-  refLabel,
-  refsOf,
-  ticketKey,
-  urlPath,
-} from '../lib/board';
-import { ago, plural } from '../lib/format';
-import { STATION_LABEL, STEP_LABEL } from '../lib/pipeline';
+import { NotInForge } from '../components/NotInForge';
+import { StationTrack } from '../components/StationTrack';
+import { Avatar, PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
+import { STATION_LABEL } from '../lib/pipeline';
+import { toast } from '../lib/toast';
+import type { RunStatus } from '../api/types';
 
-function Section({
-  id,
-  title,
-  action,
-  children,
-}: {
-  id?: string;
-  title: string;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
+const RUN_COLOR: Record<RunStatus, string> = {
+  requested: 'var(--color-claude)',
+  running: 'var(--color-claude)',
+  succeeded: 'var(--color-ok)',
+  incomplete: 'var(--color-warn)',
+  failed: 'var(--color-bad)',
+};
+const date = (iso: string) => new Date(iso).toLocaleString();
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <section id={id} aria-label={title} className="panel scroll-mt-4">
-      <header className="border-line flex min-h-11 items-center justify-between gap-2 border-b px-4 py-1.5">
-        <h2 className="label">{title}</h2>
-        {action}
-      </header>
-      <div className="p-4">{children}</div>
-    </section>
+    <div className="grid grid-cols-[110px_minmax(0,1fr)] items-baseline gap-3">
+      <dt className="label">{label}</dt>
+      <dd className="min-w-0 text-[13px] [overflow-wrap:anywhere]">{children}</dd>
+    </div>
   );
 }
 
 export function Component() {
-  const { id } = useParams();
-  const tickets = useList('tickets');
-  const designs = useList('designs');
-  const parts = useList('parts');
-  const comments = useList('planComments');
-  const { openTicket, openPlan, dialogs } = useTicketDialogs();
-  const ticket = tickets.find((t) => t.id === id);
+  const { id = '' } = useParams();
+  const ticket = useTicket(id);
+  const remove = useDeleteTicket();
+  const navigate = useNavigate();
+  const [armed, setArmed] = useState(false);
 
-  if (!ticket)
-    return (
-      <div className="grid gap-3 p-6">
-        <Empty>This ticket does not exist. It may have been deleted.</Empty>
-        <Link to="/tickets" className="btn mx-auto">
-          All tickets
-        </Link>
-      </div>
-    );
-
-  const key = ticketKey(ticket);
-  const pr = httpsUrl(ticket.pr);
-  const refs = refsOf(ticket);
-  const open = comments.filter((c) => c.ticket === ticket.id && !c.resolved).length;
-  const cost = planCost(ticket);
-  const facts: [string, ReactNode][] = [
-    ['status', <StatusBadge key="s" status={ticket.status} />],
-    ['station', STATION_LABEL[ticket.station]],
-    ['board column', columnName(ticket.col)],
-    ['risk', <RiskBadge key="r" risk={ticket.risk} />],
-    ['priority', ticket.prio ? <PriorityTag key="p" prio={ticket.prio} /> : '—'],
-    [
-      'owner',
-      <span key="o" className="inline-flex items-center gap-1.5">
-        <Avatar name={ticket.who} size={18} />
-        {ticket.who || 'Unassigned'}
-        {ticket.claude && ticket.col === 'doing' && (
-          <span className="text-claude">with Claude</span>
-        )}
-      </span>,
-    ],
-    [
-      'part',
-      <PartTag
-        key="pt"
-        name={ticket.part}
-        color={parts.find((p) => p.name === ticket.part)?.color}
-      />,
-    ],
-    ['created', new Date(ticket.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' })],
-    ['updated', ago(ticket.updatedAt)],
-    ...(cost ? ([['estimated build', `≈ ${cost}`]] as [string, ReactNode][]) : []),
-  ];
+  const onDelete = () => {
+    if (!armed) return setArmed(true);
+    remove.mutate(ticket.id, {
+      onSuccess: () => {
+        toast(`${ticket.key} deleted.`);
+        void navigate('/');
+      },
+    });
+  };
 
   return (
-    <>
-      <header className="px-6 pt-6 pb-4">
-        <nav aria-label="Breadcrumb" className="label mb-2 flex gap-1.5">
+    <div className="grid gap-4 px-6 pt-6 pb-10">
+      <header className="grid gap-2">
+        <nav aria-label="Breadcrumb" className="label">
           <Link to="/tickets" className="hover:text-ink">
             Tickets
-          </Link>
-          <span>/</span>
-          <span className="text-ink">{key || 'ticket'}</span>
+          </Link>{' '}
+          / <span className="text-ink font-medium">{ticket.key}</span>
         </nav>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <h1 className="max-w-[60ch] text-[22px] leading-tight font-medium tracking-tight text-balance">
-            {ticket.title}
-          </h1>
-          <div className="flex flex-wrap gap-2">
-            {pr && (
-              <a href={pr} target="_blank" rel="noopener noreferrer" className="btn">
-                PR{prNumber(pr) ? ` #${prNumber(pr)}` : ''}
-                <Icon name="arrow" size={12} />
-              </a>
-            )}
-            {(ticket.plan || ticket.col === 'plan') && (
-              <button type="button" className="btn" onClick={() => openPlan(ticket.id)}>
-                <Icon name="comment" />
-                {ticket.col === 'plan' && ticket.plan ? 'Review plan' : 'Plan & comments'}
-                {open > 0 && <span className="text-claude font-mono text-[11px]">{open}</span>}
-              </button>
-            )}
-            <button type="button" className="btn btn-pri" onClick={() => openTicket({ ticket })}>
-              Edit
-            </button>
-          </div>
+        <h1 className="text-[22px] leading-tight font-medium tracking-tight text-balance">
+          {ticket.title}
+        </h1>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <StatusBadge status={ticket.status} />
+          <span className="label">at {STATION_LABEL[ticket.station].toLowerCase()}</span>
+          <PriorityTag prio={ticket.priority} />
+          {ticket.tags.map((tag) => (
+            <Tag key={tag} name={tag} />
+          ))}
+          <button
+            type="button"
+            data-armed={armed}
+            disabled={remove.isPending}
+            onClick={onDelete}
+            onBlur={() => setArmed(false)}
+            className="btn btn-sm btn-danger ml-auto"
+          >
+            {armed ? 'Click again to delete for good' : 'Delete'}
+          </button>
         </div>
       </header>
 
-      <div className="grid gap-4 px-6 pb-10">
-        <section aria-label="Pipeline" className="panel px-4 pt-6 pb-5">
-          <StationTrack ticket={ticket} />
+      <section aria-label="Stations" className="panel px-4 py-5">
+        <StationTrack ticket={ticket} />
+      </section>
+
+      {ticket.status === 'waiting' && (
+        <section
+          aria-label="Needs a person"
+          className="border-human/40 bg-human/8 rounded-xl border px-4 py-3 text-[13px]"
+        >
+          <h2 className="text-human font-medium">This ticket needs a person</h2>
+          <p className="text-muted mt-1 max-w-[80ch]">
+            Forge is waiting at {ticket.station}: for a decision on its{' '}
+            {ticket.station === 'plan' ? 'plan' : 'pull request'}, or because its runs failed. It
+            cannot say which yet, and the decision cannot be made here: the gate endpoints are not
+            built (see below).
+          </p>
         </section>
+      )}
 
-        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
-          <div className="grid gap-4">
-            <Section title="description">
-              {ticket.desc ? (
-                <Markdown>{ticket.desc}</Markdown>
-              ) : (
-                <span className="label">No description.</span>
-              )}
-            </Section>
-            {ticket.plan && (
-              <Section
-                id="plan"
-                title={`plan${ticket.approved ? ' · approved' : ''}${open ? ` · ${plural(open, 'open comment')}` : ''}`}
-                action={
-                  <button type="button" className="btn-ghost" onClick={() => openPlan(ticket.id)}>
-                    Comment on it
-                  </button>
-                }
-              >
-                <Markdown>{ticket.plan}</Markdown>
-              </Section>
-            )}
-            {ticket.review && (
-              <Section id="review" title="review agent notes">
-                <Markdown>{ticket.review}</Markdown>
-              </Section>
-            )}
-            {ticket.designUpdate && (
-              <Section
-                id="design-update"
-                title={`design update · ${ticket.designApplied ? 'applied' : 'pending: apply after the PR merges'}`}
-              >
-                <Markdown>{ticket.designUpdate}</Markdown>
-              </Section>
-            )}
-          </div>
-
-          <div className="grid gap-4">
-            <Section title="details">
-              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 text-[13px]">
-                {facts.map(([label, value]) => (
-                  <div key={label} className="contents">
-                    <dt className="label pt-0.5">{label}</dt>
-                    <dd>{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </Section>
-            <Section title={`runs · ${ticket.stations.length}`}>
-              {ticket.stations.length ? (
-                <ol className="grid gap-0">
-                  {ticket.stations.map((run, i) => {
-                    const waiting =
-                      run.status === 'succeeded' &&
-                      ticket.status === 'waiting' &&
-                      i === ticket.stations.length - 1;
-                    const color = waiting ? STEP_COLOR.waiting : STEP_COLOR[run.status];
-                    return (
-                      <li key={run.id} className="relative flex gap-3 pb-4 last:pb-0">
-                        {i < ticket.stations.length - 1 && (
-                          <span
-                            aria-hidden="true"
-                            className="bg-line absolute top-3 bottom-0 left-[5px] w-px"
-                          />
-                        )}
-                        <i
-                          className={`relative mt-1 size-[11px] shrink-0 rounded-full ${run.status === 'running' || run.status === 'requested' ? 'animate-breathe' : ''}`}
-                          style={{ background: color }}
-                        />
-                        <div className="text-[13px]">
-                          <div className="font-medium">
-                            {STATION_LABEL[run.name]}{' '}
-                            <span className="label">attempt {run.attempt}</span>
-                          </div>
-                          <div className="font-mono text-[11px]" style={{ color }}>
-                            {waiting ? `succeeded · ${STEP_LABEL.waiting}` : run.status}
-                          </div>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
-              ) : (
-                <span className="label">No runs yet: intake runs no agent.</span>
-              )}
-            </Section>
-            <Section title={`designs · ${refs.length}`}>
-              {refs.length ? (
-                <ul className="grid gap-2">
-                  {refs.map((url) => (
-                    <li key={url}>
-                      <a
-                        href={url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="group block"
-                      >
-                        <span className="flex items-center gap-1 text-[13px] font-medium group-hover:underline">
-                          {designs.find((d) => d.url === url)?.name ?? refLabel(url)}
-                          <Icon name="arrow" size={11} />
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="grid gap-4">
+          <section aria-label="Description" className="panel">
+            <h2 className="label border-line border-b px-4 py-2.5">description</h2>
+            <Markdown className="px-4 py-3.5">{ticket.description}</Markdown>
+          </section>
+          <section aria-label="Done when" className="panel">
+            <h2 className="label border-line border-b px-4 py-2.5">done when</h2>
+            <ul className="grid gap-1.5 px-4 py-3.5 text-[13.5px]">
+              {ticket.dod.map((item, i) => (
+                <li key={i} className="flex gap-2.5">
+                  <i className="border-dim mt-1 size-3 shrink-0 rounded-sm border" />
+                  <Markdown>{item}</Markdown>
+                </li>
+              ))}
+            </ul>
+          </section>
+          <section aria-label="Runs" className="panel overflow-x-auto">
+            <h2 className="label border-line border-b px-4 py-2.5">
+              runs · one per attempt of a station
+            </h2>
+            {ticket.stations.length ? (
+              <table className="w-full border-collapse">
+                <thead>
+                  <tr>
+                    <th className="th">Station</th>
+                    <th className="th">Attempt</th>
+                    <th className="th">Status</th>
+                    <th className="th">Run id</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ticket.stations.map((run) => (
+                    <tr key={run.id} className="[&:last-child>td]:border-b-0">
+                      <td className="td font-medium">{STATION_LABEL[run.name]}</td>
+                      <td className="td tabular-nums">{run.attempt}</td>
+                      <td className="td">
+                        <span
+                          className="inline-flex items-center gap-1.5 font-mono text-[12px]"
+                          style={{ color: RUN_COLOR[run.status] }}
+                        >
+                          <i className="size-1.5 rounded-full bg-current" />
+                          {run.status}
                         </span>
-                        <span className="label block truncate">{urlPath(url)}</span>
-                      </a>
-                    </li>
+                      </td>
+                      <td className="td label">{run.id}</td>
+                    </tr>
                   ))}
-                </ul>
-              ) : (
-                <span className="label">No designs linked.</span>
-              )}
-            </Section>
-          </div>
+                </tbody>
+              </table>
+            ) : (
+              <p className="label px-4 py-3.5">
+                No runs yet: no agent has been asked to work on it.
+              </p>
+            )}
+          </section>
+        </div>
+
+        <div className="grid gap-4">
+          <section aria-label="Details" className="panel">
+            <h2 className="label border-line border-b px-4 py-2.5">details</h2>
+            <dl className="grid gap-2.5 px-4 py-3.5">
+              <Row label="owner">
+                <span className="flex items-center gap-1.5">
+                  <Avatar name={ticket.user_id} size={18} />
+                  {ticket.user_id}
+                </span>
+              </Row>
+              <Row label="repositories">
+                {ticket.repositories.map((repo) => (
+                  <a
+                    key={repo}
+                    href={`https://github.com/${repo}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block font-mono text-[12px] underline-offset-2 hover:underline"
+                  >
+                    {repo}
+                  </a>
+                ))}
+              </Row>
+              <Row label="risk">
+                <RiskBadge risk={ticket.risk} />
+                {ticket.risk?.reason && (
+                  <span className="text-muted ml-2">{ticket.risk.reason}</span>
+                )}
+              </Row>
+              <Row label="type">{ticket.type}</Row>
+              <Row label="origin">{ticket.origin}</Row>
+              <Row label="auto approve">{ticket.auto_approve ? 'yes' : 'no'}</Row>
+              <Row label="config">{ticket.config_version ?? 'not pinned'}</Row>
+              <Row label="created">{date(ticket.created)}</Row>
+              <Row label="changed">{date(ticket.modified)}</Row>
+              <Row label="id">
+                <span className="label">{ticket.id}</span>
+              </Row>
+            </dl>
+          </section>
+          <NotInForge
+            title="Not in forge yet"
+            gaps={[
+              {
+                what: 'Deciding a gate',
+                needs: (
+                  <>
+                    A <code>gate</code> field on the ticket, and <code>GET</code> and{' '}
+                    <code>PATCH /v1/gates/{'{id}'}</code> (GM-025).
+                  </>
+                ),
+              },
+              {
+                what: 'Plan and review notes',
+                needs: (
+                  <>
+                    The run&apos;s <code>output</code>, <code>reason</code> and times on the station
+                    record.
+                  </>
+                ),
+              },
+              {
+                what: 'Pull requests',
+                needs: (
+                  <>
+                    A <code>pull_requests</code> table and field (GM-025).
+                  </>
+                ),
+              },
+              {
+                what: 'Plan comments',
+                needs: (
+                  <>
+                    Only a gate&apos;s <code>comment</code> is planned; line comments need a{' '}
+                    <code>plan_comments</code> table and endpoints.
+                  </>
+                ),
+              },
+              {
+                what: 'Edit and cancel',
+                needs: (
+                  <>
+                    <code>PATCH /v1/tickets/{'{id}'}</code> and a cancel action (GM-026).
+                  </>
+                ),
+              },
+            ]}
+          />
         </div>
       </div>
-      {dialogs}
-    </>
+    </div>
   );
 }

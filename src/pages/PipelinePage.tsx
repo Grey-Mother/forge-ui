@@ -1,24 +1,23 @@
 import { Link } from 'react-router';
-import { useList } from '../api/queries';
-import type { Station, Ticket } from '../api/types';
+import { useTickets } from '../api/queries';
+import type { Station, TicketSummary } from '../api/types';
 import { STATIONS } from '../api/types';
 import { STEP_COLOR, StationBar } from '../components/StationTrack';
 import { Avatar, Empty, PageHeader, RiskBadge, Stat, StatusBadge } from '../components/ui';
-import { ticketKey } from '../lib/board';
+import { isClosed } from '../lib/board';
 import { ago } from '../lib/format';
-import { STATION_LABEL, STEP_LABEL, stationSteps } from '../lib/pipeline';
+import { STATION_LABEL, STEP_LABEL, currentStep } from '../lib/pipeline';
 
 const STATION_NOTE: Record<Station, string> = {
   intake: 'Submitted, not started',
   plan: 'Plan agent drafts, a person approves',
   build: 'Code agent builds, opens the PR',
   review: 'Review agents read, a person merges',
-  deploy: 'Merged and rolled out',
+  deploy: 'Merged',
 };
+const LANE_SIZE = 6;
 
-const stepAt = (t: Ticket) => stationSteps(t).find((s) => s.station === t.station)!;
-
-function Lane({ station, tickets }: { station: Station; tickets: Ticket[] }) {
+function Lane({ station, tickets }: { station: Station; tickets: TicketSummary[] }) {
   const working = tickets.filter((t) => t.status === 'in_progress').length;
   const waiting = tickets.filter((t) => t.status === 'waiting').length;
   return (
@@ -33,86 +32,84 @@ function Lane({ station, tickets }: { station: Station; tickets: Ticket[] }) {
         </div>
         <p className="label mt-0.5">{STATION_NOTE[station]}</p>
         <p className="mt-1 flex min-h-4 gap-2 font-mono text-[11px]">
-          {working > 0 && station !== 'intake' && (
-            <span className="text-claude">{working} running</span>
-          )}
-          {waiting > 0 && <span className="text-human">{waiting} waiting</span>}
+          {working > 0 && <span className="text-claude">{working} running</span>}
+          {waiting > 0 && <span className="text-human">{waiting} need a person</span>}
         </p>
       </header>
       <ul className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5">
-        {tickets.slice(0, 6).map((t) => {
-          const step = stepAt(t);
+        {tickets.slice(0, LANE_SIZE).map((t) => {
+          const { state } = currentStep(t);
           return (
             <li key={t.id}>
               <Link
                 to={`/tickets/${t.id}`}
-                title={`${t.title} · ${STEP_LABEL[step.state]}`}
+                title={`${t.title} · ${STEP_LABEL[state]}`}
                 className="bg-panel2 hover:shadow-card flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5"
               >
                 <i
-                  className={`size-2 shrink-0 rounded-full ${step.state === 'running' || step.state === 'requested' ? 'animate-breathe' : ''}`}
+                  className={`size-2 shrink-0 rounded-full ${state === 'running' ? 'animate-breathe' : ''}`}
                   style={{
-                    background: station === 'intake' ? 'var(--color-soft)' : STEP_COLOR[step.state],
+                    background: station === 'intake' ? 'var(--color-soft)' : STEP_COLOR[state],
                   }}
                 />
                 <span className="shrink-0 font-mono text-[11px] font-medium whitespace-nowrap">
-                  {ticketKey(t) || '—'}
+                  {t.key}
                 </span>
                 <span className="text-muted min-w-0 truncate text-[12.5px]">{t.title}</span>
                 <span className="ml-auto">
-                  <Avatar name={t.who} size={18} />
+                  <Avatar name={t.user_id} size={18} />
                 </span>
               </Link>
             </li>
           );
         })}
       </ul>
-      {tickets.length > 6 && <span className="label">+ {tickets.length - 6} more below</span>}
+      {tickets.length > LANE_SIZE && (
+        <span className="label">+ {tickets.length - LANE_SIZE} more below</span>
+      )}
       {!tickets.length && <span className="label py-2">empty</span>}
     </section>
   );
 }
 
 export function Component() {
-  const tickets = useList('tickets');
-  const live = tickets.filter((t) => t.status !== 'done');
-  const byStation = (s: Station) =>
-    tickets.filter((t) => t.station === s).sort((a, b) => b.updatedAt - a.updatedAt);
-  // Furthest along first, so the floor reads right to left like the line itself.
+  const tickets = useTickets();
+  const live = tickets.filter((t) => t.status !== 'done' && !isClosed(t));
+  const shipped = tickets.filter((t) => t.status === 'done');
+  const closed = tickets.filter(isClosed);
+  const at = (s: Station) => (s === 'deploy' ? shipped : live.filter((t) => t.station === s));
+  // Furthest along first, so the table reads like the line; shipped and closed tickets last.
   const rows = [...live]
-    .sort(
-      (a, b) =>
-        STATIONS.indexOf(b.station) - STATIONS.indexOf(a.station) || b.updatedAt - a.updatedAt,
-    )
-    .concat(byStation('deploy'));
+    .sort((a, b) => STATIONS.indexOf(b.station) - STATIONS.indexOf(a.station))
+    .concat(shipped, closed);
 
   return (
     <>
       <PageHeader
         title="Factory"
         accent="floor."
-        lede="Every ticket in the factory, the station it is at, and the state of each station's latest run."
+        lede="Every ticket in forge and the station it is at. Forge moves them; this page refreshes every few seconds."
       />
       <div className="grid gap-4 px-6 pb-8">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat label="in the factory" value={live.length} />
           <Stat
             label="agents working"
-            value={live.filter((t) => t.status === 'in_progress' && t.station !== 'intake').length}
+            value={live.filter((t) => t.status === 'in_progress').length}
             tone="var(--color-claude)"
           />
           <Stat
-            label="waiting for a person"
+            label="need a person"
             value={live.filter((t) => t.status === 'waiting').length}
             tone="var(--color-human)"
           />
-          <Stat label="shipped" value={tickets.length - live.length} tone="var(--color-ok)" />
+          <Stat label="shipped" value={shipped.length} tone="var(--color-ok)" />
         </div>
 
         <section aria-label="Stations" className="panel overflow-x-auto">
           <div className="grid min-w-[980px] grid-cols-5">
             {STATIONS.map((s) => (
-              <Lane key={s} station={s} tickets={byStation(s)} />
+              <Lane key={s} station={s} tickets={at(s)} />
             ))}
           </div>
         </section>
@@ -133,52 +130,42 @@ export function Component() {
                   </th>
                   <th className="th">Status</th>
                   <th className="th">Owner</th>
-                  <th className="th rounded-tr-xl text-right">Updated</th>
+                  <th className="th rounded-tr-xl text-right">Changed</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((t) => {
-                  const step = stepAt(t);
-                  return (
-                    <tr key={t.id} className="hover:bg-panel2/60 [&:last-child>td]:border-b-0">
-                      <td className="td max-w-0 w-[36%]">
-                        <Link to={`/tickets/${t.id}`} className="block">
-                          <span className="block truncate font-medium">{t.title}</span>
-                          <span className="label">
-                            {[ticketKey(t), t.part].filter(Boolean).join(' · ')}
-                          </span>
-                        </Link>
-                      </td>
-                      <td className="td">
-                        <RiskBadge risk={t.risk} />
-                      </td>
-                      <td className="td">
-                        <StationBar ticket={t} />
-                      </td>
-                      <td className="td">
-                        <StatusBadge status={t.status} />
-                        {t.status !== 'done' && t.station !== 'intake' && (
-                          <span className="label block">
-                            {STATION_LABEL[t.station].toLowerCase()} · {STEP_LABEL[step.state]}
-                            {step.attempt > 1 && ` · attempt ${step.attempt}`}
-                          </span>
-                        )}
-                      </td>
-                      <td className="td">
-                        <span className="text-muted flex items-center gap-1.5 text-[12.5px]">
-                          <Avatar name={t.who} size={20} />
-                          {t.who || 'Unassigned'}
-                        </span>
-                      </td>
-                      <td className="td label text-right whitespace-nowrap">{ago(t.updatedAt)}</td>
-                    </tr>
-                  );
-                })}
+                {rows.map((t) => (
+                  <tr key={t.id} className="hover:bg-panel2/60 [&:last-child>td]:border-b-0">
+                    <td className="td w-[36%] max-w-0">
+                      <Link to={`/tickets/${t.id}`} className="block">
+                        <span className="block truncate font-medium">{t.title}</span>
+                        <span className="label">{[t.key, ...t.tags].join(' · ')}</span>
+                      </Link>
+                    </td>
+                    <td className="td">
+                      <RiskBadge risk={t.risk} />
+                    </td>
+                    <td className="td">
+                      <StationBar ticket={t} />
+                    </td>
+                    <td className="td">
+                      <StatusBadge status={t.status} />
+                      <span className="label block">at {t.station}</span>
+                    </td>
+                    <td className="td">
+                      <span className="text-muted flex items-center gap-1.5 text-[12.5px]">
+                        <Avatar name={t.user_id} size={20} />
+                        {t.user_id}
+                      </span>
+                    </td>
+                    <td className="td label text-right whitespace-nowrap">{ago(t.modified)}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           ) : (
             <div className="p-4">
-              <Empty>No tickets yet</Empty>
+              <Empty>No tickets in forge yet</Empty>
             </div>
           )}
         </section>

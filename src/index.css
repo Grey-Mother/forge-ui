@@ -249,27 +249,4 @@
   .md blockquote {
     @apply border-dim text-muted my-2 border-l-2 pl-3;
   }
-
-  /* Plan lines you can comment on */
-  .blk {
-    @apply relative -mx-1.5 cursor-pointer rounded-md px-1.5 transition-colors;
-  }
-  .blk:hover {
-    background: color-mix(in srgb, var(--color-claude) 8%, transparent);
-  }
-  .blk[data-has='true'] {
-    background: color-mix(in srgb, var(--color-claude) 13%, transparent);
-    box-shadow: inset 2px 0 0 var(--color-claude);
-  }
-  .blk[data-selected='true'] {
-    background: color-mix(in srgb, var(--color-claude) 22%, transparent);
-  }
-  .blk-btn {
-    @apply bg-panel text-claude shadow-card absolute top-0 -right-8 grid size-6.5 place-items-center rounded-md opacity-0 transition-opacity;
-  }
-  .blk:hover > .blk-btn,
-  .blk[data-selected='true'] > .blk-btn,
-  .blk-btn:focus-visible {
-    @apply opacity-100;
-  }
 }

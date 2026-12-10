@@ -5,7 +5,9 @@ import { RouterProvider } from 'react-router';
 import './index.css';
 import { router } from './router';
 
-const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } });
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { staleTime: 2_000, retry: 1 } },
+});
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

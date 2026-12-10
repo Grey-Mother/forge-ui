@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from 'react';
 
-// Per-browser preferences: who you are on the board, and the theme.
+// Per-browser preferences: who you are (sent to forge as X-User-Id) and the theme.
 type Pref = 'me' | 'theme';
 const key = (p: Pref) => `forge-ui:${p}`;
 const listeners = new Set<() => void>();
 
-function read(p: Pref) {
+export function getPref(p: Pref) {
   try {
     return localStorage.getItem(key(p)) ?? '';
   } catch {
@@ -29,6 +29,14 @@ export function usePref(p: Pref) {
       listeners.add(l);
       return () => listeners.delete(l);
     },
-    () => read(p),
+    () => getPref(p),
   );
 }
+
+/** A user id is sent as an HTTP header, so it is kept to plain characters. */
+export const toUserId = (name: string) =>
+  name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._@-]+/g, '-')
+    .slice(0, 100);

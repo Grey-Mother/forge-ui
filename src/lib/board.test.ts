@@ -1,163 +1,150 @@
 import { describe, expect, it } from 'vitest';
-import type { ColumnId, PlanComment, Ticket } from '../api/types';
-import {
-  dropPatches,
-  matchesFilter,
-  moveInColumns,
-  orderBetween,
-  planChip,
-  planCost,
-  ticketKey,
-  toColumns,
-} from './board';
-import { withPipeline } from './pipeline';
+import type { Station, StationRecord, TicketStatus, TicketSummary } from '../api/types';
+import { columnOf, countBy, isClosed, matchesFilter } from './board';
+import { stationSteps } from './pipeline';
 
-const t = (id: string, col: ColumnId, order: number) => ({ id, col, order });
-const tickets = [
-  t('a', 'ready', 0),
-  t('b', 'ready', 1),
-  t('c', 'ready', 2),
-  t('d', 'plan', 5),
-  t('e', 'doing', 0),
-];
+const ticket = (over: Partial<TicketSummary> = {}): TicketSummary => ({
+  id: 't1',
+  key: 'GM-007',
+  title: 'Rate limit the API',
+  description: 'Limit every public endpoint.',
+  type: 'triage',
+  status: 'ready',
+  origin: 'ui',
+  repositories: ['example/api'],
+  tags: ['api'],
+  dod: ['Done'],
+  pipeline_id: 'p1',
+  user_id: 'maya',
+  station: 'intake',
+  auto_approve: false,
+  config_version: 1,
+  created: '2026-12-08T10:15:00.000Z',
+  modified: '2026-12-08T10:15:00.000Z',
+  ...over,
+});
 
-describe('columns', () => {
-  it('lists each column top to bottom by order', () => {
-    expect(toColumns([t('x', 'plan', 3), t('y', 'plan', -1), t('z', 'done', 0)])).toEqual({
-      ready: [],
-      plan: ['y', 'x'],
-      doing: [],
-      review: [],
-      done: ['z'],
-    });
+describe('columnOf', () => {
+  it.each<[Station, TicketStatus, string]>([
+    ['intake', 'ready', 'backlog'],
+    ['plan', 'in_progress', 'plan'],
+    ['plan', 'waiting', 'plan'],
+    ['build', 'in_progress', 'build'],
+    ['review', 'waiting', 'review'],
+    ['deploy', 'done', 'done'],
+    // Forge can finish a ticket and leave its station at review.
+    ['review', 'done', 'done'],
+    // A closed ticket stays in the column of the station it stopped at.
+    ['build', 'failed', 'build'],
+    ['plan', 'cancelled', 'plan'],
+  ])('%s + %s is in %s', (station, status, column) => {
+    expect(columnOf({ station, status })).toBe(column);
   });
 
-  it('moves a ticket to a place in another column', () => {
-    const map = moveInColumns(toColumns(tickets), 'a', 'plan', 0);
-    expect(map.ready).toEqual(['b', 'c']);
-    expect(map.plan).toEqual(['a', 'd']);
-  });
-
-  it('reorders within a column, counting places without the ticket itself', () => {
-    expect(moveInColumns(toColumns(tickets), 'a', 'ready', 2).ready).toEqual(['b', 'c', 'a']);
-    expect(moveInColumns(toColumns(tickets), 'c', 'ready', 99).ready).toEqual(['a', 'b', 'c']);
+  it('knows which tickets left the factory without shipping', () => {
+    expect(
+      (['cancelled', 'failed', 'rolled_back'] as const).every((status) => isClosed({ status })),
+    ).toBe(true);
+    expect(
+      (['ready', 'in_progress', 'waiting', 'done'] as const).some((status) => isClosed({ status })),
+    ).toBe(false);
   });
 });
 
-describe('orderBetween', () => {
-  it.each([
-    { before: 1, after: 2, order: 1.5 },
-    { before: 4, after: undefined, order: 5 },
-    { before: undefined, after: 4, order: 3 },
-    { before: undefined, after: undefined, order: 0 },
-  ])('between $before and $after is $order', ({ before, after, order }) => {
-    expect(orderBetween(before, after)).toBe(order);
-  });
-});
-
-describe('dropPatches', () => {
-  const before = toColumns(tickets);
-
-  it('saves nothing when the ticket lands where it was', () => {
-    expect(dropPatches(tickets, before, before, 'b')).toEqual([]);
+describe('filters', () => {
+  it('matches owner, tag and search text', () => {
+    const t = ticket();
+    expect(matchesFilter(t, { user: 'maya', tag: 'api', q: 'RATE' })).toBe(true);
+    expect(matchesFilter(t, { q: 'gm-007' })).toBe(true);
+    expect(matchesFilter(t, { user: 'theo' })).toBe(false);
+    expect(matchesFilter(t, { tag: 'web' })).toBe(false);
+    expect(matchesFilter(t, { q: 'webhook' })).toBe(false);
   });
 
-  it('gives a reordered ticket an order between its new neighbours', () => {
-    const after = moveInColumns(before, 'c', 'ready', 1);
-    expect(dropPatches(tickets, before, after, 'c')).toEqual([
-      { id: 'c', patch: { col: 'ready', order: 0.5 } },
-    ]);
-  });
-
-  it("moves a ticket to another column and ends Claude's turn", () => {
-    const after = moveInColumns(before, 'a', 'plan', 1);
-    expect(dropPatches(tickets, before, after, 'a')).toEqual([
-      { id: 'a', patch: { col: 'plan', order: 6, claude: false } },
-    ]);
-  });
-
-  it('puts a ticket alone in an empty column at order 0', () => {
-    const after = moveInColumns(before, 'a', 'done', 0);
-    expect(dropPatches(tickets, before, after, 'a')).toEqual([
-      { id: 'a', patch: { col: 'done', order: 0, claude: false } },
-    ]);
-  });
-
-  it('renumbers the column when the new neighbours share an order', () => {
-    const tied = [t('a', 'ready', 0), t('b', 'ready', 0), t('c', 'ready', 0)];
-    const was = toColumns(tied);
-    const after = moveInColumns(was, 'c', 'ready', 1);
-    expect(dropPatches(tied, was, after, 'c')).toEqual([
-      { id: 'c', patch: { col: 'ready', order: 1 } },
-      { id: 'b', patch: { col: 'ready', order: 2 } },
+  it('counts values, most used first', () => {
+    const tickets = [
+      ticket({ tags: ['api', 'web'] }),
+      ticket({ tags: ['web'] }),
+      ticket({ tags: [] }),
+    ];
+    expect(countBy(tickets, (t) => t.tags)).toEqual([
+      ['web', 2],
+      ['api', 1],
     ]);
   });
 });
 
-describe('tickets', () => {
-  const ticket = (over: Partial<Ticket>): Ticket =>
-    withPipeline({
-      id: 't1',
-      title: 'Rate limit the API',
-      col: 'plan',
-      order: 0,
-      createdAt: 1,
-      updatedAt: 1,
-      ...over,
+describe('stationSteps', () => {
+  const states = (t: Parameters<typeof stationSteps>[0]) => stationSteps(t).map((s) => s.state);
+  const run = (name: Station, status: StationRecord['status'], attempt = 1): StationRecord => ({
+    id: `${name}-${attempt}`,
+    name,
+    status,
+    attempt,
+  });
+
+  it.each<[string, Station, TicketStatus, string[]]>([
+    ['backlog', 'intake', 'ready', ['succeeded', 'pending', 'pending', 'pending', 'pending']],
+    [
+      'an agent working',
+      'build',
+      'in_progress',
+      ['succeeded', 'succeeded', 'running', 'pending', 'pending'],
+    ],
+    [
+      'waiting for a person',
+      'review',
+      'waiting',
+      ['succeeded', 'succeeded', 'succeeded', 'waiting', 'pending'],
+    ],
+    ['done', 'deploy', 'done', ['succeeded', 'succeeded', 'succeeded', 'succeeded', 'succeeded']],
+    [
+      'done with the station left at review',
+      'review',
+      'done',
+      ['succeeded', 'succeeded', 'succeeded', 'succeeded', 'succeeded'],
+    ],
+    [
+      'cancelled at plan',
+      'plan',
+      'cancelled',
+      ['succeeded', 'cancelled', 'pending', 'pending', 'pending'],
+    ],
+    [
+      'failed at build',
+      'build',
+      'failed',
+      ['succeeded', 'succeeded', 'failed', 'pending', 'pending'],
+    ],
+  ])('reads %s from the station and status alone', (_, station, status, want) => {
+    expect(states({ station, status })).toEqual(want);
+  });
+
+  it("shows each station's latest run when the ticket comes with its runs", () => {
+    const steps = stationSteps({
+      station: 'build',
+      status: 'in_progress',
+      stations: [run('plan', 'succeeded'), run('build', 'failed'), run('build', 'requested', 2)],
     });
-  const comment = (over: Partial<PlanComment>): PlanComment => ({
-    id: 'c1',
-    ticket: 't1',
-    quote: '',
-    text: 'x',
-    by: 'Maya',
-    at: 1,
-    resolved: false,
-    ...over,
+    expect(steps.map((s) => s.state)).toEqual([
+      'succeeded',
+      'succeeded',
+      'requested',
+      'pending',
+      'pending',
+    ]);
+    expect(steps[2]).toMatchObject({ station: 'build', attempt: 2 });
   });
 
-  it('names a ticket GM- plus its number padded to three digits', () => {
-    expect(ticketKey({ num: 12 })).toBe('GM-012');
-    expect(ticketKey({})).toBe('');
-  });
-
-  it('filters by person, part and search text', () => {
-    const x = ticket({ num: 7, who: 'Maya', part: 'API' });
-    expect(matchesFilter(x, { who: 'Maya', part: 'API', q: 'rate' })).toBe(true);
-    expect(matchesFilter(x, { q: 'gm-007' })).toBe(true);
-    expect(matchesFilter(x, { who: 'Theo' })).toBe(false);
-    expect(matchesFilter(x, { q: 'webhook' })).toBe(false);
-  });
-
-  it('shows the plan state a card needs', () => {
-    expect(planChip(ticket({}), [])).toBeNull();
-    expect(planChip(ticket({ planState: 'running' }), [])).toEqual({ kind: 'planning' });
+  it('marks a station with no run as skipped (an R0 ticket goes straight to build)', () => {
     expect(
-      planChip(ticket({ plan: '# Plan' }), [comment({}), comment({ id: 'c2', resolved: true })]),
-    ).toEqual({ kind: 'ready', comments: 1 });
-    expect(planChip(ticket({ col: 'doing', plan: '# Plan', approved: true }), [])).toEqual({
-      kind: 'queued',
-    });
-    expect(
-      planChip(ticket({ col: 'doing', plan: '# Plan', approved: true, claude: true }), []),
-    ).toEqual({ kind: 'plan', comments: 0 });
-    expect(planChip(ticket({ col: 'review', designUpdate: 'x' }), [])).toEqual({
-      kind: 'design-pending',
-    });
+      states({ station: 'build', status: 'in_progress', stations: [run('build', 'running')] }),
+    ).toEqual(['succeeded', 'skipped', 'running', 'pending', 'pending']);
   });
 
-  it("reads the cost check's total", () => {
+  it('waits for a person even though the last run succeeded', () => {
     expect(
-      planCost({
-        planChecks: [
-          {
-            name: 'Cost estimator',
-            pass: true,
-            notes: 'Total: ≈ $10-$20 one-time, plus none running',
-          },
-        ],
-      }),
-    ).toBe('$10-$20');
-    expect(planCost({ planChecks: [] })).toBeUndefined();
+      states({ station: 'plan', status: 'waiting', stations: [run('plan', 'succeeded')] })[1],
+    ).toBe('waiting');
   });
 });

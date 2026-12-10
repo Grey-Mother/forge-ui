@@ -2,63 +2,92 @@
 
 The web UI of Forge (Grey Mother), a software factory: tickets go in, agents plan, build and review them, and people approve the plan and merge the pull request.
 
-- **Board**: kanban of Backlog, Plan, Build, Review and Done. Drag tickets between columns and reorder them, filter by person, part or text.
-- **Pipeline**: the factory floor. Every ticket by station (`intake → plan → build → review → deploy`), with the state of each station's latest run.
-- **Tickets**: a sortable, filterable list, and a page per ticket with its run timeline, plan, review notes and artifacts.
-- **Plan review**: read a plan as Markdown, comment on a line, edit it, approve it into Build.
-- **Designs**, **Artifacts**, **Agents** (the prompt of each loop's agents) and **Settings**.
+The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API serves, and stores nothing of its own.
+
+- **Board**: Backlog, Plan, Build, Review and Done. A ticket's column comes from its station and status in forge. Forge moves tickets; nobody drags them. Filter by owner, tag or text.
+- **Pipeline**: the factory floor. Every ticket by station (`intake → plan → build → review → deploy`).
+- **Tickets**: a filterable list, and a page per ticket with its description, done criteria, repositories, risk and runs.
+- **New ticket**: submits to forge, which starts the real pipeline at once. A ticket can be deleted from its page.
+- **Designs**, **Artifacts**, **Agents**: forge serves nothing for these yet. Each page names what forge has to add.
+- **Settings**: who you are (`X-User-Id`), the theme, and forge's health.
 
 ## Quick start
 
-Needs Node 26 (`.nvmrc`) and pnpm 11.
+Needs Node 26 (`.nvmrc`), pnpm 11 and Docker.
+
+1. Start forge's devstack (Postgres and Kafka) and forge itself, as its README says. Forge listens on `http://localhost:4500`.
+2. Here:
 
 ```sh
 pnpm install
-pnpm dev        # http://localhost:5173
+pnpm import:board   # optional: fills forge with tickets to look at
+pnpm dev            # http://localhost:5173
 ```
 
-| Script                           | What it does                    |
-| -------------------------------- | ------------------------------- |
-| `pnpm dev`                       | Dev server on port 5173         |
-| `pnpm build`                     | Type-check and build to `dist/` |
-| `pnpm preview`                   | Serve the build locally         |
-| `pnpm type-check`                | `tsc`, no output                |
-| `pnpm lint` / `pnpm lint:fix`    | ESLint                          |
-| `pnpm prettier:check` / `:write` | Prettier                        |
-| `pnpm test` / `pnpm test:watch`  | Vitest                          |
+Then open Settings and say who you are. Without a name you can read, but not submit or delete.
 
-## Data
+| Script                           | What it does                                |
+| -------------------------------- | ------------------------------------------- |
+| `pnpm dev`                       | Dev server on port 5173                     |
+| `pnpm import:board`              | Import a board export into forge's Postgres |
+| `pnpm build`                     | Type-check and build to `dist/`             |
+| `pnpm preview`                   | Serve the build locally                     |
+| `pnpm type-check`                | `tsc`, no output                            |
+| `pnpm lint` / `pnpm lint:fix`    | ESLint                                      |
+| `pnpm prettier:check` / `:write` | Prettier                                    |
+| `pnpm test` / `pnpm test:watch`  | Vitest                                      |
 
-All data access goes through one async module, `src/api/`. Today it is an in-memory store saved to the browser's `localStorage`; pages reach it only through the TanStack Query hooks in `src/api/queries.ts`. Moving to the Forge HTTP API means rewriting `src/api/index.ts` and nothing else. The types in `src/api/types.ts` follow the Forge API contract (`station`, `status`, `stations[]`, risk `R0`–`R3`), plus the fields the board needs.
+## How it talks to forge
 
-Seed data:
+The browser calls `/api` on its own origin, and a proxy passes that to forge, so forge needs no CORS. The dev server and the container both read where forge is from `FORGE_API_URL`.
 
-- `src/seed/demo.json`: a small invented demo, committed. Used by builds and tests.
-- `src/seed/board.local.json`: an optional snapshot of a real board, **gitignored**. The dev server uses it when the file exists. It is never bundled into a production build.
+| Where               | Setting         | Default                 |
+| ------------------- | --------------- | ----------------------- |
+| `pnpm dev` (`.env`) | `FORGE_API_URL` | `http://localhost:4500` |
+| Container           | `FORGE_API_URL` | `http://forge:4500`     |
 
-**Settings → Reset data** restores the seed.
+All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new UUID) and `X-User-Id` (your name from Settings). The board and the ticket page ask forge again every 5 seconds, so a move by the orchestrator shows up without a reload.
 
-## Configuration
+## Importing a board
 
-| Where        | Setting              | Meaning                   |
-| ------------ | -------------------- | ------------------------- |
-| Container    | `FORGE_API_BASE_URL` | Base URL of the Forge API |
-| Dev (`.env`) | `VITE_API_BASE_URL`  | The same, for `pnpm dev`  |
+`pnpm import:board` writes tickets, runs and gates straight into forge's Postgres through `docker exec`, in one transaction. It is for a local forge only.
 
-The built app reads its configuration at run time from `/config.js`, so one image serves every environment. The container writes that file from its environment when it starts.
+- It reads `src/seed/board.local.json` (an export of a Grey Mother board, **gitignored**) or, when that is missing, the invented `src/seed/demo.json`.
+- Each ticket keeps its key (`GM-012`) and its place: Backlog is `intake`/`ready`, Plan is `plan` with an open `plan_approval` gate, Build is `build` with a running run, Review is `review` with an open `code_review` gate, Done is `deploy`/`done`.
+- Run it again at any time: it first deletes what it imported before (`origin = 'import'`). Tickets created in forge are left alone.
+- `pnpm import:board --dry-run` prints the SQL instead.
+- Env: `FORGE_PG_CONTAINER` (`postgres`), `FORGE_PG_USER` (`postgres`), `FORGE_PG_DB` (`forge`), `TICKET_KEY_PREFIX` (`GM`).
+
+Imported runs have no agent behind them. Forge's run timeout treats them like any other: a run left `requested` or `running` is failed and retried, and the ticket ends up waiting for a person.
+
+## What forge does not serve yet
+
+The UI names these where they would appear, and shows no stand-in data.
+
+| In the UI                           | Forge needs                                                                  |
+| ----------------------------------- | ---------------------------------------------------------------------------- |
+| Deciding a gate, a "needs you" list | `gate` on the ticket, `GET` and `PATCH /v1/gates/{id}`, a list of open gates |
+| Plan text and review notes          | The run's `output`, `reason` and times on the station record                 |
+| Pull request links                  | A `pull_requests` table and field on the ticket                              |
+| Plan comments                       | A `plan_comments` table and endpoints                                        |
+| Designs and artifacts               | `/v1/artifacts`, and `artifacts` on the ticket                               |
+| Agent prompts                       | A config table, `GET /v1/config`, `PUT /v1/config/agents/{station}`          |
+| Edit, assign and cancel a ticket    | `PATCH /v1/tickets/{id}` and a cancel action                                 |
+| Station tracks on the board         | `stations` in the list (it comes only with a single ticket)                  |
+| People to pick from                 | A users list; today `X-User-Id` is free text, with no sign-in                |
 
 ## Deploy
 
 ```sh
 docker build -t forge-ui .
-docker run -p 8080:80 -e FORGE_API_BASE_URL=https://forge-api.example.com forge-ui
+docker run -p 8080:8080 -e FORGE_API_URL=http://forge:4500 forge-ui
 ```
 
-The image is nginx serving the static build, with every unknown path falling back to `index.html`. Without Docker, serve `dist/` from any static host with the same fallback, and edit `dist/config.js`.
+The image is nginx serving the static build. It sends `/api/` to `FORGE_API_URL` and every other unknown path to `index.html`. nginx resolves forge's host name when it starts, so forge's address must resolve at that point. Forge trusts `X-User-Id`, so put your own sign-in in front of this UI before exposing it.
 
 ## Stack
 
-Vite, React 19, TypeScript (strict), React Router, TanStack Query, Tailwind CSS 4, dnd-kit, react-markdown. No UI kit.
+Vite, React 19, TypeScript (strict), React Router, TanStack Query, Tailwind CSS 4, react-markdown. No UI kit.
 
 ## License
 

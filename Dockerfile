@@ -8,7 +8,8 @@ COPY . .
 RUN pnpm build
 
 FROM nginxinc/nginx-unprivileged:1.29-alpine
-COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
-COPY --chown=nginx:nginx docker/40-forge-config.sh /docker-entrypoint.d/40-forge-config.sh
+# Where nginx sends /api. Set it to forge's address when you run the container.
+ENV FORGE_API_URL=http://forge:4500
+COPY docker/default.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build --chown=nginx:nginx /app/dist /usr/share/nginx/html
 EXPOSE 8080

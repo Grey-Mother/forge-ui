@@ -1,11 +1,13 @@
-import type { Ticket } from '../api/types';
 import { cx } from '../lib/format';
 import { STATION_LABEL, STEP_LABEL, stationSteps, type StepState } from '../lib/pipeline';
+
+type Tracked = Parameters<typeof stationSteps>[0];
 import { Icon } from './ui';
 
 const STEP_COLOR: Record<StepState, string> = {
   pending: 'var(--color-dim)',
   skipped: 'var(--color-dim)',
+  cancelled: 'var(--color-soft)',
   requested: 'var(--color-claude)',
   running: 'var(--color-claude)',
   waiting: 'var(--color-human)',
@@ -15,13 +17,13 @@ const STEP_COLOR: Record<StepState, string> = {
 };
 const ACTIVE: StepState[] = ['requested', 'running'];
 
-const describe = (t: Ticket) =>
+const describe = (t: Tracked) =>
   stationSteps(t)
     .map((s) => `${STATION_LABEL[s.station]}: ${STEP_LABEL[s.state]}`)
     .join(', ');
 
 /** Five thin segments, one per station: where a ticket is on the floor, at a glance. */
-export function StationBar({ ticket }: { ticket: Ticket }) {
+export function StationBar({ ticket }: { ticket: Tracked }) {
   return (
     <div role="img" aria-label={describe(ticket)} className="grid min-w-44 grid-cols-5 gap-1">
       {stationSteps(ticket).map(({ station, state, attempt }) => (
@@ -64,7 +66,7 @@ function StepNode({ state }: { state: StepState }) {
         }}
       >
         {state === 'succeeded' && <Icon name="check" strokeWidth={2.2} />}
-        {state === 'failed' && <Icon name="close" strokeWidth={2.2} />}
+        {(state === 'failed' || state === 'cancelled') && <Icon name="close" strokeWidth={2.2} />}
         {state === 'running' && (
           <Icon name="spark" size={13} className="animate-spin [animation-duration:3s]" />
         )}
@@ -78,7 +80,7 @@ function StepNode({ state }: { state: StepState }) {
 }
 
 /** The ticket's journey through the stations, with the state of each station's latest run. */
-export function StationTrack({ ticket }: { ticket: Ticket }) {
+export function StationTrack({ ticket }: { ticket: Tracked }) {
   const steps = stationSteps(ticket);
   return (
     <ol aria-label={`Stations. ${describe(ticket)}`} className="grid grid-cols-5">

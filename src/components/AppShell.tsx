@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import { Link, NavLink, Outlet, isRouteErrorResponse, useRouteError } from 'react-router';
-import { useList } from '../api/queries';
+import { useTicketsQuietly } from '../api/queries';
 import { cx } from '../lib/format';
 import { setPref, usePref } from '../lib/prefs';
 import { useToast } from '../lib/toast';
@@ -18,7 +18,7 @@ const NAV = [
 
 /** Tickets waiting for a person, shown on the Pipeline link. */
 function NeedsYou() {
-  const waiting = useList('tickets').filter((t) => t.status === 'waiting').length;
+  const waiting = useTicketsQuietly().filter((t) => t.status === 'waiting').length;
   if (!waiting) return null;
   return (
     <span
@@ -30,24 +30,16 @@ function NeedsYou() {
   );
 }
 
+/** Who forge sees you as (X-User-Id). Set in Settings. */
 function Me() {
-  const people = useList('people');
   const me = usePref('me');
   return (
-    <label className="hover:bg-panel2 flex items-center gap-2 rounded-lg px-2 py-1.5">
+    <Link to="/settings" className="hover:bg-panel2 flex items-center gap-2 rounded-lg px-2 py-1.5">
       <Avatar name={me} />
-      <span className="sr-only">You are</span>
-      <select
-        value={me}
-        onChange={(e) => setPref('me', e.target.value)}
-        className="text-muted w-full cursor-pointer bg-transparent text-[13px] outline-none"
-      >
-        <option value="">Who are you?</option>
-        {people.map((p) => (
-          <option key={p.id}>{p.name}</option>
-        ))}
-      </select>
-    </label>
+      <span className={cx('truncate text-[13px]', me ? 'text-muted' : 'text-human')}>
+        {me || 'Who are you?'}
+      </span>
+    </Link>
   );
 }
 
@@ -116,18 +108,12 @@ export function AppShell() {
             >
               <Icon name={item.icon} size={15} />
               {item.label}
-              {item.to === '/pipeline' && (
-                <Suspense>
-                  <NeedsYou />
-                </Suspense>
-              )}
+              {item.to === '/pipeline' && <NeedsYou />}
             </NavLink>
           ))}
         </nav>
         <div className="border-line mt-auto grid gap-0.5 border-t pt-2">
-          <Suspense>
-            <Me />
-          </Suspense>
+          <Me />
           <ThemeToggle />
         </div>
       </aside>
@@ -137,6 +123,22 @@ export function AppShell() {
         </Suspense>
       </main>
       <Toaster />
+    </div>
+  );
+}
+
+/** A page failed, most often because forge did not answer. The shell stays up. */
+export function PageError() {
+  const error = useRouteError();
+  return (
+    <div className="grid max-w-[60ch] gap-3 p-6">
+      <h1 className="text-xl font-medium">This page could not load</h1>
+      <p className="text-muted text-[13px]">
+        {error instanceof Error ? error.message : 'An unexpected error.'}
+      </p>
+      <button type="button" className="btn w-fit" onClick={() => window.location.reload()}>
+        Try again
+      </button>
     </div>
   );
 }

@@ -1,4 +1,6 @@
-export function ago(ms?: number) {
+/** How long ago a time was. Takes epoch ms or an ISO date-time. */
+export function ago(when?: number | string) {
+  const ms = typeof when === 'string' ? Date.parse(when) : when;
   if (!ms) return '';
   const s = (Date.now() - ms) / 1000;
   if (s < 60) return 'just now';
@@ -7,9 +9,6 @@ export function ago(ms?: number) {
   if (s < 604800) return `${Math.floor(s / 86400)}d ago`;
   return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
-
-export const newId = (prefix = '') =>
-  prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 

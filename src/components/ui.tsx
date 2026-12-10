@@ -1,6 +1,6 @@
 import type { ReactNode, SVGProps } from 'react';
-import type { ColumnId, Priority, RiskLevel, TicketStatus } from '../api/types';
-import { PRIORITY_LEVEL } from '../lib/board';
+import type { Priority, Risk, RiskLevel, TicketStatus } from '../api/types';
+import { PRIORITY_LEVEL, type ColumnId } from '../lib/board';
 import { cx, nameColor } from '../lib/format';
 import { STATUS_LABEL } from '../lib/pipeline';
 
@@ -10,9 +10,6 @@ type IconName =
   | 'spark'
   | 'arrow'
   | 'check'
-  | 'comment'
-  | 'doc'
-  | 'grip'
   | 'search'
   | 'board'
   | 'pipeline'
@@ -30,15 +27,6 @@ const PATHS: Record<IconName, ReactNode> = {
   spark: <path d="M8 1.5v13M1.5 8h13M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2" strokeWidth="2" />,
   arrow: <path d="M5 11 11 5M6 5h5v5" />,
   check: <path d="m3.5 8.3 3 3 6-6.4" />,
-  comment: <path d="M2.5 3h11v7.5H7L4 13v-2.5H2.5z" strokeLinejoin="round" />,
-  doc: <path d="M4 2h5.5L12 4.5V14H4zM6 8h4M6 10.5h4" strokeLinejoin="round" />,
-  grip: (
-    <g fill="currentColor" stroke="none">
-      {[3, 8, 13].flatMap((y) =>
-        [5.5, 10.5].map((x) => <circle key={`${x}${y}`} cx={x} cy={y} r="1.4" />),
-      )}
-    </g>
-  ),
   search: <path d="M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10ZM11 11l3 3" />,
   board: <path d="M2.5 2.5h3v11h-3zM6.5 2.5h3v7h-3zM10.5 2.5h3v9h-3z" strokeLinejoin="round" />,
   pipeline: (
@@ -112,7 +100,7 @@ export function Avatar({ name, size = 22 }: { name?: string; size?: number }) {
         +
       </span>
     );
-  const color = name === 'Claude' ? 'var(--color-claude)' : nameColor(name);
+  const color = nameColor(name);
   return (
     <span
       aria-hidden="true"
@@ -124,7 +112,7 @@ export function Avatar({ name, size = 22 }: { name?: string; size?: number }) {
       }}
       className="grid shrink-0 place-items-center rounded-full font-mono font-medium"
     >
-      {name[0]}
+      {name[0]!.toUpperCase()}
     </span>
   );
 }
@@ -148,14 +136,18 @@ export function PriorityBars({ prio }: { prio: Priority }) {
   );
 }
 
-export function PriorityTag({ prio }: { prio?: Priority | '' }) {
+export function PriorityTag({ prio }: { prio?: Priority }) {
   if (!prio) return null;
   return (
     <span
       title={`${prio} priority`}
       className={cx(
         'inline-flex items-center gap-1 font-mono text-[11px]',
-        prio === 'high' ? 'text-bad' : prio === 'medium' ? 'text-muted' : 'text-soft',
+        prio === 'critical' || prio === 'high'
+          ? 'text-bad'
+          : prio === 'medium'
+            ? 'text-muted'
+            : 'text-soft',
       )}
     >
       <PriorityBars prio={prio} />
@@ -165,7 +157,7 @@ export function PriorityTag({ prio }: { prio?: Priority | '' }) {
 }
 
 const COLUMN_ICON: Record<ColumnId, ReactNode> = {
-  ready: (
+  backlog: (
     <circle
       cx="8"
       cy="8"
@@ -185,7 +177,7 @@ const COLUMN_ICON: Record<ColumnId, ReactNode> = {
       strokeLinejoin="round"
     />
   ),
-  doing: (
+  build: (
     <>
       <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.8" />
       <path d="M8 4.5A3.5 3.5 0 0 1 8 11.5Z" fill="currentColor" />
@@ -227,14 +219,12 @@ export function ColumnIcon({ id, color }: { id: ColumnId; color: string }) {
   );
 }
 
-export function PartTag({ name, color }: { name?: string; color?: string }) {
+/** A ticket tag, with a stable colour per name. */
+export function Tag({ name }: { name: string }) {
   return (
-    <span className="text-muted inline-flex items-center gap-1.5 font-mono text-[11px]">
-      <i
-        className="size-1.5 shrink-0 rounded-full"
-        style={{ background: color ?? 'var(--color-soft)' }}
-      />
-      <span className="truncate">{name || 'No part'}</span>
+    <span className="text-muted inline-flex min-w-0 items-center gap-1.5 font-mono text-[11px]">
+      <i className="size-1.5 shrink-0 rounded-full" style={{ background: nameColor(name) }} />
+      <span className="truncate">{name}</span>
     </span>
   );
 }
@@ -246,25 +236,23 @@ const RISK_COLOR: Record<RiskLevel, string> = {
   R3: 'var(--color-bad)',
 };
 
-export function RiskBadge({ risk }: { risk?: RiskLevel }) {
+export function RiskBadge({ risk }: { risk?: Risk }) {
   if (!risk)
     return (
-      <span
-        className="text-soft font-mono text-[11px]"
-        title="No risk set: treated as R3 until someone sets one"
-      >
+      <span className="text-soft font-mono text-[11px]" title="No risk level set">
         –
       </span>
     );
   return (
     <span
+      title={risk.reason}
       className="rounded px-1.5 py-0.5 font-mono text-[11px] font-medium"
       style={{
-        color: RISK_COLOR[risk],
-        background: `color-mix(in srgb, ${RISK_COLOR[risk]} 15%, transparent)`,
+        color: RISK_COLOR[risk.level],
+        background: `color-mix(in srgb, ${RISK_COLOR[risk.level]} 15%, transparent)`,
       }}
     >
-      {risk}
+      {risk.level}
     </span>
   );
 }

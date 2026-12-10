@@ -1,11 +1,9 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
-import { exportData } from '../api';
-import { useList, useRemove, useResetData, useSave, useSeedInfo } from '../api/queries';
-import { Avatar, PageHeader } from '../components/ui';
-import { config } from '../config';
-import { PART_PALETTE } from '../lib/board';
-import { newId } from '../lib/format';
-import { setPref, usePref } from '../lib/prefs';
+import { useState, type FormEvent } from 'react';
+import { API_BASE } from '../api';
+import { useHealth } from '../api/queries';
+import { PageHeader } from '../components/ui';
+import { cx } from '../lib/format';
+import { setPref, toUserId, usePref } from '../lib/prefs';
 import { toast } from '../lib/toast';
 
 function Section({
@@ -14,222 +12,105 @@ function Section({
   children,
 }: {
   title: string;
-  note?: ReactNode;
-  children: ReactNode;
+  note: string;
+  children: React.ReactNode;
 }) {
   return (
-    <section aria-label={title} className="panel grid gap-3 p-4">
-      <header>
-        <h2 className="text-[15px] font-medium">{title}</h2>
-        {note && <p className="text-muted mt-0.5 text-[13px]">{note}</p>}
-      </header>
+    <section aria-label={title} className="panel p-4">
+      <h2 className="text-[15px] font-medium">{title}</h2>
+      <p className="text-muted mt-0.5 mb-3 text-[13px]">{note}</p>
       {children}
     </section>
   );
 }
 
-function AddForm({ label, onAdd }: { label: string; onAdd: (name: string) => void }) {
-  const [name, setName] = useState('');
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const clean = name.trim().replace(/\s+/g, ' ');
-    if (clean) onAdd(clean);
-    setName('');
-  };
+function Health() {
+  const { data, error, isPending } = useHealth();
+  if (isPending) return <p className="label animate-breathe">asking forge…</p>;
+  if (error) return <p className="text-bad text-[13px]">{error.message}</p>;
+  const dot = (ok: boolean) => <i className={cx('size-2 rounded-full', ok ? 'bg-ok' : 'bg-bad')} />;
   return (
-    <form onSubmit={submit} className="flex gap-2">
-      <input
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        placeholder={label}
-        aria-label={label}
-        maxLength={40}
-        autoComplete="off"
-        className="field h-8 w-52 py-0 text-[13px]"
-      />
-      <button type="submit" className="btn btn-sm">
-        Add
-      </button>
-    </form>
+    <ul className="grid gap-1.5 text-[13px]">
+      <li className="flex items-center gap-2 font-medium">
+        {dot(data.status === 'ok')} forge is {data.status}
+      </li>
+      {data.dependencies.map((d) => (
+        <li key={d.name} className="text-muted flex items-center gap-2">
+          {dot(d.status === 'healthy')} {d.name}: {d.status}
+        </li>
+      ))}
+    </ul>
   );
 }
 
 export function Component() {
-  const people = useList('people');
-  const parts = useList('parts');
-  const tickets = useList('tickets');
-  const agents = useList('agents');
-  const seed = useSeedInfo();
   const me = usePref('me');
-  const theme = usePref('theme') || 'dark';
-  const savePerson = useSave('people');
-  const removePerson = useRemove('people');
-  const savePart = useSave('parts');
-  const removePart = useRemove('parts');
-  const reset = useResetData();
-  const [armed, setArmed] = useState(false);
-  const slack = agents.find((a) => a.id === 'slack');
+  const theme = usePref('theme') === 'light' ? 'light' : 'dark';
+  const [name, setName] = useState(me);
 
-  const download = async () => {
-    const url = URL.createObjectURL(
-      new Blob([JSON.stringify(await exportData(), null, 1)], { type: 'application/json' }),
-    );
-    Object.assign(document.createElement('a'), { href: url, download: 'forge-board.json' }).click();
-    URL.revokeObjectURL(url);
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    const id = toUserId(name);
+    setPref('me', id);
+    setName(id);
+    toast(id ? `You are ${id}.` : 'Name cleared: you can read, but not submit or delete.');
   };
 
   return (
     <>
-      <PageHeader
-        title="Settings"
-        lede="Who you are, the team and its parts, and where the data lives."
-      />
-      <div className="grid max-w-3xl gap-4 px-6 pb-10">
-        <Section title="You" note="Used for your plan comments. Kept in this browser.">
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-[13px]">
-              <span className="label">you are</span>
-              <select
-                value={me}
-                onChange={(e) => setPref('me', e.target.value)}
-                className="field h-8 py-0 text-[13px]"
+      <PageHeader title="Settings" lede="Who you are to forge, and how this UI reaches it." />
+      <div className="grid max-w-[760px] gap-4 px-6 pb-10">
+        <Section
+          title="You"
+          note="Sent to forge as X-User-Id on every request, and saved as the owner of tickets you submit. Kept in this browser. Forge has no sign-in yet, so anyone can use any name."
+        >
+          <form onSubmit={save} className="flex flex-wrap items-center gap-2">
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              aria-label="Your user id"
+              placeholder="your name"
+              autoComplete="username"
+              spellCheck={false}
+              maxLength={100}
+              className="field w-56"
+            />
+            <button type="submit" className="btn btn-pri" disabled={toUserId(name) === me}>
+              Save
+            </button>
+          </form>
+        </Section>
+        <Section title="Theme" note="Kept in this browser.">
+          <div role="group" aria-label="Theme" className="flex gap-1.5">
+            {(['dark', 'light'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                className="chip"
+                aria-pressed={theme === t}
+                onClick={() => setPref('theme', t)}
               >
-                <option value="">pick your name</option>
-                {people.map((p) => (
-                  <option key={p.id}>{p.name}</option>
-                ))}
-              </select>
-            </label>
-            <div role="group" aria-label="Theme" className="flex gap-1.5">
-              {['dark', 'light'].map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  className="chip"
-                  aria-pressed={theme === t}
-                  onClick={() => setPref('theme', t)}
-                >
-                  {t} theme
-                </button>
-              ))}
-            </div>
+                {t} theme
+              </button>
+            ))}
           </div>
         </Section>
-
-        <Section title="Team" note="The people a ticket can be assigned to.">
-          <ul className="flex flex-wrap gap-1.5">
-            {people.map((p) => {
-              const open = tickets.filter((t) => t.who === p.name && t.col !== 'done').length;
-              return (
-                <li key={p.id} className="chip gap-2 py-1">
-                  <Avatar name={p.name} size={18} />
-                  {p.name}
-                  <span className="text-soft">{open} open</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${p.name}`}
-                    title={open ? 'Their tickets keep the name until reassigned' : undefined}
-                    className="hover:text-bad"
-                    onClick={() => removePerson.mutate(p.id)}
-                  >
-                    ×
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          <AddForm
-            label="Add a person"
-            onAdd={(name) =>
-              !people.some((p) => p.name.toLowerCase() === name.toLowerCase()) &&
-              savePerson.mutate({ id: newId('p'), name })
-            }
-          />
-        </Section>
-
-        <Section
-          title="Parts"
-          note="The parts of the system a ticket belongs to. Each gets a colour on the board."
-        >
-          <ul className="flex flex-wrap gap-1.5">
-            {parts.map((p) => {
-              const used = tickets.filter((t) => t.part === p.name).length;
-              return (
-                <li key={p.id} className="chip gap-2 py-1">
-                  <i className="size-1.5 rounded-full" style={{ background: p.color }} />
-                  {p.name}
-                  <span className="text-soft">{used}</span>
-                  {!used && (
-                    <button
-                      type="button"
-                      aria-label={`Remove ${p.name}`}
-                      className="hover:text-bad"
-                      onClick={() => removePart.mutate(p.id)}
-                    >
-                      ×
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          <AddForm
-            label="Add a part"
-            onAdd={(name) =>
-              !parts.some((p) => p.name.toLowerCase() === name.toLowerCase()) &&
-              savePart.mutate({
-                id: newId('part'),
-                name,
-                color: PART_PALETTE[parts.length % PART_PALETTE.length]!,
-              })
-            }
-          />
-        </Section>
-
         <Section
           title="Forge API"
-          note="Set at deploy time in /config.js (FORGE_API_BASE_URL on the container), or VITE_API_BASE_URL in dev."
+          note="Every ticket on every page comes from forge. Nothing is stored in this UI."
         >
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13px]">
-            <dt className="label pt-0.5">base url</dt>
-            <dd className="font-mono text-xs">{config.apiBaseUrl || 'not set'}</dd>
-            <dt className="label pt-0.5">data</dt>
-            <dd>
-              This build keeps the board in your browser (localStorage). The API takes over in{' '}
-              <code>src/api</code>.
-            </dd>
-            {slack?.channel && (
-              <>
-                <dt className="label pt-0.5">slack</dt>
-                <dd>
-                  Merges are announced in <code>#{slack.name ?? slack.channel}</code>
-                </dd>
-              </>
-            )}
+          <dl className="mb-3 grid gap-1.5 text-[13px]">
+            <div className="flex gap-3">
+              <dt className="label w-20 pt-0.5">api base</dt>
+              <dd>
+                <code className="font-mono text-[12px]">{API_BASE}</code>{' '}
+                <span className="text-muted">
+                  on this origin, proxied to forge (set by FORGE_API_URL).
+                </span>
+              </dd>
+            </div>
           </dl>
-        </Section>
-
-        <Section
-          title="Data"
-          note={`${tickets.length} tickets in this browser. A reset restores ${seed === 'snapshot' ? 'the local board snapshot (src/seed/board.local.json)' : 'the demo data'} and discards every change you made here.`}
-        >
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn" onClick={download}>
-              Export as JSON
-            </button>
-            <button
-              type="button"
-              data-armed={armed}
-              className="btn btn-danger"
-              onClick={() => {
-                if (!armed) return setArmed(true);
-                reset.mutate(undefined, { onSuccess: () => toast('Data reset to the seed.') });
-                setArmed(false);
-              }}
-            >
-              {armed ? 'Click again to reset' : 'Reset data'}
-            </button>
-          </div>
+          <Health />
         </Section>
       </div>
     </>
