@@ -43,13 +43,25 @@ export function repositoriesOf(ticket) {
   return repos.length ? repos : [FALLBACK_REPO];
 }
 
-/** The plan's done criteria, one per bullet. */
+/**
+ * The plan's done criteria, one per top-level bullet. Nested bullets belong to their parent item,
+ * so "Hook:" with sub-bullets becomes one item: "Hook: a; b."
+ */
 export function dodOf(ticket) {
-  const items = section(ticket.plan, /^(done\b|definition of done|acceptance)/i)
-    .split('\n')
-    .map((l) => l.match(/^\s*(?:[-*]|\d+\.)\s+(?:\[[ xX]\]\s*)?(.+)/)?.[1]?.trim())
-    .filter(Boolean);
-  return items.length ? items : [FALLBACK_DOD];
+  const items = [];
+  let top;
+  for (const line of section(ticket.plan, /^(done\b|definition of done|acceptance)/i).split('\n')) {
+    const match = line.match(/^(\s*)(?:[-*]|\d+\.)\s+(?:\[[ xX]\]\s*)?(.+)/);
+    if (!match) continue;
+    const [, indent, text] = match;
+    top ??= indent.length;
+    if (indent.length <= top || !items.length) items.push({ text: text.trim(), subs: [] });
+    else items.at(-1).subs.push(text.trim().replace(/[.;]$/, ''));
+  }
+  const dod = items.map(({ text, subs }) =>
+    subs.length ? `${text.replace(/[:.]?$/, ':')} ${subs.join('; ')}.` : text,
+  );
+  return dod.length ? dod : [FALLBACK_DOD];
 }
 
 const pullRequest = (url) => {

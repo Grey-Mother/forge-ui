@@ -175,6 +175,21 @@ describe('repositories and done criteria', () => {
     ]);
     expect(dodOf({ plan: '## Goal\nx' })).toEqual(['Imported from the Grey Mother board']);
   });
+
+  it('folds nested bullets into their parent item', () => {
+    const plan = `## Done when
+- [ ] Tests pass.
+- [ ] Hook:
+  - Bad signature → 401.
+  - A redelivery applies once.
+- [ ] Merge
+  - Merged PRs are skipped`;
+    expect(dodOf({ plan })).toEqual([
+      'Tests pass.',
+      'Hook: Bad signature → 401; A redelivery applies once.',
+      'Merge: Merged PRs are skipped.',
+    ]);
+  });
 });
 
 describe('mapBoard and toSql', () => {
