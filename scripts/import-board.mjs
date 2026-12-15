@@ -7,8 +7,10 @@
 // Env: FORGE_PG_CONTAINER (postgres), FORGE_PG_USER (postgres), FORGE_PG_DB (forge),
 // TICKET_KEY_PREFIX (GM).
 // Run it again at any time: it first deletes the tickets it imported before, that is those with
-// origin = 'import' and a key it writes again. A ticket a forge client created with origin 'import'
-// and one of those keys goes too, with its runs, gates and pull requests.
+// origin = 'import' and a key it writes again, or that key zero-padded as the earlier script wrote
+// it (GM-007 for GM-7). A ticket a forge client created with origin 'import' and one of those keys
+// goes too, with its runs, gates and pull requests. A ticket dropped from the board since the last
+// import is not deleted: it stays in forge.
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -301,17 +303,23 @@ function ticketSql(m) {
   }
 }
 
+const keysOf = (mapped) => mapped.map((m) => m.ticket.key);
+
+// The earlier script padded the number to three digits; their tickets are replaced too.
+const padded = (key) => key.replace(/\d+$/, (n) => n.padStart(3, '0'));
+
 export function toSql(mapped, artifacts = []) {
   // The key's number is its trailing digits, whatever dashes the prefix has.
   const max = Math.max(0, ...mapped.map((m) => Number(m.ticket.key.match(/\d+$/)?.[0] ?? 0)));
-  const keys = mapped.map((m) => m.ticket.key);
+  const keys = keysOf(mapped);
+  const replaced = [...new Set([...keys, ...keys.map(padded)])];
   return [
     'BEGIN;',
     // A literal escapes only its quotes, which is safe only with standard strings.
     'SET standard_conforming_strings = on;',
     "SET client_encoding = 'UTF8';",
     // Runs and gates go with their ticket (ON DELETE CASCADE).
-    `DELETE FROM tickets WHERE origin = 'import' AND key = ANY(${literal(keys)});`,
+    `DELETE FROM tickets WHERE origin = 'import' AND key = ANY(${literal(replaced)});`,
     ...mapped.flatMap(ticketSql),
     // Artifacts have no origin to delete by, so a re-run relies on the unique url.
     ...artifacts.map((a) => insert('artifacts', a, ' ON CONFLICT (url) DO NOTHING')),
@@ -321,14 +329,14 @@ export function toSql(mapped, artifacts = []) {
   ].join('\n');
 }
 
-// How many imported pull requests forge kept; one it already had for another ticket is skipped.
-const KEPT_PULLS_SQL =
-  "SELECT count(*) FROM pull_requests WHERE ticket_id IN (SELECT id FROM tickets WHERE origin = 'import');";
+/** How many of this import's pull requests forge kept; one it already had for another ticket is skipped. */
+export const keptPullsSql = (mapped) =>
+  `SELECT count(*) FROM pull_requests WHERE ticket_id IN (SELECT id FROM tickets WHERE origin = 'import' AND key = ANY(${literal(keysOf(mapped))}));`;
 
 // ---- command line ----
 
 /** Runs the SQL through psql in forge's Postgres container, and answers psql's output. */
-function runPsql(sql) {
+function runPsql(sql, keptSql) {
   const {
     FORGE_PG_CONTAINER = 'postgres',
     FORGE_PG_USER = 'postgres',
@@ -348,7 +356,7 @@ function runPsql(sql) {
     'ON_ERROR_STOP=1',
   ];
   const done = spawnSync('docker', psql, {
-    input: `${sql}\n${KEPT_PULLS_SQL}\n`,
+    input: `${sql}\n${keptSql}\n`,
     stdio: ['pipe', 'pipe', 'inherit'],
     encoding: 'utf8',
   });
@@ -390,7 +398,7 @@ function main() {
   });
   const sql = toSql(mapped, artifacts);
   if (process.argv.includes('--dry-run')) return void process.stdout.write(`${sql}\n`);
-  const stdout = runPsql(sql);
+  const stdout = runPsql(sql, keptPullsSql(mapped));
   printSummary(mapped, artifacts, file, stdout);
 }
 

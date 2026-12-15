@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { dodOf, mapBoard, mapDesign, mapTicket, repositoriesOf, toSql } from './import-board.mjs';
+import {
+  repositoriesOf,
+  keptPullsSql,
+  mapDesign,
+  mapTicket,
+  mapBoard,
+  toSql,
+  dodOf,
+} from './import-board.mjs';
 
 const NOW = 1_800_000_000_000;
 let n = 0;
@@ -254,7 +262,7 @@ describe('mapBoard and toSql', () => {
       'BEGIN;',
       'SET standard_conforming_strings = on;',
       "SET client_encoding = 'UTF8';",
-      "DELETE FROM tickets WHERE origin = 'import' AND key = ANY(ARRAY['GM-7']::text[]);",
+      "DELETE FROM tickets WHERE origin = 'import' AND key = ANY(ARRAY['GM-7', 'GM-007']::text[]);",
     ]);
     expect(lines.at(-1)).toBe('COMMIT;');
     expect(lines.at(-2)).toContain("setval('tickets_key_seq', GREATEST(7,");
@@ -264,6 +272,16 @@ describe('mapBoard and toSql', () => {
     expect(sql).toContain("ARRAY['forge-backend']::text[]");
     expect(lines.filter((l) => l.startsWith('INSERT INTO stations'))).toHaveLength(2);
     expect(lines.filter((l) => l.startsWith('INSERT INTO gates'))).toHaveLength(1);
+  });
+
+  it('replaces an earlier padded import of each key once, and counts only the pull requests of the keys it wrote', () => {
+    const mapped = mapBoard([ticket(), ticket({ id: 'b3', num: 1234 })], { now: NOW });
+    expect(toSql(mapped).split('\n')[3]).toBe(
+      "DELETE FROM tickets WHERE origin = 'import' AND key = ANY(ARRAY['GM-7', 'GM-1234', 'GM-007']::text[]);",
+    );
+    expect(keptPullsSql(mapped)).toBe(
+      "SELECT count(*) FROM pull_requests WHERE ticket_id IN (SELECT id FROM tickets WHERE origin = 'import' AND key = ANY(ARRAY['GM-7', 'GM-1234']::text[]));",
+    );
   });
 
   it('inserts a pull request once, and leaves one forge already has', () => {
