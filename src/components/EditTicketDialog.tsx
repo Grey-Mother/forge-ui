@@ -133,7 +133,7 @@ function useSaveEdit(opened: Ticket, onClose: () => void) {
 }
 
 export function EditTicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) {
-  // NOTE: the ticket as it was when the dialog opened. The page polls, and a change by forge or someone else in the meantime is not the person's edit.
+  // NOTE: the ticket as it was on open; a change polled in since is not the person's edit.
   const [opened] = useState<Ticket>(ticket);
   const { error, submit, saving } = useSaveEdit(opened, onClose);
   return (

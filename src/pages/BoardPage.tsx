@@ -30,15 +30,18 @@ const DRAG_DISTANCE_PX = 6;
 
 const isEnter = (e: ReactKeyboardEvent): boolean => e.key === 'Enter';
 
+/** Whether any card is being dragged, by pointer or keyboard. */
+const isDragging = ({ active }: Pick<Dnd.DndContextDescriptor, 'active'>): boolean =>
+  active !== null;
+
 const isWaiting = (t?: Pick<TicketSummary, 'status'>): boolean => t?.status === 'waiting';
 
 function SortableCard({ ticket }: { ticket: TicketSummary }) {
   const navigate = useNavigate();
   // NOTE: during a drag the card that was picked up keeps the focus, and Enter must not open it.
-  const dragging: boolean = Dnd.useDndContext().active !== null;
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: ticket.id,
-  });
+  const dragging: boolean = isDragging(Dnd.useDndContext());
+  const sortable = useSortable({ id: ticket.id });
+  const { attributes, listeners, setNodeRef, transform, transition } = sortable;
   const open = () => void navigate(`/tickets/${ticket.id}`);
   return (
     <div
@@ -59,7 +62,7 @@ function SortableCard({ ticket }: { ticket: TicketSummary }) {
         CARD,
         'hover:shadow-lift animate-pop cursor-grab touch-none transition-shadow duration-300',
         isWaiting(ticket) && 'ring-human/50 ring-1',
-        isDragging && 'opacity-30',
+        sortable.isDragging && 'opacity-30',
       )}
     >
       <TicketCard ticket={ticket} />
@@ -99,7 +102,9 @@ function Column({
 }) {
   const { setNodeRef } = Dnd.useDroppable({ id: column.id });
   return (
+    // NOTE: the whole column is the drop target, header included, as its outline shows.
     <section
+      ref={setNodeRef}
       aria-label={column.name}
       className={cx(
         'border-line flex w-[290px] shrink-0 flex-col gap-2.5 border-r p-2.5 transition-[opacity,background-color] last:border-r-0 @[1180px]:w-auto',
@@ -113,9 +118,7 @@ function Column({
     >
       {header}
       <SortableContext id={column.id} items={ids} strategy={verticalListSortingStrategy}>
-        <div ref={setNodeRef} className="flex min-h-24 flex-1 flex-col gap-2.5">
-          {children}
-        </div>
+        <div className="flex min-h-24 flex-1 flex-col gap-2.5">{children}</div>
       </SortableContext>
     </section>
   );
@@ -123,7 +126,7 @@ function Column({
 
 /** What the drag is over: what is under the pointer, or for a keyboard drag the closest corners. */
 const collision: Dnd.CollisionDetection = (args) => {
-  // NOTE: closestCorners lets a short card next door beat the tall empty column under the pointer, so a pointer drop off every column lands nowhere.
+  // NOTE: by pointer, closestCorners lets a short card next door beat the empty column under it.
   const over: ReturnType<Dnd.CollisionDetection> = args.pointerCoordinates
     ? Dnd.pointerWithin(args)
     : Dnd.closestCorners(args);
@@ -145,7 +148,8 @@ function canPreview(ticket: TicketSummary, from?: Board.ColumnId, to?: Board.Col
 
 /** Where in `ids` the dragged card goes: at the card it is over, below it past its middle, else last. */
 function indexOver(ids: string[], { active, over }: Dnd.DragOverEvent): number {
-  const overIndex: number = ids.indexOf(String(over?.id ?? ''));
+  const overId: string = String(over?.id ?? '');
+  const overIndex: number = ids.indexOf(overId);
   if (!over || !isFound(overIndex)) return ids.length;
   const top: number = active.rect.current.translated?.top ?? 0;
   const pastMiddle: boolean = top > over.rect.top + over.rect.height / 2;
@@ -194,6 +198,11 @@ function refusalOf(
 
   return refusal;
 }
+
+type DndHandlers = Pick<
+  Dnd.DndContextProps,
+  'sensors' | 'onDragStart' | 'onDragOver' | 'onDragEnd' | 'onDragCancel'
+>;
 
 interface DragBoard {
   tickets: TicketSummary[];
@@ -247,39 +256,59 @@ function useConfirmedAction() {
   return { send, merge, confirmMerge, cancelMerge: () => setMerge(undefined) };
 }
 
-/** Drag and drop on the board: the preview while dragging, and what a drop asks forge. */
-function useBoardDrag(tickets: TicketSummary[], shown: TicketSummary[]) {
-  const { send, ...confirm } = useConfirmedAction();
-  const sensors = useDragSensors();
+const isRefusal = (change?: TicketChange | string): change is string => typeof change === 'string';
+
+type ById = Map<string, TicketSummary>;
+
+/** The drag in progress: which ticket, and the columns as they look while it hovers. */
+function useDragPreview(byId: ById, base: Board.ColumnMap) {
   const [preview, setPreview] = useState<Board.ColumnMap | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const byId: Map<string, TicketSummary> = new Map(tickets.map((t) => [t.id, t]));
-  const base: Board.ColumnMap = Board.toColumns(shown);
-  const columns: Board.ColumnMap = preview ?? base;
+  const ticketOf = (id: Dnd.UniqueIdentifier): TicketSummary | undefined => byId.get(String(id));
   const endDrag = () => {
     setPreview(null);
     setActiveId(null);
   };
 
   const onDragOver = (event: Dnd.DragOverEvent) => {
-    const ticket: TicketSummary | undefined = byId.get(String(event.active.id));
+    const ticket: TicketSummary | undefined = ticketOf(event.active.id);
     if (ticket) setPreview((prev) => previewOver(prev ?? base, ticket, event));
-  };
-
-  const onDragEnd = ({ active: dragged, over }: Dnd.DragEndEvent) => {
-    const ticket: TicketSummary | undefined = byId.get(String(dragged.id));
-    endDrag();
-    if (!over || !ticket) return;
-    const change = changeOf({ tickets, base, map: columns }, ticket, String(over.id));
-    if (typeof change === 'string') toast(change);
-    else if (change) send(change);
   };
 
   const onDragStart = ({ active: dragged }: Dnd.DragStartEvent) => setActiveId(String(dragged.id));
   const active: TicketSummary | undefined = activeId ? byId.get(activeId) : undefined;
-  const dnd = { sensors, onDragStart, onDragOver, onDragEnd, onDragCancel: endDrag };
+  const columns: Board.ColumnMap = preview ?? base;
 
-  return { byId, columns, active, dnd, ...confirm };
+  return { columns, active, ticketOf, endDrag, onDragStart, onDragOver };
+}
+
+/** Drag and drop on the board: the preview while dragging, and what a drop asks forge. */
+function useBoardDrag(tickets: TicketSummary[], shown: TicketSummary[]) {
+  const { send, ...confirm } = useConfirmedAction();
+  const sensors: Dnd.SensorDescriptor<Dnd.SensorOptions>[] = useDragSensors();
+  const byId: ById = new Map(tickets.map((t) => [t.id, t]));
+  const base: Board.ColumnMap = Board.toColumns(shown);
+  const { ticketOf, endDrag, ...drag } = useDragPreview(byId, base);
+  const onDragEnd = ({ active: dragged, over }: Dnd.DragEndEvent) => {
+    const ticket: TicketSummary | undefined = ticketOf(dragged.id);
+    endDrag();
+    if (!over || !ticket) return;
+    const board: DragBoard = { tickets, base, map: drag.columns };
+    const overId: string = String(over.id);
+    const change: TicketChange | string | undefined = changeOf(board, ticket, overId);
+    if (isRefusal(change)) toast(change);
+    else if (change) send(change);
+  };
+
+  const dnd: DndHandlers = {
+    sensors,
+    onDragStart: drag.onDragStart,
+    onDragOver: drag.onDragOver,
+    onDragEnd,
+    onDragCancel: endDrag,
+  };
+
+  return { byId, columns: drag.columns, active: drag.active, dnd, ...confirm };
 }
 
 const NO_COLUMN: string = 'no column';
@@ -289,9 +318,13 @@ const nameOf = (id: Dnd.UniqueIdentifier): string => Board.columnNamed(String(id
 /** Where a drag is, for a screen reader: read from what it is over now, not from the last render. */
 function placeOf(over: Dnd.Over | null): string {
   if (!over) return NO_COLUMN;
-  if (!hasSortableData(over)) return nameOf(over.id);
-  const { containerId, index, items } = over.data.current.sortable;
-  const place: string = `${nameOf(containerId)}, position ${index + 1} of ${items.length}`;
+  const id: Dnd.UniqueIdentifier = hasSortableData(over)
+    ? over.data.current.sortable.containerId
+    : over.id;
+  const column: string = nameOf(id);
+  if (!hasSortableData(over)) return column;
+  const { index, items } = over.data.current.sortable;
+  const place: string = `${column}, position ${index + 1} of ${items.length}`;
 
   return place;
 }
