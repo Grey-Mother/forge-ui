@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import type { Station, StationRecord, TicketStatus, TicketSummary } from '../api/types';
 import type { GateKind, RiskLevel } from '../api/types';
 import * as Board from './board';
-import { columnOf, countBy, isClosed, matchesFilter } from './board';
 import { stationSteps } from './pipeline';
 
 const ticket = (over: Partial<TicketSummary> = {}): TicketSummary => ({
@@ -41,15 +40,19 @@ describe('columnOf', () => {
     ['build', 'failed', 'build'],
     ['plan', 'cancelled', 'plan'],
   ])('%s + %s is in %s', (station, status, column) => {
-    expect(columnOf({ station, status })).toBe(column);
+    expect(Board.columnOf({ station, status })).toBe(column);
   });
 
   it('knows which tickets left the factory without shipping', () => {
     expect(
-      (['cancelled', 'failed', 'rolled_back'] as const).every((status) => isClosed({ status })),
+      (['cancelled', 'failed', 'rolled_back'] as const).every((status) =>
+        Board.isClosed({ status }),
+      ),
     ).toBe(true);
     expect(
-      (['ready', 'in_progress', 'waiting', 'done'] as const).some((status) => isClosed({ status })),
+      (['ready', 'in_progress', 'waiting', 'done'] as const).some((status) =>
+        Board.isClosed({ status }),
+      ),
     ).toBe(false);
   });
 });
@@ -57,11 +60,11 @@ describe('columnOf', () => {
 describe('filters', () => {
   it('matches owner, tag and search text', () => {
     const t = ticket();
-    expect(matchesFilter(t, { user: 'maya', tag: 'api', q: 'RATE' })).toBe(true);
-    expect(matchesFilter(t, { q: 'gm-007' })).toBe(true);
-    expect(matchesFilter(t, { user: 'theo' })).toBe(false);
-    expect(matchesFilter(t, { tag: 'web' })).toBe(false);
-    expect(matchesFilter(t, { q: 'webhook' })).toBe(false);
+    expect(Board.matchesFilter(t, { user: 'maya', tag: 'api', q: 'RATE' })).toBe(true);
+    expect(Board.matchesFilter(t, { q: 'gm-007' })).toBe(true);
+    expect(Board.matchesFilter(t, { user: 'theo' })).toBe(false);
+    expect(Board.matchesFilter(t, { tag: 'web' })).toBe(false);
+    expect(Board.matchesFilter(t, { q: 'webhook' })).toBe(false);
   });
 
   it('counts values, most used first', () => {
@@ -70,7 +73,7 @@ describe('filters', () => {
       ticket({ tags: ['web'] }),
       ticket({ tags: [] }),
     ];
-    expect(countBy(tickets, (t) => t.tags)).toEqual([
+    expect(Board.countBy(tickets, (t) => t.tags)).toEqual([
       ['web', 2],
       ['api', 1],
     ]);
@@ -222,7 +225,9 @@ describe('moving a ticket', () => {
     if (row.action) expect(move?.action).toEqual(row.action);
     // Its own column and the one its move leads to hold it; no other column does.
     const holds = Board.COLUMNS.map((c) => c.id).filter((c) => Board.canHold(t, c));
-    expect(holds.sort()).toEqual([...new Set([columnOf(t), ...(row.to ? [row.to] : [])])].sort());
+    expect(holds.sort()).toEqual(
+      [...new Set([Board.columnOf(t), ...(row.to ? [row.to] : [])])].sort(),
+    );
   });
 
   it('says where a ticket can go, and why it cannot', () => {
@@ -253,6 +258,62 @@ describe('moving a ticket', () => {
     expect(Board.plainReason("Gate 'g1' was already decided", t)).toBe(
       "Gate 'g1' was already decided",
     );
+  });
+
+  it.each([
+    {
+      name: 'it got there',
+      now: { station: 'deploy', status: 'done' },
+      said: 'GM-007 moved to Done.',
+    },
+    {
+      name: 'forge left it done at review',
+      now: { station: 'review', status: 'done' },
+      said: 'GM-007 moved to Done.',
+    },
+    {
+      name: 'the merge failed',
+      now: {
+        station: 'review',
+        status: 'waiting',
+        pull_requests: [
+          { repo: 'example/api', number: 7, url: 'u', merged: '2026-12-08T10:15:00.000Z' },
+          {
+            repo: 'example/web',
+            number: 9,
+            url: 'u',
+            merge_error: 'Pull Request is not mergeable',
+          },
+        ],
+      },
+      said: 'GM-007 was approved, but its merge failed: Pull Request is not mergeable',
+    },
+    {
+      name: 'forge is still merging',
+      now: { station: 'review', status: 'in_progress', pull_requests: [] },
+      said: 'GM-007 is approved. Forge is still merging it.',
+    },
+  ] as const)('says how a move to Done went when $name', ({ now, said }) => {
+    expect(
+      Board.moveOutcome(
+        { key: 'GM-007', ...now, pull_requests: [...(now.pull_requests ?? [])] },
+        'done',
+      ),
+    ).toBe(said);
+  });
+
+  it('says where a ticket is when another move did not land', () => {
+    expect(Board.moveOutcome(ticket({ station: 'build', status: 'in_progress' }), 'build')).toBe(
+      'GM-007 moved to Build.',
+    );
+    expect(Board.moveOutcome(ticket({ station: 'plan', status: 'waiting' }), 'build')).toBe(
+      'GM-007 did not move to Build; it is waiting at plan.',
+    );
+  });
+
+  it('only a move to Done merges', () => {
+    const merging = Board.COLUMNS.map((c) => c.id).filter((to) => Board.mergesOnMove({ to }));
+    expect(merging).toEqual(['done']);
   });
 
   it('only a done or cancelled ticket is closed to edits', () => {
@@ -321,6 +382,44 @@ describe('order', () => {
     expect(drop('a', 'plan', 1)).toEqual({
       action: { kind: 'update', body: { status: 'in_progress', rank: -4 } },
       patch: { station: 'plan', status: 'in_progress', gate: undefined, rank: -4 },
+      to: 'plan',
+    });
+  });
+
+  it('starts into an empty column with no rank, so forge puts it on top', () => {
+    const lone = [ticket({ id: 'a', rank: 10 })];
+    const was = Board.toColumns(lone);
+    expect(Board.dropOf(lone, was, Board.moveInColumns(was, 'a', 'plan', 0), 'a', NOW)).toEqual({
+      action: { kind: 'update', body: { status: 'in_progress' } },
+      patch: { station: 'plan', status: 'in_progress', gate: undefined, rank: -NOW },
+      to: 'plan',
+    });
+  });
+
+  it('starts an R0 ticket straight into Build', () => {
+    const r0 = [ticket({ id: 'z', rank: 1, risk: { level: 'R0' } }), ...tickets];
+    const was = Board.toColumns(r0);
+    expect(Board.dropOf(r0, was, Board.moveInColumns(was, 'z', 'build', 0), 'z', NOW)).toEqual({
+      action: { kind: 'update', body: { status: 'in_progress', rank: 3 } },
+      patch: { station: 'build', status: 'in_progress', gate: undefined, rank: 3 },
+      to: 'build',
+    });
+    expect(
+      Board.dropOf(r0, was, Board.moveInColumns(was, 'z', 'plan', 0), 'z', NOW),
+    ).toBeUndefined();
+  });
+
+  it('approves the review on a drop in Done, and expects the ticket done on top', () => {
+    const review = { id: 'g2', kind: 'code_review' as const, created: gate.created };
+    const waiting = [
+      ticket({ id: 'v', station: 'review', status: 'waiting', gate: review }),
+      ...tickets,
+    ];
+    const was = Board.toColumns(waiting);
+    expect(Board.dropOf(waiting, was, Board.moveInColumns(was, 'v', 'done', 1), 'v', NOW)).toEqual({
+      action: { kind: 'approve', gateId: 'g2' },
+      patch: { station: 'deploy', status: 'done', gate: undefined, rank: -NOW },
+      to: 'done',
     });
   });
 
@@ -328,6 +427,7 @@ describe('order', () => {
     expect(drop('q', 'build', 1)).toEqual({
       action: { kind: 'approve', gateId: 'g1' },
       patch: { station: 'build', status: 'in_progress', gate: undefined, rank: -NOW },
+      to: 'build',
     });
   });
 

@@ -29,20 +29,20 @@ export interface OpenGate {
   created: string;
 }
 
-/** The body of PATCH /v1/gates/{id}. */
+/** The body of PATCH /v1/gates/{id}. The UI only approves: a move is an approval. */
 export interface DecideGate {
-  status: 'approved' | 'rejected' | 'changes_requested';
-  comment?: string;
+  status: 'approved';
 }
 
-/** A gate as forge returns it once decided. */
-export interface Gate extends OpenGate {
-  ticket_id: string;
-  status: 'open' | DecideGate['status'];
-  decided_by?: string;
-  decided?: string;
-  comment?: string;
-  modified: string;
+/** A pull request of the ticket's latest succeeded build run. */
+export interface PullRequest {
+  repo: string;
+  number: number;
+  url: string;
+  /** When forge saw it merged; left out until then. */
+  merged?: string;
+  /** GitHub's answer to the last failed merge; left out when there is none. */
+  merge_error?: string;
 }
 
 export interface Risk {
@@ -80,6 +80,7 @@ export interface TicketSummary {
   station: Station;
   /** Present only while the ticket waits at an open gate. */
   gate?: OpenGate;
+  pull_requests?: PullRequest[];
   /** The ticket's place in its board column, lowest first. */
   rank: number;
   auto_approve: boolean;

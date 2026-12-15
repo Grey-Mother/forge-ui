@@ -8,7 +8,6 @@ import type {
   CreateArtifact,
   CreateTicket,
   DecideGate,
-  Gate,
   Health,
   Page,
   Ticket,
@@ -101,7 +100,7 @@ export const updateTicket = (id: string, body: UpdateTicket) =>
 
 /** Decides an open gate, which moves its ticket on. A gate already decided is a 409. */
 export const decideGate = (id: string, body: DecideGate) =>
-  request<Gate>(`/v1/gates/${encodeURIComponent(id)}`, {
+  request<unknown>(`/v1/gates/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(body),
   });
