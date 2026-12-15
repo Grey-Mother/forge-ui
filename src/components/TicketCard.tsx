@@ -1,20 +1,14 @@
-import { Link } from 'react-router';
 import type { TicketSummary } from '../api/types';
 import { isClosed } from '../lib/board';
-import { ago, cx } from '../lib/format';
+import { ago } from '../lib/format';
 import { Avatar, PriorityTag, RiskBadge, StatusBadge, Tag } from './ui';
 
+/** The card's content. The board wraps it in a sortable element that opens the ticket. */
 export function TicketCard({ ticket }: { ticket: TicketSummary }) {
   // Where a ticket is shows in its column; only what needs attention gets a cue.
   const cue = ticket.status === 'waiting' || isClosed(ticket);
   return (
-    <Link
-      to={`/tickets/${ticket.id}`}
-      className={cx(
-        'bg-panel shadow-card hover:shadow-lift animate-pop block rounded-[10px] px-3 pt-3 pb-2.5 transition-shadow duration-300',
-        ticket.status === 'waiting' && 'ring-human/50 ring-1',
-      )}
-    >
+    <>
       <div className="flex items-center gap-2">
         <span className="shrink-0 font-mono text-[11px] font-medium whitespace-nowrap">
           {ticket.key}
@@ -51,6 +45,6 @@ export function TicketCard({ ticket }: { ticket: TicketSummary }) {
           </time>
         )}
       </div>
-    </Link>
+    </>
   );
 }
