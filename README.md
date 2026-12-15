@@ -60,8 +60,8 @@ All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new U
 `pnpm import:board` writes tickets, runs and gates straight into forge's Postgres through `docker exec`, in one transaction. It is for a local forge only.
 
 - It reads `src/seed/board.local.json` (an export of a Grey Mother board, **gitignored**) or, when that is missing, the invented `src/seed/demo.json`.
-- The board's designs become artifacts of type `design`. A link forge already has is left as it is, and a forge without an artifacts table skips them.
-- Each ticket keeps its key (`GM-012`) and its place: Backlog is `intake`/`ready`, Plan is `plan` with an open `plan_approval` gate, Build is `build` with a running run, Review is `review` with an open `code_review` gate, Done is `deploy`/`done`. Its `rank` is the board's own order, or newest first where the board has none.
+- The board's designs become artifacts of type `design`. A link forge already has is left as it is.
+- Each ticket keeps its key (`GM-012`) and its place: Backlog is `intake`/`ready`, Plan is `plan` with an open `plan_approval` gate, Build is `build` with a running run, Review is `review` with an open `code_review` gate, Done is `deploy`/`done`. Its `rank` is the board's own order, or newest first where the board has none. A review or done ticket with a pull request gets its `pull_requests` row, merged for a done one, so approving an imported review really merges.
 - Run it again at any time: it first deletes what it imported before (`origin = 'import'`). Tickets created in forge are left alone.
 - `pnpm import:board --dry-run` prints the SQL instead.
 - Env: `FORGE_PG_CONTAINER` (`postgres`), `FORGE_PG_USER` (`postgres`), `FORGE_PG_DB` (`forge`), `TICKET_KEY_PREFIX` (`GM`).

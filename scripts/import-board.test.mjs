@@ -50,9 +50,42 @@ describe('mapTicket', () => {
   });
 
   it("ranks a ticket by the board's order, or newest first without one", () => {
-    expect(mapTicket(ticket({ order: 3.5 }), options).ticket.rank).toBe(3.5);
+    // The board counts seconds; forge ranks by -ms.
+    expect(mapTicket(ticket({ order: 3.5 }), options).ticket.rank).toBe(3500);
+    expect(mapTicket(ticket({ order: -1797262812 }), options).ticket.rank).toBe(-1797262812000);
     expect(mapTicket(ticket(), options).ticket.rank).toBe(-1000);
     expect(mapTicket(ticket({ createdAt: undefined }), options).ticket.rank).toBe(-NOW);
+  });
+
+  it.each([
+    { col: 'review', merged: null },
+    { col: 'done', merged: 2000 },
+  ])('gives a $col ticket its pull request row, on the build run', ({ col, merged }) => {
+    const pr = 'https://github.com/Example/API/pull/41';
+    const m = mapTicket(ticket({ col, pr }), options);
+    const build = m.stations.find((r) => r.name === 'build');
+    expect(m.pull_requests).toEqual([
+      {
+        id: expect.any(String),
+        ticket_id: m.ticket.id,
+        run_id: build.id,
+        repo: 'example/api',
+        number: 41,
+        url: pr,
+        merged,
+        merge_error: null,
+        created: 2000,
+        modified: 2000,
+      },
+    ]);
+  });
+
+  it.each([
+    { name: 'a review ticket without a pull request', over: { col: 'review' } },
+    { name: 'a backlog ticket', over: { col: 'ready', pr: 'https://github.com/a/b/pull/1' } },
+    { name: 'a build ticket', over: { col: 'doing', pr: 'https://github.com/a/b/pull/1' } },
+  ])('gives $name no pull request row', ({ over }) => {
+    expect(mapTicket(ticket(over), options).pull_requests).toEqual([]);
   });
 
   it('fills in what forge requires when the board has nothing', () => {
@@ -225,6 +258,30 @@ describe('mapBoard and toSql', () => {
     expect(lines.filter((l) => l.startsWith('INSERT INTO stations'))).toHaveLength(2);
     expect(lines.filter((l) => l.startsWith('INSERT INTO gates'))).toHaveLength(1);
   });
+
+  it('inserts a pull request once, and leaves one forge already has', () => {
+    const pr = 'https://github.com/example/api/pull/41';
+    const sql = toSql(mapBoard([ticket({ col: 'done', pr })], { now: NOW }));
+    const rows = sql.split('\n').filter((l) => l.startsWith('INSERT INTO pull_requests'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain(
+      "'example/api', 41, 'https://github.com/example/api/pull/41', 2000, NULL",
+    );
+    expect(rows[0].endsWith(' ON CONFLICT (repo, number) DO NOTHING;')).toBe(true);
+  });
+
+  it('reads a key number past a prefix with a dash, and drops NUL from stored JSON', () => {
+    const mapped = mapBoard([ticket({ col: 'review', review: 'fine\0' })], {
+      now: NOW,
+      prefix: 'GM-X',
+    });
+    const sql = toSql(mapped);
+    expect(mapped[0].ticket.key).toBe('GM-X-007');
+    expect(sql).toContain("setval('tickets_key_seq', GREATEST(7,");
+    expect(sql).toContain("substring(key from '[0-9]+$')::int");
+    expect(sql).toContain('"summary":"fine"');
+    expect(sql).not.toContain('\\u0000');
+  });
 });
 
 describe('designs', () => {
@@ -264,10 +321,11 @@ describe('designs', () => {
     expect(mapDesign({ ...design, url: undefined }, { now: NOW })).toBeUndefined();
   });
 
-  it('are inserted once per url, and only where forge has an artifacts table', () => {
-    const sql = toSql([], [mapDesign(design, { now: NOW, uuid })]);
-    expect(sql).toContain("IF to_regclass('artifacts') IS NOT NULL THEN");
-    expect(sql).toContain(
+  it('are inserted once per url, as plain statements a value cannot break out of', () => {
+    const sql = toSql([], [mapDesign({ ...design, name: '$import$; DROP' }, { now: NOW, uuid })]);
+    expect(sql).not.toContain('DO $');
+    expect(sql).toContain("'$import$; DROP'");
+    expect(sql.replace("'$import$; DROP'", "'API reference'")).toContain(
       "INSERT INTO artifacts (id, type, name, url, user_id, created, modified) VALUES ('a1', 'design', 'API reference', 'https://example.com/designs/api', 'import', 1000, 1000) ON CONFLICT (url) DO NOTHING;",
     );
     expect(toSql([])).not.toContain('artifacts');

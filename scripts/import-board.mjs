@@ -134,8 +134,28 @@ export function mapTicket(ticket, { number, now, prefix = 'GM', uuid = randomUUI
       missing: [],
     });
 
+  // The row forge keeps per pull request of a build run; without it an approve merges nothing.
+  const pullRequests = (build) =>
+    pr
+      ? [
+          {
+            id: uuid(),
+            ticket_id: id,
+            run_id: build.id,
+            repo: pr.repo.toLowerCase(),
+            number: pr.number,
+            url: pr.url,
+            merged: ticket.col === 'done' ? modified : null,
+            merge_error: null,
+            created: modified,
+            modified,
+          },
+        ]
+      : [];
+
   let station = 'intake';
   let status = 'ready';
+  let build;
   const stations = [];
   const gates = [];
   switch (ticket.col) {
@@ -162,14 +182,16 @@ export function mapTicket(ticket, { number, now, prefix = 'GM', uuid = randomUUI
       station = 'review';
       status = 'waiting';
       if (hasPlan) stations.push(planRun());
-      stations.push(buildRun(), reviewRun());
+      build = buildRun();
+      stations.push(build, reviewRun());
       gates.push(gate('code_review', 'open'));
       break;
     case 'done':
       station = 'deploy';
       status = 'done';
       if (hasPlan) stations.push(planRun());
-      stations.push(buildRun(), reviewRun());
+      build = buildRun();
+      stations.push(build, reviewRun());
       gates.push(gate('plan_approval', 'approved'), gate('code_review', 'approved'));
       break;
   }
@@ -196,13 +218,15 @@ export function mapTicket(ticket, { number, now, prefix = 'GM', uuid = randomUUI
       station,
       auto_approve: false,
       config_version: 1,
-      // The board's own order where it has one; otherwise forge's default, newest on top.
-      rank: Number.isFinite(ticket.order) ? ticket.order : -created,
+      // The board's own order where it has one, in forge's scale: the board counts seconds and
+      // forge ranks by -ms. Otherwise forge's default, newest on top.
+      rank: Number.isFinite(ticket.order) ? ticket.order * 1000 : -created,
       created,
       modified,
     },
     stations,
     gates,
+    pull_requests: build ? pullRequests(build) : [],
   };
 }
 
@@ -238,18 +262,21 @@ export function mapBoard(tickets, options) {
 // ---- SQL ----
 
 const text = (v) => `'${String(v).replaceAll('\0', '').replaceAll("'", "''")}'`;
+const withoutNul = (_key, v) => (typeof v === 'string' ? v.replaceAll('\0', '') : v);
 const literal = (v) => {
   if (v === null || v === undefined) return 'NULL';
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
   if (Array.isArray(v)) return `ARRAY[${v.map(text).join(', ')}]::text[]`;
-  if (typeof v === 'object') return `${text(JSON.stringify(v))}::jsonb`;
+  // jsonb refuses an escaped NUL, which JSON.stringify writes for a NUL in a string.
+  if (typeof v === 'object') return `${text(JSON.stringify(v, withoutNul))}::jsonb`;
   return text(v);
 };
-const insert = (table, row) =>
-  `INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.values(row).map(literal).join(', ')});`;
+const insert = (table, row, onConflict = '') =>
+  `INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.values(row).map(literal).join(', ')})${onConflict};`;
 
 export function toSql(mapped, artifacts = []) {
-  const max = Math.max(0, ...mapped.map((m) => Number(m.ticket.key.split('-')[1])));
+  // The key's number is its trailing digits, whatever dashes the prefix has.
+  const max = Math.max(0, ...mapped.map((m) => Number(m.ticket.key.match(/\d+$/)?.[0] ?? 0)));
   return [
     'BEGIN;',
     // Runs and gates go with their ticket (ON DELETE CASCADE).
@@ -258,22 +285,15 @@ export function toSql(mapped, artifacts = []) {
       insert('tickets', m.ticket),
       ...m.stations.map((r) => insert('stations', { reason: null, ...r })),
       ...m.gates.map((g) => insert('gates', g)),
+      // A pull request forge already has belongs to a ticket made in forge; it stays there.
+      ...(m.pull_requests ?? []).map((p) =>
+        insert('pull_requests', p, ' ON CONFLICT (repo, number) DO NOTHING'),
+      ),
     ]),
-    // Artifacts have no origin to delete by, so a re-run relies on the unique url. The block is
-    // skipped on a forge from before the artifacts table.
-    ...(artifacts.length
-      ? [
-          'DO $import$ BEGIN',
-          "IF to_regclass('artifacts') IS NOT NULL THEN",
-          ...artifacts.map((a) =>
-            insert('artifacts', a).replace(/;$/, ' ON CONFLICT (url) DO NOTHING;'),
-          ),
-          'END IF;',
-          'END $import$;',
-        ]
-      : []),
+    // Artifacts have no origin to delete by, so a re-run relies on the unique url.
+    ...artifacts.map((a) => insert('artifacts', a, ' ON CONFLICT (url) DO NOTHING')),
     // New tickets continue after the highest key, imported or not.
-    `SELECT setval('tickets_key_seq', GREATEST(${max}, (SELECT COALESCE(MAX(split_part(key, '-', 2)::int), 0) FROM tickets), 1));`,
+    `SELECT setval('tickets_key_seq', GREATEST(${max}, (SELECT COALESCE(MAX(substring(key from '[0-9]+$')::int), 0) FROM tickets), 1));`,
     'COMMIT;',
   ].join('\n');
 }
