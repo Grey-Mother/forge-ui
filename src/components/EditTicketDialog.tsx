@@ -3,9 +3,11 @@ import { useEditTicket } from '../api/queries';
 import { RISK_LEVELS } from '../api/types';
 import type { CreateTicket, Risk, RiskLevel, Ticket, UpdateTicket } from '../api/types';
 import { plainReason } from '../lib/board';
+import { nudge } from '../lib/nudge';
 import { toast } from '../lib/toast';
 import { Dialog } from './Dialog';
-import { TicketFields, isProblem, textFieldsOf, toCreateTicket } from './NewTicketDialog';
+import { invalidIf, isInvalid, useProblems, type Invalid } from './Field';
+import { TicketFields, textFieldsOf, toCreateTicket } from './NewTicketDialog';
 
 /** Forge counts a ticket without a risk as the highest level. */
 const UNSET_RISK: RiskLevel = 'R3';
@@ -82,28 +84,29 @@ function choiceChanges(next: CreateTicket, changed: (name: string) => boolean): 
  * The form's text as the body of PATCH /v1/tickets/{id}, with only the fields that changed, or
  * what is wrong with it.
  */
-export function toUpdateTicket(ticket: Ticket, form: Form): UpdateTicket | string {
-  const next: CreateTicket | string = toCreateTicket(form);
-  if (isProblem(next)) return next;
+export function toUpdateTicket(ticket: Ticket, form: Form): UpdateTicket | Invalid {
+  const next: CreateTicket | Invalid = toCreateTicket(form);
+  if (isInvalid(next)) return next;
   const was: Form = formOf(ticket);
   const changed: (name: string) => boolean = changedIn(was, form);
   const risk: Risk | undefined = riskChange(next, changed);
   const error: string | undefined = riskError(ticket, risk);
-  if (error) return error;
+  if (error) return { problems: { reason: error } };
   const body: UpdateTicket = {
     ...textChanges(next, changed),
     ...choiceChanges(next, changed),
     ...(risk && { risk }),
   };
 
-  if (!Object.keys(body).length) return 'Nothing changed.';
+  const unchanged = invalidIf(Object.keys(body).length ? {} : { form: 'Nothing changed.' });
+  if (unchanged) return unchanged;
   return body;
 }
 
-/** Saving an edit: what is wrong with the form, or forge's refusal, shows as `error`. */
+/** Saving an edit: what is wrong with each field, or forge's refusal as the form's problem. */
 function useSaveEdit(opened: Ticket, onClose: () => void) {
   const edit = useEditTicket();
-  const [error, setError] = useState('');
+  const { problems, setProblems, onInput } = useProblems();
   const save = (body: UpdateTicket) =>
     edit.mutate(
       { id: opened.id, body },
@@ -113,39 +116,40 @@ function useSaveEdit(opened: Ticket, onClose: () => void) {
           onClose();
         },
         // NOTE: forge's own reason for a 400 or a 409, in plain words; it saved nothing.
-        onError: (refusal: Error) => setError(plainReason(refusal.message, opened)),
+        onError: (refusal: Error) => setProblems({ form: plainReason(refusal.message, opened) }),
       },
     );
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form: Form = textFieldsOf(e.currentTarget);
-    const body: UpdateTicket | string = toUpdateTicket(opened, form);
-    if (isProblem(body)) {
-      setError(body);
+    const body: UpdateTicket | Invalid = toUpdateTicket(opened, form);
+    if (isInvalid(body)) {
+      setProblems(body.problems);
+      nudge(e.currentTarget, body.problems);
       return;
     }
 
-    setError('');
+    setProblems({});
     save(body);
   };
 
-  return { error, submit, saving: edit.isPending };
+  return { problems, onInput, submit, saving: edit.isPending };
 }
 
 export function EditTicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) {
   // NOTE: the ticket as it was on open; a change polled in since is not the person's edit.
   const [opened] = useState<Ticket>(ticket);
-  const { error, submit, saving } = useSaveEdit(opened, onClose);
+  const { problems, onInput, submit, saving } = useSaveEdit(opened, onClose);
   return (
     <Dialog title={`Edit ${opened.key}`} onClose={onClose} busy={saving}>
-      <form onSubmit={submit} noValidate className="flex min-h-0 flex-col">
+      <form onSubmit={submit} onInput={onInput} noValidate className="flex min-h-0 flex-col">
         <div className="grid gap-3.5 overflow-y-auto p-4">
-          <TicketFields defaults={formOf(opened)} />
+          <TicketFields defaults={formOf(opened)} problems={problems} />
         </div>
         <div className="border-line flex items-center gap-2 border-t px-4 py-3">
-          <p role="alert" className="text-bad mr-auto text-[13px]">
-            {error}
+          <p role="alert" className="text-bad text-body mr-auto">
+            {problems.form}
           </p>
           <button type="button" className="btn" onClick={onClose} disabled={saving}>
             Cancel

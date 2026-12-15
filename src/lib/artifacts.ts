@@ -1,3 +1,4 @@
+import { invalidIf, type Invalid } from '../components/Field';
 import type { ArtifactType, CreateArtifact } from '../api/types';
 import { ARTIFACT_TYPES } from '../api/types';
 
@@ -37,17 +38,25 @@ export const openable = (url: string) => /^https?:\/\//.test(url);
 const PRESIGNED = /[?&](X-Amz-Signature|X-Amz-Credential|X-Amz-Expires|AWSAccessKeyId|Signature)=/i;
 
 /** The form's text as the body of POST /v1/artifacts, or what is wrong with it. */
-export function toCreateArtifact(form: Record<string, string>): CreateArtifact | string {
+export function toCreateArtifact(form: Record<string, string>): CreateArtifact | Invalid {
   const name = form.name?.trim() ?? '';
   const url = form.url?.trim() ?? '';
-  if (!isArtifactType(form.type)) return 'Pick a type.';
-  if (!name) return 'Give it a name.';
-  if (name.length > 300) return 'The name can be at most 300 characters.';
-  if (!url) return 'Paste its link.';
-  if (!/^(https|http|s3):\/\/\S+$/.test(url))
-    return 'The link must start with https://, http:// or s3://.';
-  if (url.length > 512) return 'The link can be at most 512 characters.';
-  if (PRESIGNED.test(url))
-    return 'That is a presigned link, which expires. Use the permanent link.';
-  return { type: form.type, name, url };
+  const type = form.type;
+  const invalid = invalidIf({
+    ...(!isArtifactType(type) && { type: 'Pick a type.' }),
+    ...(!name && { name: 'Give it a name.' }),
+    ...(name.length > 300 && { name: 'The name can be at most 300 characters.' }),
+    ...(!url && { url: 'Paste its link.' }),
+    ...(url &&
+      !/^(https|http|s3):\/\/\S+$/.test(url) && {
+        url: 'The link must start with https://, http:// or s3://.',
+      }),
+    ...(url.length > 512 && { url: 'The link can be at most 512 characters.' }),
+    ...(PRESIGNED.test(url) && {
+      url: 'That is a presigned link, which expires. Use the permanent link.',
+    }),
+  });
+  if (invalid) return invalid;
+  // NOTE: no problem means isArtifactType held above.
+  return { type: type as ArtifactType, name, url };
 }

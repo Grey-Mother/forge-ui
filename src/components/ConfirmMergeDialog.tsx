@@ -17,7 +17,7 @@ export function ConfirmMergeDialog({
       onClose={onClose}
       className="w-[min(460px,94vw)]"
     >
-      <div className="grid gap-2 p-4 text-[13.5px]">
+      <div className="grid gap-2 p-4 text-body">
         <p>
           Moving {ticket.key} to Done approves its code review. Forge then merges its pull requests.
         </p>

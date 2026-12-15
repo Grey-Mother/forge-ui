@@ -50,7 +50,12 @@ function renderTicket(
   {
     refusal,
     after,
-  }: { refusal?: { status: number; description: string }; after?: Partial<Ticket> } = {},
+    entry = '/tickets/t1',
+  }: {
+    refusal?: { status: number; description: string };
+    after?: Partial<Ticket>;
+    entry?: string;
+  } = {},
 ) {
   const ticket: Ticket = { ...TICKET, ...over };
   let written = false;
@@ -72,7 +77,7 @@ function renderTicket(
   const qc = new QueryClient();
   render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={['/tickets/t1']}>
+      <MemoryRouter initialEntries={[entry]}>
         <ToastProbe />
         <Suspense fallback="loading">
           <Routes>
@@ -89,20 +94,54 @@ it("shows the current station's runs, and another station's when it is picked", 
   const user = userEvent.setup();
   renderTicket();
   const pipeline = within(await screen.findByRole('region', { name: 'Pipeline' }));
-  expect(pipeline.getByRole('button', { name: /Build/, pressed: true })).toHaveTextContent(
-    'attempt 2',
-  );
+  expect(pipeline.getByRole('button', { name: /Build/, pressed: true })).toHaveTextContent('try 2');
   expect(pipeline.getByText('run-build-1')).toBeInTheDocument();
   expect(pipeline.getByText('run-build-2')).toBeInTheDocument();
   expect(pipeline.queryByText('run-plan-1')).not.toBeInTheDocument();
-  expect(pipeline.getByText('Needs a person')).toBeInTheDocument();
+  expect(pipeline.getAllByText(/needs a person/).length).toBeGreaterThan(0);
 
   await user.click(pipeline.getByRole('button', { name: /Plan/ }));
   expect(pipeline.getByText('run-plan-1')).toBeInTheDocument();
   expect(pipeline.queryByText('run-build-1')).not.toBeInTheDocument();
 
   await user.click(pipeline.getByRole('button', { name: /Intake/ }));
-  expect(pipeline.getByText('No agent runs here.')).toBeInTheDocument();
+  expect(pipeline.getByText(/no agent runs here/)).toBeInTheDocument();
+});
+
+it('opens at the station a link names', async () => {
+  renderTicket({}, { entry: '/tickets/t1?station=plan' });
+  const pipeline = within(await screen.findByRole('region', { name: 'Pipeline' }));
+  expect(pipeline.getByRole('button', { name: /Plan/, pressed: true })).toBeInTheDocument();
+  expect(pipeline.getByText('run-plan-1')).toBeInTheDocument();
+});
+
+it('decides the open gate: changes need a comment, which goes to forge', async () => {
+  const user = userEvent.setup();
+  setPref('me', 'maya');
+  renderTicket({
+    station: 'review',
+    gate: { id: 'g1', kind: 'code_review', created: '2026-12-08T10:15:00.000Z' },
+  });
+  await user.click(await screen.findByRole('button', { name: 'Decide' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Code review · GM-007' }));
+  await user.click(dialog.getByRole('radio', { name: /Request changes/ }));
+  await user.click(dialog.getByRole('button', { name: 'Request changes' }));
+  expect(dialog.getByRole('textbox', { name: 'What to change' })).toHaveAccessibleDescription(
+    'Say what to change.',
+  );
+  expect(writes()).toEqual([]);
+
+  await user.type(dialog.getByRole('textbox', { name: 'What to change' }), 'Add a test');
+  await user.click(dialog.getByRole('button', { name: 'Request changes' }));
+  await waitFor(() =>
+    expect(writes()).toEqual([
+      {
+        url: '/api/v1/gates/g1',
+        method: 'PATCH',
+        body: { status: 'changes_requested', comment: 'Add a test' },
+      },
+    ]),
+  );
 });
 
 it('folds a long description and the tail of a long list', async () => {
@@ -269,9 +308,9 @@ describe('the ••• menu', () => {
 
     await user.selectOptions(dialog.getByRole('combobox', { name: 'Risk' }), 'R1');
     await user.click(dialog.getByRole('button', { name: 'Save changes' }));
-    expect(dialog.getByRole('alert')).toHaveTextContent(
-      'Lowering the risk from R2 to R1 needs a reason.',
-    );
+    expect(
+      dialog.getByRole('textbox', { name: /Why this risk level/ }),
+    ).toHaveAccessibleDescription('Lowering the risk from R2 to R1 needs a reason.');
     expect(writes()).toEqual([]);
 
     await user.type(dialog.getByRole('textbox', { name: /Why this risk level/ }), 'only docs');
@@ -375,7 +414,7 @@ describe('toUpdateTicket', () => {
   };
 
   it('sends only the fields that changed', () => {
-    expect(toUpdateTicket(TICKET, FORM)).toBe('Nothing changed.');
+    expect(toUpdateTicket(TICKET, FORM)).toEqual({ problems: { form: 'Nothing changed.' } });
     expect(toUpdateTicket(TICKET, { ...FORM, title: 'New title' })).toEqual({ title: 'New title' });
     expect(
       toUpdateTicket(TICKET, {
@@ -395,9 +434,9 @@ describe('toUpdateTicket', () => {
       type: 'bug',
       priority: 'low',
     });
-    expect(toUpdateTicket(TICKET, { ...FORM, repositories: '' })).toBe(
-      'Name at least one repository, as owner/name.',
-    );
+    expect(toUpdateTicket(TICKET, { ...FORM, repositories: '' })).toEqual({
+      problems: { repositories: 'Name at least one repository, as owner/name.' },
+    });
   });
 
   it.each([
@@ -406,17 +445,22 @@ describe('toUpdateTicket', () => {
       from: undefined,
       to: 'R2',
       reason: '',
-      result: 'Lowering the risk from R3 to R2 needs a reason.',
+      result: { problems: { reason: 'Lowering the risk from R3 to R2 needs a reason.' } },
     },
     { from: undefined, to: 'R3', reason: '', result: { risk: { level: 'R3' } } },
-    { from: 'R1', to: 'R0', reason: '', result: 'Lowering the risk from R1 to R0 needs a reason.' },
+    {
+      from: 'R1',
+      to: 'R0',
+      reason: '',
+      result: { problems: { reason: 'Lowering the risk from R1 to R0 needs a reason.' } },
+    },
     { from: 'R1', to: 'R0', reason: 'docs', result: { risk: { level: 'R0', reason: 'docs' } } },
     // Forge takes no reason of only spaces, so it counts as none.
     {
       from: 'R1',
       to: 'R0',
       reason: '   ',
-      result: 'Lowering the risk from R1 to R0 needs a reason.',
+      result: { problems: { reason: 'Lowering the risk from R1 to R0 needs a reason.' } },
     },
     { from: 'R1', to: 'R3', reason: '   ', result: { risk: { level: 'R3' } } },
     {
@@ -429,10 +473,10 @@ describe('toUpdateTicket', () => {
       from: 'R1',
       to: 'R0',
       reason: 'x'.repeat(501),
-      result: 'The risk reason can be at most 500 characters.',
+      result: { problems: { reason: 'The risk reason can be at most 500 characters.' } },
     },
     { from: 'R1', to: 'R3', reason: '', result: { risk: { level: 'R3' } } },
-    { from: 'R1', to: 'R1', reason: '', result: 'Nothing changed.' },
+    { from: 'R1', to: 'R1', reason: '', result: { problems: { form: 'Nothing changed.' } } },
     { from: 'R1', to: 'R1', reason: 'why', result: { risk: { level: 'R1', reason: 'why' } } },
   ] as const)('risk $from to $to with reason "$reason"', ({ from, to, reason, result }) => {
     const ticket: Ticket = { ...TICKET, ...(from && { risk: { level: from } }) };

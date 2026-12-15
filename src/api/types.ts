@@ -29,9 +29,14 @@ export interface OpenGate {
   created: string;
 }
 
-/** The body of PATCH /v1/gates/{id}. The UI only approves: a move is an approval. */
+export const GATE_DECISIONS = ['approved', 'changes_requested', 'rejected'] as const;
+export type GateDecision = (typeof GATE_DECISIONS)[number];
+
+/** The body of PATCH /v1/gates/{id}. */
 export interface DecideGate {
-  status: 'approved';
+  status: GateDecision;
+  /** Why. On a plan approval with changes requested, the next plan run's task carries it. */
+  comment?: string;
 }
 
 /** A pull request of the ticket's latest succeeded build run. */
@@ -92,6 +97,8 @@ export interface TicketSummary {
 
 export interface Ticket extends TicketSummary {
   stations: StationRecord[];
+  /** The artifacts the ticket's runs produced, its plans among them. */
+  artifacts?: Artifact[];
 }
 
 /** The body of POST /v1/tickets. */

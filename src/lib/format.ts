@@ -22,3 +22,7 @@ export function nameColor(name: string) {
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return AVATAR_COLORS[h % AVATAR_COLORS.length]!;
 }
+
+/** One view-transition name per ticket, shared by its board card and its pipeline row. */
+export const ticketTransition = (id: string): string =>
+  `ticket-${id.replace(/[^a-zA-Z0-9-]/g, '')}`;

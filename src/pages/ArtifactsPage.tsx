@@ -13,6 +13,8 @@ import {
   urlSource,
 } from '../lib/artifacts';
 import { ago, cx } from '../lib/format';
+import { Field, isInvalid, useProblems } from '../components/Field';
+import { nudge } from '../lib/nudge';
 import { toast } from '../lib/toast';
 
 const TYPE_COLOR = {
@@ -38,7 +40,7 @@ const SOURCE_COLOR = {
 function Source({ url }: { url: string }) {
   const { kind, label } = urlSource(url);
   return (
-    <span className="text-muted inline-flex min-w-0 items-center gap-1.5 font-mono text-[11px]">
+    <span className="text-muted inline-flex min-w-0 items-center gap-1.5 font-mono text-micro">
       <i
         className={cx(
           'size-2 shrink-0',
@@ -53,13 +55,17 @@ function Source({ url }: { url: string }) {
 
 function NewArtifact({ type }: { type: string }) {
   const create = useCreateArtifact();
-  const [error, setError] = useState('');
+  const { problems, setProblems, onInput } = useProblems();
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
     const body = toCreateArtifact(Object.fromEntries(new FormData(form)) as Record<string, string>);
-    if (typeof body === 'string') return setError(body);
-    setError('');
+    if (isInvalid(body)) {
+      setProblems(body.problems);
+      nudge(form, body.problems);
+      return;
+    }
+    setProblems({});
     create.mutate(body, {
       onSuccess: ({ artifact, existed }) => {
         toast(
@@ -72,8 +78,14 @@ function NewArtifact({ type }: { type: string }) {
     });
   };
   return (
-    <form onSubmit={submit} noValidate aria-label="New artifact" className="grid gap-1.5">
-      <div className="flex flex-wrap gap-2">
+    <form
+      onSubmit={submit}
+      onInput={onInput}
+      noValidate
+      aria-label="New artifact"
+      className="grid gap-1.5"
+    >
+      <div className="flex flex-wrap items-start gap-2">
         {/* Keyed so the type follows the tab you are on. */}
         <select
           key={type}
@@ -88,30 +100,40 @@ function NewArtifact({ type }: { type: string }) {
             </option>
           ))}
         </select>
-        <input
-          name="name"
-          aria-label="Name"
-          placeholder="Name"
-          maxLength={300}
-          autoComplete="off"
-          className="field h-9 min-w-40 flex-1 py-0"
-        />
-        <input
-          name="url"
-          aria-label="Link"
-          placeholder="Link: https://, http:// or s3://"
-          maxLength={512}
-          autoComplete="off"
-          spellCheck={false}
-          className="field h-9 min-w-56 flex-[2] py-0"
-        />
+        <Field name="name" problems={problems} className="min-w-40 flex-1">
+          {(props) => (
+            <input
+              {...props}
+              aria-label="Name"
+              placeholder="Name"
+              maxLength={300}
+              required
+              autoComplete="off"
+              className="field h-9 w-full py-0"
+            />
+          )}
+        </Field>
+        <Field name="url" problems={problems} className="min-w-56 flex-[2]">
+          {(props) => (
+            <input
+              {...props}
+              aria-label="Link"
+              placeholder="Link: https://, http:// or s3://"
+              maxLength={512}
+              required
+              autoComplete="off"
+              spellCheck={false}
+              className="field h-9 w-full py-0"
+            />
+          )}
+        </Field>
         <button type="submit" className="btn btn-pri" disabled={create.isPending}>
           <Icon name="plus" />
           Add
         </button>
       </div>
-      <p role="alert" className="text-bad min-h-4 text-[12.5px]">
-        {error}
+      <p role="alert" className="text-bad text-caption empty:hidden">
+        {problems.form ?? problems.type}
       </p>
     </form>
   );
@@ -124,7 +146,7 @@ function Row({ artifact }: { artifact: Artifact }) {
     <tr className="hover:bg-panel2/60 [&:last-child>td]:border-b-0">
       <td className="td">
         <span
-          className="inline-flex items-center gap-1.5 font-mono text-[11px] whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 font-mono text-micro whitespace-nowrap"
           style={{ color: TYPE_COLOR[artifact.type] }}
         >
           <i className="size-1.5 rounded-full bg-current" />
@@ -138,13 +160,13 @@ function Row({ artifact }: { artifact: Artifact }) {
             target="_blank"
             rel="noopener noreferrer"
             title={artifact.url}
-            className="flex items-center gap-1.5 font-medium underline-offset-2 hover:underline"
+            className="flex items-center gap-1.5 font-semibold underline-offset-2 hover:underline"
           >
             <span className="truncate">{artifact.name}</span>
             <Icon name="arrow" size={11} className="text-soft" />
           </a>
         ) : (
-          <span title={artifact.url} className="block truncate font-medium">
+          <span title={artifact.url} className="block truncate font-semibold">
             {artifact.name}
           </span>
         )}
@@ -153,7 +175,7 @@ function Row({ artifact }: { artifact: Artifact }) {
         <Source url={artifact.url} />
       </td>
       <td className="td">
-        <span className="text-muted flex items-center gap-1.5 text-[12.5px]">
+        <span className="text-muted flex items-center gap-1.5 text-caption">
           <Avatar name={artifact.user_id} size={20} />
           {artifact.user_id}
         </span>
@@ -266,7 +288,7 @@ export function Component() {
           )}
         >
           {error ? (
-            <p className="text-bad p-4 text-[13px]">{error.message}</p>
+            <p className="text-bad p-4 text-body">{error.message}</p>
           ) : isPending ? (
             <p className="label animate-breathe p-4">loading…</p>
           ) : rows.length ? (

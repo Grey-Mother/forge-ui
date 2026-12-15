@@ -19,7 +19,7 @@ export function setPref(p: Pref, value: string) {
   } catch {
     // Storage is blocked: the choice lasts until reload.
   }
-  if (p === 'theme') document.documentElement.classList.toggle('light', value === 'light');
+  if (p === 'theme') document.documentElement.classList.toggle('dark', value === 'dark');
   listeners.forEach((l) => l());
 }
 

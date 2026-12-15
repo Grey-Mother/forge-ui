@@ -10,11 +10,31 @@ import type {
 } from '../api/types';
 
 export const COLUMNS = [
-  { id: 'backlog', name: 'Backlog', color: 'var(--color-soft)' },
-  { id: 'plan', name: 'Plan', color: 'var(--color-plan)' },
-  { id: 'build', name: 'Build', color: 'var(--color-ink)' },
-  { id: 'review', name: 'Review', color: 'var(--color-human)' },
-  { id: 'done', name: 'Done', color: 'var(--color-ok)' },
+  {
+    id: 'backlog',
+    name: 'Backlog',
+    color: 'var(--color-soft)',
+    does: 'Waits for a person to start it',
+  },
+  {
+    id: 'plan',
+    name: 'Plan',
+    color: 'var(--color-plan)',
+    does: 'Plan agent drafts, a person approves',
+  },
+  {
+    id: 'build',
+    name: 'Build',
+    color: 'var(--color-ink)',
+    does: 'Code agent builds and opens the PR',
+  },
+  {
+    id: 'review',
+    name: 'Review',
+    color: 'var(--color-human)',
+    does: 'Review agents read, a person merges',
+  },
+  { id: 'done', name: 'Done', color: 'var(--color-ok)', does: 'Merged by forge' },
 ] as const;
 export type ColumnId = (typeof COLUMNS)[number]['id'];
 
@@ -377,15 +397,87 @@ export const isSettled = (t: Pick<TicketSummary, 'status'>): boolean =>
 
 export const PRIORITY_LEVEL: Record<Priority, number> = { critical: 3, high: 3, medium: 2, low: 1 };
 
-export interface TicketFilter {
-  user?: string;
-  tag?: string;
-  q?: string;
+/** All tickets, the ones forge or a person is on now, the ones that wait for a person, or yours. */
+export const SCOPES = ['all', 'active', 'waiting', 'mine'] as const;
+export type Scope = (typeof SCOPES)[number];
+const isScope = (value: string | null): value is Scope => SCOPES.some((s) => s === value);
+
+/** What a filter can narrow. Values of one facet add up; different facets narrow each other. */
+export const FACETS = ['user', 'tag', 'priority', 'risk'] as const;
+export type Facet = (typeof FACETS)[number];
+
+export interface TicketFilter extends Record<Facet, string[]> {
+  q: string;
+  scope: Scope;
+  /** Whether cancelled, failed and rolled back tickets show. */
+  closed: boolean;
 }
 
-export function matchesFilter(t: TicketSummary, f: TicketFilter) {
-  if (f.user && t.user_id !== f.user) return false;
-  if (f.tag && !t.tags.includes(f.tag)) return false;
+/** A ticket's values of each facet. Forge counts a ticket without a risk as the highest level. */
+export const FACET_VALUES: Record<Facet, (t: TicketSummary) => string[]> = {
+  user: (t) => [t.user_id],
+  tag: (t) => t.tags,
+  priority: (t) => (t.priority ? [t.priority] : []),
+  risk: (t) => [t.risk?.level ?? 'R3'],
+};
+
+/** The board's filter as the URL has it, so a filtered board can be shared and survives Back. */
+export function readFilter(params: URLSearchParams): TicketFilter {
+  const scope: string | null = params.get('scope');
+  const filter: TicketFilter = {
+    q: params.get('q') ?? '',
+    scope: isScope(scope) ? scope : 'all',
+    closed: params.has('closed'),
+    user: params.getAll('user'),
+    tag: params.getAll('tag'),
+    priority: params.getAll('priority'),
+    risk: params.getAll('risk'),
+  };
+
+  return filter;
+}
+
+/** `params` with `filter` written in; what shows everything is left out, and the rest is kept. */
+export function writeFilter(params: URLSearchParams, filter: TicketFilter): URLSearchParams {
+  const next: URLSearchParams = new URLSearchParams(params);
+  for (const key of ['q', 'scope', 'closed', ...FACETS]) next.delete(key);
+  if (filter.q) next.set('q', filter.q);
+  if (filter.scope !== 'all') next.set('scope', filter.scope);
+  if (filter.closed) next.set('closed', '1');
+  for (const facet of FACETS) for (const value of filter[facet]) next.append(facet, value);
+
+  return next;
+}
+
+export const NO_FILTER: TicketFilter = readFilter(new URLSearchParams());
+
+/** `filter` with `value` of `facet` picked, or let go when it was. */
+export function toggleFacet(filter: TicketFilter, facet: Facet, value: string): TicketFilter {
+  const was: string[] = filter[facet];
+  const values: string[] = was.includes(value) ? was.filter((v) => v !== value) : [...was, value];
+
+  return { ...filter, [facet]: values };
+}
+
+/** Whether forge or a person is on the ticket right now. */
+export const isActive = (t: Pick<TicketSummary, 'status'>): boolean =>
+  t.status === 'in_progress' || t.status === 'waiting';
+
+export function inScope(t: TicketSummary, scope: Scope, me: string): boolean {
+  if (scope === 'active') return isActive(t);
+  if (scope === 'waiting') return isWaiting(t);
+  if (scope === 'mine') return t.user_id === me;
+  return true;
+}
+
+/** How many values the filter's facets hold: search, scope and closed left out. */
+export const filterCount = (f: TicketFilter): number =>
+  FACETS.reduce((n, facet) => n + f[facet].length, 0);
+
+export function matchesFilter(t: TicketSummary, f: Partial<TicketFilter>) {
+  const matchesFacet = (facet: Facet): boolean =>
+    !f[facet]?.length || FACET_VALUES[facet](t).some((value) => f[facet]!.includes(value));
+  if (!FACETS.every(matchesFacet)) return false;
   const q = f.q?.trim().toLowerCase();
   if (!q) return true;
   return [t.key, t.title, t.description, t.user_id, ...t.tags].some((s) =>

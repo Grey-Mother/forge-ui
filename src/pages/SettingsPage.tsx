@@ -17,8 +17,8 @@ function Section({
 }) {
   return (
     <section aria-label={title} className="panel p-4">
-      <h2 className="text-[15px] font-medium">{title}</h2>
-      <p className="text-muted mt-0.5 mb-3 text-[13px]">{note}</p>
+      <h2 className="text-title font-semibold">{title}</h2>
+      <p className="text-muted mt-0.5 mb-3 text-body">{note}</p>
       {children}
     </section>
   );
@@ -27,11 +27,11 @@ function Section({
 function Health() {
   const { data, error, isPending } = useHealth();
   if (isPending) return <p className="label animate-breathe">asking forge…</p>;
-  if (error) return <p className="text-bad text-[13px]">{error.message}</p>;
+  if (error) return <p className="text-bad text-body">{error.message}</p>;
   const dot = (ok: boolean) => <i className={cx('size-2 rounded-full', ok ? 'bg-ok' : 'bg-bad')} />;
   return (
-    <ul className="grid gap-1.5 text-[13px]">
-      <li className="flex items-center gap-2 font-medium">
+    <ul className="grid gap-1.5 text-body">
+      <li className="flex items-center gap-2 font-semibold">
         {dot(data.status === 'ok')} forge is {data.status}
       </li>
       {data.dependencies.map((d) => (
@@ -45,7 +45,7 @@ function Health() {
 
 export function Component() {
   const me = usePref('me');
-  const theme = usePref('theme') === 'light' ? 'light' : 'dark';
+  const theme = usePref('theme') === 'dark' ? 'dark' : 'light';
   const [name, setName] = useState(me);
 
   const save = (e: FormEvent) => {
@@ -82,7 +82,7 @@ export function Component() {
         </Section>
         <Section title="Theme" note="Kept in this browser.">
           <div role="group" aria-label="Theme" className="flex gap-1.5">
-            {(['dark', 'light'] as const).map((t) => (
+            {(['light', 'dark'] as const).map((t) => (
               <button
                 key={t}
                 type="button"
@@ -99,11 +99,11 @@ export function Component() {
           title="Forge API"
           note="Every ticket on every page comes from forge. Nothing is stored in this UI."
         >
-          <dl className="mb-3 grid gap-1.5 text-[13px]">
+          <dl className="mb-3 grid gap-1.5 text-body">
             <div className="flex gap-3">
               <dt className="label w-20 pt-0.5">api base</dt>
               <dd>
-                <code className="font-mono text-[12px]">{API_BASE}</code>{' '}
+                <code className="font-mono text-caption">{API_BASE}</code>{' '}
                 <span className="text-muted">
                   on this origin, proxied to forge (set by FORGE_API_URL).
                 </span>

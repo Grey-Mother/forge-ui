@@ -19,10 +19,16 @@ type IconName =
   | 'agent'
   | 'settings'
   | 'sun'
-  | 'moon';
+  | 'moon'
+  | 'filter'
+  | 'pr'
+  | 'merged'
+  | 'corner'
+  | 'alert';
 
 const PATHS: Record<IconName, ReactNode> = {
   plus: <path d="M8 3v10M3 8h10" />,
+  alert: <path d="M8 14.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM8 4.8v3.6M8 11h.01" />,
   close: <path d="m4 4 8 8M12 4l-8 8" />,
   spark: <path d="M8 1.5v13M1.5 8h13M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2" strokeWidth="2" />,
   arrow: <path d="M5 11 11 5M6 5h5v5" />,
@@ -63,6 +69,24 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   moon: <path d="M13 9.5A5.5 5.5 0 0 1 6.5 3 5.5 5.5 0 1 0 13 9.5Z" strokeLinejoin="round" />,
+  filter: <path d="M2.5 3.5h11L9.3 8.6v3.9l-2.6 1.2V8.6z" strokeLinejoin="round" />,
+  pr: (
+    <>
+      <circle cx="4.5" cy="3.5" r="1.5" />
+      <circle cx="4.5" cy="12.5" r="1.5" />
+      <circle cx="11.5" cy="12.5" r="1.5" />
+      <path d="M4.5 5v6M11.5 11V6.5a2 2 0 0 0-2-2H7.5M9 3l-1.5 1.5L9 6" />
+    </>
+  ),
+  merged: (
+    <>
+      <circle cx="4.5" cy="3.5" r="1.5" />
+      <circle cx="4.5" cy="12.5" r="1.5" />
+      <circle cx="11.5" cy="8" r="1.5" />
+      <path d="M4.5 5v6M4.5 5.5c0 2 2 2.5 5.5 2.5" />
+    </>
+  ),
+  corner: <path d="M5 3v6.5a1.5 1.5 0 0 0 1.5 1.5H12M9.5 8.5 12 11l-2.5 2.5" />,
 };
 
 export function Icon({
@@ -110,7 +134,7 @@ export function Avatar({ name, size = 22 }: { name?: string; size?: number }) {
         background: `color-mix(in srgb, ${color} 18%, transparent)`,
         boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color} 35%, transparent)`,
       }}
-      className="grid shrink-0 place-items-center rounded-full font-mono font-medium"
+      className="grid shrink-0 place-items-center rounded-full font-mono font-semibold"
     >
       {name[0]!.toUpperCase()}
     </span>
@@ -142,7 +166,7 @@ export function PriorityTag({ prio }: { prio?: Priority }) {
     <span
       title={`${prio} priority`}
       className={cx(
-        'inline-flex items-center gap-1 font-mono text-[11px]',
+        'inline-flex items-center gap-1 font-mono text-micro',
         prio === 'critical' || prio === 'high'
           ? 'text-bad'
           : prio === 'medium'
@@ -151,7 +175,8 @@ export function PriorityTag({ prio }: { prio?: Priority }) {
       )}
     >
       <PriorityBars prio={prio} />
-      {prio}
+      {/* NOTE: on a narrow card the bars say it, and the ticket's tag gets the room. */}
+      <span className="@max-[200px]:hidden">{prio}</span>
     </span>
   );
 }
@@ -222,7 +247,7 @@ export function ColumnIcon({ id, color }: { id: ColumnId; color: string }) {
 /** A ticket tag, with a stable colour per name. */
 export function Tag({ name }: { name: string }) {
   return (
-    <span className="text-muted inline-flex min-w-0 items-center gap-1.5 font-mono text-[11px]">
+    <span className="text-muted inline-flex min-w-0 items-center gap-1.5 font-mono text-micro">
       <i className="size-1.5 shrink-0 rounded-full" style={{ background: nameColor(name) }} />
       <span className="truncate">{name}</span>
     </span>
@@ -239,14 +264,14 @@ const RISK_COLOR: Record<RiskLevel, string> = {
 export function RiskBadge({ risk }: { risk?: Risk }) {
   if (!risk)
     return (
-      <span className="text-soft font-mono text-[11px]" title="No risk level set">
+      <span className="text-soft font-mono text-micro" title="No risk level set">
         –
       </span>
     );
   return (
     <span
       title={risk.reason}
-      className="rounded px-1.5 py-0.5 font-mono text-[11px] font-medium"
+      className="rounded px-1.5 py-0.5 font-mono text-micro font-semibold"
       style={{
         color: RISK_COLOR[risk.level],
         background: `color-mix(in srgb, ${RISK_COLOR[risk.level]} 15%, transparent)`,
@@ -270,7 +295,7 @@ const STATUS_COLOR: Record<TicketStatus, string> = {
 export function StatusBadge({ status }: { status: TicketStatus }) {
   return (
     <span
-      className="inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap"
+      className="inline-flex items-center gap-1.5 text-caption whitespace-nowrap"
       style={{ color: STATUS_COLOR[status] }}
     >
       <i
@@ -298,11 +323,11 @@ export function PageHeader({
   return (
     <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 px-6 pt-6 pb-4">
       <div>
-        <h1 className="text-[22px] leading-tight font-medium tracking-tight text-balance">
+        <h1 className="text-display font-bold text-balance">
           {title}
           {accent && <em className="font-serif text-[1.12em] font-normal"> {accent}</em>}
         </h1>
-        {lede && <p className="text-muted mt-1 max-w-[80ch] text-[13px]">{lede}</p>}
+        {lede && <p className="text-muted mt-1 max-w-[80ch] text-body">{lede}</p>}
       </div>
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
     </header>
@@ -311,7 +336,7 @@ export function PageHeader({
 
 export function Empty({ children }: { children: ReactNode }) {
   return (
-    <div className="border-line text-soft rounded-lg border border-dashed px-3 py-6 text-center font-mono text-[11px]">
+    <div className="border-line text-soft rounded-lg border border-dashed px-3 py-6 text-center font-mono text-micro">
       {children}
     </div>
   );
@@ -321,12 +346,114 @@ export function Stat({ label, value, tone }: { label: string; value: ReactNode; 
   return (
     <div className="panel px-4 py-3">
       <div className="label">{label}</div>
-      <div
-        className="mt-1 text-2xl font-medium tracking-tight tabular-nums"
-        style={{ color: tone }}
-      >
+      <div className="text-display mt-1 font-semibold tabular-nums" style={{ color: tone }}>
         {value}
       </div>
     </div>
+  );
+}
+
+/**
+ * Where a ticket stands, as one glyph: a dashed ring in the backlog, a turning arc while an agent
+ * works, a clock while it waits for a person, a check when it shipped, a cross when it stopped.
+ */
+export function StatusIcon({ status, size = 14 }: { status: TicketStatus; size?: number }) {
+  const label: string = STATUS_LABEL[status];
+  const common = {
+    width: size,
+    height: size,
+    viewBox: '0 0 16 16',
+    role: 'img',
+    'aria-label': label,
+  };
+  if (status === 'in_progress')
+    return (
+      <svg {...common} className="text-claude shrink-0 animate-spin [animation-duration:1.6s]">
+        <circle
+          cx="8"
+          cy="8"
+          r="5.5"
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity=".2"
+          strokeWidth="1.6"
+        />
+        <path
+          d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  if (status === 'waiting')
+    return (
+      <svg {...common} className="text-human shrink-0">
+        <circle cx="8" cy="8" r="6.5" fill="currentColor" />
+        <path
+          d="M8 4.8V8l2 1.4"
+          fill="none"
+          stroke="var(--color-bg)"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  if (status === 'done')
+    return (
+      <svg {...common} className="text-ok shrink-0">
+        <circle cx="8" cy="8" r="6.5" fill="currentColor" />
+        <path
+          d="m5.2 8.2 1.9 1.9 3.7-3.9"
+          fill="none"
+          stroke="var(--color-bg)"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  if (status === 'ready')
+    return (
+      <svg {...common} className="text-soft shrink-0">
+        <circle
+          cx="8"
+          cy="8"
+          r="5.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeDasharray="2.2 2.2"
+        />
+      </svg>
+    );
+  return (
+    <svg {...common} className="text-bad shrink-0">
+      <circle cx="8" cy="8" r="6.5" fill="currentColor" />
+      <path
+        d="m5.8 5.8 4.4 4.4m0-4.4-4.4 4.4"
+        fill="none"
+        stroke="var(--color-bg)"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+/** A pull request as a small chip: its number, and whether forge saw it merge. */
+export function PrChip({ pr }: { pr: { number: number; merged?: string; merge_error?: string } }) {
+  const merged: boolean = !!pr.merged;
+  return (
+    <span
+      className={cx(
+        'bg-panel2 border-line inline-flex h-5 items-center gap-1 rounded-md border px-1.5 font-mono text-micro',
+        merged ? 'text-run' : pr.merge_error ? 'text-bad' : 'text-muted',
+      )}
+    >
+      <Icon name={merged ? 'merged' : 'pr'} size={11} />
+      {merged ? 'Merged' : 'PR'} #{pr.number}
+    </span>
   );
 }

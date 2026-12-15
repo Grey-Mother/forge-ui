@@ -11,7 +11,7 @@ import { moveOutcome, plainReason } from '../lib/board';
 import type { ColumnId, TicketAction } from '../lib/board';
 import { toast } from '../lib/toast';
 import * as api from './index';
-import type { Ticket, TicketSummary, UpdateTicket } from './types';
+import type { DecideGate, Ticket, TicketSummary, UpdateTicket } from './types';
 
 // The orchestrator moves tickets on its own, so the board asks again every few seconds.
 const POLL_MS = 5000;
@@ -86,12 +86,12 @@ export const useHealth = () =>
 
 const say = (error: Error) => toast(error.message);
 
+/** Creates a ticket. The dialog shows forge's refusal itself: a toast would sit behind it. */
 export function useCreateTicket() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: api.createTicket,
     onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
-    onError: say,
   });
 }
 
@@ -240,6 +240,17 @@ export function useTicketAction() {
       toast(reason);
     },
     onSuccess: sayOutcome,
+    onSettled: () => refreshAfterLast(qc),
+  });
+}
+
+/** Decides a ticket's open gate. The dialog shows forge's refusal itself, so there is no toast. */
+export function useDecideGate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: TICKET_MUTATION,
+    mutationFn: ({ gateId, body }: { gateId: string; body: DecideGate }) =>
+      api.decideGate(gateId, body),
     onSettled: () => refreshAfterLast(qc),
   });
 }

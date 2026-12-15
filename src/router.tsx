@@ -12,7 +12,8 @@ export const router = createBrowserRouter([
         errorElement: <PageError />,
         children: [
           { index: true, lazy: () => import('./pages/BoardPage') },
-          { path: 'pipeline', lazy: () => import('./pages/PipelinePage') },
+          // The pipeline is a view of the board.
+          { path: 'pipeline', element: <Navigate to="/?view=pipeline" replace /> },
           { path: 'tickets', lazy: () => import('./pages/TicketsPage') },
           { path: 'tickets/:id', lazy: () => import('./pages/TicketPage') },
           // Designs are artifacts of type design.

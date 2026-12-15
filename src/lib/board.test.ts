@@ -58,12 +58,35 @@ describe('columnOf', () => {
 });
 
 describe('filters', () => {
+  it('adds up the values of one facet, and narrows by each other facet', () => {
+    const t = ticket({ user_id: 'maya', tags: ['api'] });
+    expect(Board.matchesFilter(t, { user: ['theo', 'maya'], tag: ['web', 'api'] })).toBe(true);
+    expect(Board.matchesFilter(t, { user: ['theo', 'maya'], tag: ['web'] })).toBe(false);
+  });
+
+  it('reads back the filter it wrote to the URL, and keeps the other params', () => {
+    const filter: Board.TicketFilter = {
+      q: 'rate limit',
+      scope: 'waiting',
+      closed: true,
+      user: ['maya', 'theo'],
+      tag: ['a&b'],
+      priority: ['high'],
+      risk: [],
+    };
+    const params = Board.writeFilter(new URLSearchParams('view=pipeline&tag=old'), filter);
+    expect(Board.readFilter(new URLSearchParams(params.toString()))).toEqual(filter);
+    expect(params.get('view')).toBe('pipeline');
+    expect(Board.writeFilter(params, Board.NO_FILTER).toString()).toBe('view=pipeline');
+    expect(Board.readFilter(new URLSearchParams('scope=nonsense')).scope).toBe('all');
+  });
+
   it('matches owner, tag and search text', () => {
     const t = ticket();
-    expect(Board.matchesFilter(t, { user: 'maya', tag: 'api', q: 'RATE' })).toBe(true);
+    expect(Board.matchesFilter(t, { user: ['maya'], tag: ['api'], q: 'RATE' })).toBe(true);
     expect(Board.matchesFilter(t, { q: 'gm-007' })).toBe(true);
-    expect(Board.matchesFilter(t, { user: 'theo' })).toBe(false);
-    expect(Board.matchesFilter(t, { tag: 'web' })).toBe(false);
+    expect(Board.matchesFilter(t, { user: ['theo'] })).toBe(false);
+    expect(Board.matchesFilter(t, { tag: ['web'] })).toBe(false);
     expect(Board.matchesFilter(t, { q: 'webhook' })).toBe(false);
   });
 
