@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setPref } from '../lib/prefs';
 import { useToast } from '../lib/toast';
-import { usePollInterval, useTicketAction, type TicketChange } from './queries';
+import { useRefetching, useTicketAction, type TicketChange } from './queries';
 import type { TicketSummary } from './types';
 
 describe('useTicketAction', () => {
@@ -23,7 +23,7 @@ describe('useTicketAction', () => {
   let qc: QueryClient;
   const list = () => qc.getQueryData<TicketSummary[]>(['tickets']);
   const setup = () =>
-    renderHook(() => ({ act: useTicketAction(), toast: useToast(), poll: usePollInterval() }), {
+    renderHook(() => ({ act: useTicketAction(), toast: useToast(), poll: useRefetching() }), {
       wrapper: ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={qc}>{children}</QueryClientProvider>
       ),
@@ -61,11 +61,36 @@ describe('useTicketAction', () => {
     let answer: (response: Response) => void = () => {};
     fetchMock.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
     const { result } = setup();
-    expect(result.current.poll).toBe(5000);
+    const ON = { refetchInterval: 5000, refetchOnWindowFocus: true, refetchOnReconnect: true };
+    const OFF = { refetchInterval: false, refetchOnWindowFocus: false, refetchOnReconnect: false };
+    expect(result.current.poll).toEqual(ON);
     act(() => result.current.act.mutate(START));
-    await waitFor(() => expect(result.current.poll).toBe(false));
+    await waitFor(() => expect(result.current.poll).toEqual(OFF));
     await act(async () => answer(json({ ...LIST[0], ...START.patch })));
-    await waitFor(() => expect(result.current.poll).toBe(5000));
+    await waitFor(() => expect(result.current.poll).toEqual(ON));
+  });
+
+  it('reads the list again only after the last change in flight, so none wipes another', async () => {
+    const answers: ((response: Response) => void)[] = [];
+    const stale = () => qc.getQueryState(['tickets'])?.isInvalidated;
+    fetchMock.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    const RANK: TicketChange = {
+      ticket: LIST[1]!,
+      action: { kind: 'update', body: { rank: 0.5 } },
+      patch: { rank: 0.5 },
+    };
+    const first = setup().result;
+    const second = setup().result;
+    act(() => first.current.act.mutate(START));
+    act(() => second.current.act.mutate(RANK));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await act(async () => answers[1]!(json({ ...LIST[1], rank: 0.5 })));
+    await waitFor(() => expect(second.current.act.isSuccess).toBe(true));
+    // The start is still out: the list is not read again, and its patch still shows.
+    expect(stale()).toBe(false);
+    expect(list()![0]).toMatchObject({ station: 'plan' });
+    await act(async () => answers[0]!(json({ ...LIST[0], ...START.patch })));
+    await waitFor(() => expect(stale()).toBe(true));
   });
 
   it('does not take an approve back when only the read after it fails', async () => {

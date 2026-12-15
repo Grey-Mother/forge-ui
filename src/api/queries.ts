@@ -23,21 +23,46 @@ const TICKET_MUTATION = ['tickets', 'change'] as const;
 
 const NO_POLL = false;
 
-/**
- * When to ask forge again. Not while a ticket change is in flight: a poll that lands mid-request
- * would undo the change the board already shows, worst on a merge that takes a while.
- */
-export function usePollInterval(): number | false {
-  // NOTE: the hook re-renders its page when a change starts or ends, which is what resets the timer.
-  const changing: boolean = useIsMutating({ mutationKey: TICKET_MUTATION }) > 0;
-  const interval: number | false = changing ? NO_POLL : POLL_MS;
+const isAny = (count: number): boolean => count > 0;
 
-  return interval;
+const isLast = (count: number): boolean => count === 1;
+
+export interface Refetching {
+  refetchInterval: number | false;
+  refetchOnWindowFocus: boolean;
+  refetchOnReconnect: boolean;
+}
+
+/**
+ * When to ask forge again. Not while a ticket change is in flight: a refetch that lands
+ * mid-request, by the timer, a window focus or a reconnect, would undo the change the board shows.
+ */
+export function useRefetching(): Refetching {
+  // NOTE: the hook re-renders its page when a change starts or ends, which is what resets the timer.
+  const inFlight: number = useIsMutating({ mutationKey: TICKET_MUTATION });
+  const changing: boolean = isAny(inFlight);
+  const refetching: Refetching = {
+    refetchInterval: changing ? NO_POLL : POLL_MS,
+    refetchOnWindowFocus: !changing,
+    refetchOnReconnect: !changing,
+  };
+
+  return refetching;
+}
+
+/** Reads the list again once forge has answered every ticket change still in flight. */
+function refreshAfterLast(qc: QueryClient): Promise<void> | undefined {
+  // NOTE: this change still counts as in flight here; a refetch now would wipe another's patch.
+  const inFlight: number = qc.isMutating({ mutationKey: TICKET_MUTATION });
+  if (!isLast(inFlight)) return undefined;
+  const refreshed: Promise<void> = qc.invalidateQueries({ queryKey: LIST_KEY });
+
+  return refreshed;
 }
 
 function useTicketsQuery() {
-  const refetchInterval: number | false = usePollInterval();
-  return { queryKey: LIST_KEY, queryFn: api.listTickets, refetchInterval };
+  const refetching: Refetching = useRefetching();
+  return { queryKey: LIST_KEY, queryFn: api.listTickets, ...refetching };
 }
 
 export const useTickets = () => useSuspenseQuery(useTicketsQuery()).data;
@@ -46,11 +71,11 @@ export const useTickets = () => useSuspenseQuery(useTicketsQuery()).data;
 export const useTicketsQuietly = () => useQuery(useTicketsQuery()).data ?? [];
 
 export function useTicket(id: string) {
-  const refetchInterval: number | false = usePollInterval();
+  const refetching: Refetching = useRefetching();
   return useSuspenseQuery({
     queryKey: ['tickets', id],
     queryFn: () => api.getTicket(id),
-    refetchInterval,
+    ...refetching,
   }).data;
 }
 
@@ -141,7 +166,8 @@ async function showPatch(
   await qc.cancelQueries({ queryKey: LIST_KEY, exact: true });
   const list: TicketSummary[] | undefined = qc.getQueryData<TicketSummary[]>(LIST_KEY);
   const before: TicketSummary | undefined = list?.find((t) => t.id === ticket.id);
-  if (before) qc.setQueryData<TicketSummary[]>(LIST_KEY, replaced({ ...before, ...patch }));
+  const patched = before && replaced({ ...before, ...patch });
+  if (patched) qc.setQueryData<TicketSummary[]>(LIST_KEY, patched);
 
   return before;
 }
@@ -167,12 +193,13 @@ export function useTicketAction() {
     onMutate: (change) => showPatch(qc, change),
     onError: (error, { ticket }, before) => {
       // NOTE: only this ticket goes back, so another change still in flight keeps its place.
-      if (before) qc.setQueryData<TicketSummary[]>(LIST_KEY, replaced(before));
+      const restore = before && replaced(before);
+      if (restore) qc.setQueryData<TicketSummary[]>(LIST_KEY, restore);
       const reason: string = plainReason(error.message, ticket);
       toast(reason);
     },
     onSuccess: sayOutcome,
-    onSettled: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
+    onSettled: () => refreshAfterLast(qc),
   });
 }
 
@@ -182,7 +209,7 @@ export function useEditTicket() {
   return useMutation({
     mutationKey: TICKET_MUTATION,
     mutationFn: ({ id, body }: { id: string; body: UpdateTicket }) => api.updateTicket(id, body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
+    onSettled: () => refreshAfterLast(qc),
   });
 }
 
