@@ -130,16 +130,24 @@ const NO_MOVE: Record<TicketStatus, string> = {
 /** Where a ticket can go, in a sentence: shown when a drag starts and on a refused drop. */
 export function moveHint(t: Movable & Pick<TicketSummary, 'key'>): string {
   const move: Move | undefined = moveOf(t);
+  const where: string = move && dropsOn(t, 'plan') && move.to !== 'plan' ? 'Plan or Build' : '';
   const hint: string = move
-    ? `Drop ${t.key} on ${columnName(move.to)} to ${move.does}, or reorder it in its column.`
+    ? `Drop ${t.key} on ${where || columnName(move.to)} to ${move.does}, or reorder it in its column.`
     : `${t.key} can only be reordered in its column: ${NO_MOVE[t.status]}.`;
 
   return hint;
 }
 
-/** Whether a ticket may be dropped in a column: its own, or the one its move leads to. */
+/**
+ * Whether dropping the ticket on `column` makes its move. Any backlog ticket starts on Plan, even
+ * an R0 one, which forge then sends on to Build.
+ */
+export const dropsOn = (t: Movable, column: ColumnId): boolean =>
+  column === moveOf(t)?.to || (isBacklog(t) && column === 'plan');
+
+/** Whether a ticket may be dropped in a column: its own, or one its move takes. */
 export const canHold = (t: Movable, column: ColumnId): boolean =>
-  column === columnOf(t) || column === moveOf(t)?.to;
+  column === columnOf(t) || dropsOn(t, column);
 
 type Outcome = Pick<Ticket, 'key' | 'station' | 'status' | 'pull_requests'>;
 
@@ -308,12 +316,14 @@ function moveDropOf(
   rank?: number,
 ): Drop | undefined {
   const move: Move | undefined = moveOf(t);
-  if (move?.to !== column) return undefined;
-  const placed: TicketAction | undefined = placedAction(move.action, rank);
+  if (!move || !dropsOn(t, column)) return undefined;
+  // NOTE: an R0 ticket dropped on Plan lands in Build, where a rank from Plan's cards means nothing.
+  const own: number | undefined = column === move.to ? rank : undefined;
+  const placed: TicketAction | undefined = placedAction(move.action, own);
   // NOTE: without a rank of its own, forge puts a ticket that changes station on top (-now).
-  const landed: number = placed && rank !== undefined ? rank : -now;
-  const patch: Partial<TicketSummary> = movedPatch(column, landed);
-  const drop: Drop = { action: placed ?? move.action, patch, to: column };
+  const landed: number = placed && own !== undefined ? own : -now;
+  const patch: Partial<TicketSummary> = movedPatch(move.to, landed);
+  const drop: Drop = { action: placed ?? move.action, patch, to: move.to };
 
   return drop;
 }

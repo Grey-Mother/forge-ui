@@ -334,7 +334,7 @@ function placeOf(over: Dnd.Over | null): string {
 /** How `column` looks while `active` is dragged. */
 function dropStateOf(column: Board.ColumnId, active?: TicketSummary): DropState {
   if (!active) return 'idle';
-  if (column === Board.moveOf(active)?.to) return 'target';
+  if (Board.dropsOn(active, column)) return 'target';
   if (column === Board.columnOf(active)) return 'home';
   return 'refused';
 }
