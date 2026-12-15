@@ -35,7 +35,11 @@ export const columnOf = (t: Pick<TicketSummary, 'station' | 'status'>): ColumnId
 export const isClosed = (t: Pick<TicketSummary, 'status'>) =>
   t.status === 'cancelled' || t.status === 'failed' || t.status === 'rolled_back';
 
-export const columnName = (id: ColumnId): string => COLUMNS.find((c) => c.id === id)?.name ?? id;
+/** A column's name, or nothing for an id that is no column's. */
+export const columnNamed = (id: string): string | undefined =>
+  COLUMNS.find((c) => c.id === id)?.name;
+
+export const columnName = (id: ColumnId): string => columnNamed(id) ?? id;
 
 export const isColumnId = (id: string): id is ColumnId => COLUMNS.some((c) => c.id === id);
 

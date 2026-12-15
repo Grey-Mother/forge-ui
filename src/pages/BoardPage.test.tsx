@@ -288,6 +288,24 @@ describe('dragging by keyboard', () => {
     await waitFor(() => expect(toastText()).toBe('GM-001 moved to Plan.'));
   });
 
+  it('tells a screen reader where the card is now, and does not open it on Enter', async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    (await column('Backlog')).getByRole('button', { name: /Dark theme/ }).focus();
+    await user.keyboard(' ');
+    await user.keyboard('{ArrowRight}');
+    await waitFor(() =>
+      expect(document.querySelector('[aria-live="assertive"]')).toHaveTextContent(
+        'Dark theme is over Plan, position 1 of 2.',
+      ),
+    );
+    await user.keyboard('{Enter}');
+    expect(screen.queryByText('the ticket page')).not.toBeInTheDocument();
+    expect(writes()).toEqual([]);
+    await user.keyboard('{Escape}');
+    expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
+  });
+
   it('reorders inside a column with the midpoint of the new neighbours', async () => {
     await drag('Backlog', /Export to CSV/, '{ArrowUp}');
     await waitFor(() =>

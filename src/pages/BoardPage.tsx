@@ -1,23 +1,10 @@
+import * as Dnd from '@dnd-kit/core';
 import {
-  DndContext,
-  DragOverlay,
-  KeyboardSensor,
-  PointerSensor,
-  closestCorners,
-  pointerWithin,
-  useDroppable,
-  useSensor,
-  useSensors,
-  type CollisionDetection,
-  type DragEndEvent,
-  type DragOverEvent,
-  type DragStartEvent,
-} from '@dnd-kit/core';
-import {
-  SortableContext,
   sortableKeyboardCoordinates,
-  useSortable,
   verticalListSortingStrategy,
+  hasSortableData,
+  SortableContext,
+  useSortable,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import {
@@ -47,6 +34,8 @@ const isWaiting = (t?: Pick<TicketSummary, 'status'>): boolean => t?.status === 
 
 function SortableCard({ ticket }: { ticket: TicketSummary }) {
   const navigate = useNavigate();
+  // NOTE: during a drag the card that was picked up keeps the focus, and Enter must not open it.
+  const dragging: boolean = Dnd.useDndContext().active !== null;
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: ticket.id,
   });
@@ -62,8 +51,9 @@ function SortableCard({ ticket }: { ticket: TicketSummary }) {
       aria-label={`${ticket.key} ${ticket.title}. Enter opens it, Space picks it up to move.`}
       onClick={open}
       onKeyDown={(e: ReactKeyboardEvent<HTMLDivElement>) => {
-        if (isEnter(e) && e.target === e.currentTarget) return open();
-        listeners?.onKeyDown?.(e);
+        const opens: boolean = isEnter(e) && e.target === e.currentTarget && !dragging;
+        if (opens) open();
+        else listeners?.onKeyDown?.(e);
       }}
       className={cx(
         CARD,
@@ -107,7 +97,7 @@ function Column({
   header: ReactNode;
   children: ReactNode;
 }) {
-  const { setNodeRef } = useDroppable({ id: column.id });
+  const { setNodeRef } = Dnd.useDroppable({ id: column.id });
   return (
     <section
       aria-label={column.name}
@@ -122,7 +112,7 @@ function Column({
       }
     >
       {header}
-      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+      <SortableContext id={column.id} items={ids} strategy={verticalListSortingStrategy}>
         <div ref={setNodeRef} className="flex min-h-24 flex-1 flex-col gap-2.5">
           {children}
         </div>
@@ -131,30 +121,51 @@ function Column({
   );
 }
 
-/** What the drag is over: what is under the pointer, else (keyboard) the closest corners. */
-const collision: CollisionDetection = (args) => {
-  const under: ReturnType<CollisionDetection> = pointerWithin(args);
-  // NOTE: closestCorners alone lets a short card in the next column beat a tall empty column under the pointer.
-  const over: ReturnType<CollisionDetection> = under.length ? under : closestCorners(args);
+/** What the drag is over: what is under the pointer, or for a keyboard drag the closest corners. */
+const collision: Dnd.CollisionDetection = (args) => {
+  // NOTE: closestCorners lets a short card next door beat the tall empty column under the pointer, so a pointer drop off every column lands nowhere.
+  const over: ReturnType<Dnd.CollisionDetection> = args.pointerCoordinates
+    ? Dnd.pointerWithin(args)
+    : Dnd.closestCorners(args);
 
   return over;
 };
+
+const NOT_FOUND: number = -1;
+
+const isFound = (index: number): boolean => index !== NOT_FOUND;
+
+/** Whether hovering `to` moves the ticket there in the preview: another column that can hold it. */
+function canPreview(ticket: TicketSummary, from?: Board.ColumnId, to?: Board.ColumnId): boolean {
+  const crosses: boolean = !!from && !!to && from !== to;
+  const allowed: boolean = crosses && !!to && Board.canHold(ticket, to);
+
+  return allowed;
+}
+
+/** Where in `ids` the dragged card goes: at the card it is over, below it past its middle, else last. */
+function indexOver(ids: string[], { active, over }: Dnd.DragOverEvent): number {
+  const overIndex: number = ids.indexOf(String(over?.id ?? ''));
+  if (!over || !isFound(overIndex)) return ids.length;
+  const top: number = active.rect.current.translated?.top ?? 0;
+  const pastMiddle: boolean = top > over.rect.top + over.rect.height / 2;
+  const index: number = pastMiddle ? overIndex + 1 : overIndex;
+
+  return index;
+}
 
 /** The columns while the dragged ticket hovers over another column that can hold it. */
 function previewOver(
   map: Board.ColumnMap,
   ticket: TicketSummary,
-  { active, over }: DragOverEvent,
+  event: Dnd.DragOverEvent,
 ): Board.ColumnMap {
-  const overId: string = String(over?.id ?? '');
+  const overId: string = String(event.over?.id ?? '');
   const from: Board.ColumnId | undefined = Board.columnIn(map, ticket.id);
   const to: Board.ColumnId | undefined = Board.columnAt(map, overId);
   // NOTE: within a column the sortable list shows the gap itself; only a change of column needs us.
-  if (!over || !from || !to || from === to || !Board.canHold(ticket, to)) return map;
-  const overIndex: number = map[to].indexOf(overId);
-  const top: number = active.rect.current.translated?.top ?? 0;
-  const below: number = top > over.rect.top + over.rect.height / 2 ? 1 : 0;
-  const index: number = overIndex < 0 ? map[to].length : overIndex + below;
+  if (!to || !canPreview(ticket, from, to)) return map;
+  const index: number = indexOver(map[to], event);
   const next: Board.ColumnMap = Board.moveInColumns(map, ticket.id, to, index);
 
   return next;
@@ -163,8 +174,8 @@ function previewOver(
 /** The columns once the ticket is let go on `overId`: at that card's place in its own column. */
 function settleOn(map: Board.ColumnMap, id: string, overId: string): Board.ColumnMap {
   const column: Board.ColumnId | undefined = Board.columnIn(map, id);
-  const overIndex: number = column ? map[column].indexOf(overId) : -1;
-  if (!column || overIndex < 0) return map;
+  const overIndex: number = column ? map[column].indexOf(overId) : NOT_FOUND;
+  if (!column || !isFound(overIndex)) return map;
   const settled: Board.ColumnMap = Board.moveInColumns(map, id, column, overIndex);
 
   return settled;
@@ -178,80 +189,111 @@ function refusalOf(
 ): string | undefined {
   const column: Board.ColumnId | undefined = Board.columnAt(map, overId);
   if (!column || Board.canHold(ticket, column)) return undefined;
-  const refusal: string = `${ticket.key} cannot go to ${Board.columnName(column)}. ${Board.moveHint(ticket)}`;
+  const hint: string = Board.moveHint(ticket);
+  const refusal: string = `${ticket.key} cannot go to ${Board.columnName(column)}. ${hint}`;
 
   return refusal;
 }
 
-/** Drag and drop on the board: the preview while dragging, and what a drop asks forge. */
-function useBoardDrag(tickets: TicketSummary[], shown: TicketSummary[]) {
-  const act = useTicketAction();
-  const [preview, setPreview] = useState<Board.ColumnMap | null>(null);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  // NOTE: a drop on Done merges, so it waits here until the person confirms it.
-  const [merge, setMerge] = useState<TicketChange>();
-  const byId: Map<string, TicketSummary> = new Map(tickets.map((t) => [t.id, t]));
-  const base: Board.ColumnMap = Board.toColumns(shown);
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: DRAG_DISTANCE_PX } }),
-    // NOTE: Enter opens a card, so only Space picks it up.
-    useSensor(KeyboardSensor, {
+interface DragBoard {
+  tickets: TicketSummary[];
+  /** The columns as forge has them. */
+  base: Board.ColumnMap;
+  /** The columns as the drag left them. */
+  map: Board.ColumnMap;
+}
+
+/** What a drop asks forge, or the reason it is refused; nothing when the ticket stayed put. */
+function changeOf(
+  { tickets, base, map }: DragBoard,
+  ticket: TicketSummary,
+  overId: string,
+): TicketChange | string | undefined {
+  const refusal: string | undefined = refusalOf(map, ticket, overId);
+  if (refusal) return refusal;
+  const settled: Board.ColumnMap = settleOn(map, ticket.id, overId);
+  const drop: Board.Drop | undefined = Board.dropOf(tickets, base, settled, ticket.id);
+  const change: TicketChange | undefined = drop && { ticket, ...drop };
+
+  return change;
+}
+
+const mergesOn = ({ to }: TicketChange): boolean => !!to && Board.mergesOnMove({ to });
+
+function useDragSensors(): Dnd.SensorDescriptor<Dnd.SensorOptions>[] {
+  const sensors: Dnd.SensorDescriptor<Dnd.SensorOptions>[] = Dnd.useSensors(
+    Dnd.useSensor(Dnd.PointerSensor, { activationConstraint: { distance: DRAG_DISTANCE_PX } }),
+    // NOTE: Enter opens a card, so only Space picks one up and only Space drops it.
+    Dnd.useSensor(Dnd.KeyboardSensor, {
       coordinateGetter: sortableKeyboardCoordinates,
-      keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space', 'Enter'] },
+      keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space'] },
     }),
   );
 
+  return sensors;
+}
+
+/** A change that merges waits here until the person confirms it; any other goes straight to forge. */
+function useConfirmedAction() {
+  const act = useTicketAction();
+  const [merge, setMerge] = useState<TicketChange>();
+  const send = (change: TicketChange) => (mergesOn(change) ? setMerge(change) : act.mutate(change));
+  const confirmMerge = () => {
+    // NOTE: the change the dialog was opened for, whatever a poll made of the ticket since.
+    if (merge) act.mutate(merge);
+    setMerge(undefined);
+  };
+
+  return { send, merge, confirmMerge, cancelMerge: () => setMerge(undefined) };
+}
+
+/** Drag and drop on the board: the preview while dragging, and what a drop asks forge. */
+function useBoardDrag(tickets: TicketSummary[], shown: TicketSummary[]) {
+  const { send, ...confirm } = useConfirmedAction();
+  const sensors = useDragSensors();
+  const [preview, setPreview] = useState<Board.ColumnMap | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const byId: Map<string, TicketSummary> = new Map(tickets.map((t) => [t.id, t]));
+  const base: Board.ColumnMap = Board.toColumns(shown);
+  const columns: Board.ColumnMap = preview ?? base;
   const endDrag = () => {
     setPreview(null);
     setActiveId(null);
   };
 
-  const onDragOver = (event: DragOverEvent) => {
+  const onDragOver = (event: Dnd.DragOverEvent) => {
     const ticket: TicketSummary | undefined = byId.get(String(event.active.id));
     if (ticket) setPreview((prev) => previewOver(prev ?? base, ticket, event));
   };
 
-  const onDragEnd = ({ active: dragged, over }: DragEndEvent) => {
+  const onDragEnd = ({ active: dragged, over }: Dnd.DragEndEvent) => {
     const ticket: TicketSummary | undefined = byId.get(String(dragged.id));
-    const map: Board.ColumnMap = preview ?? base;
     endDrag();
     if (!over || !ticket) return;
-    const overId: string = String(over.id);
-    const refusal: string | undefined = refusalOf(map, ticket, overId);
-    if (refusal) {
-      toast(refusal);
-      return;
-    }
-
-    const settled: Board.ColumnMap = settleOn(map, ticket.id, overId);
-    const drop: Board.Drop | undefined = Board.dropOf(tickets, base, settled, ticket.id);
-    if (!drop) return;
-    const change: TicketChange = { ticket, ...drop };
-    const merges: boolean = !!drop.to && Board.mergesOnMove({ to: drop.to });
-    if (merges) setMerge(change);
-    else act.mutate(change);
+    const change = changeOf({ tickets, base, map: columns }, ticket, String(over.id));
+    if (typeof change === 'string') toast(change);
+    else if (change) send(change);
   };
 
-  const confirmMerge = () => {
-    if (merge) act.mutate(merge);
-    setMerge(undefined);
-  };
+  const onDragStart = ({ active: dragged }: Dnd.DragStartEvent) => setActiveId(String(dragged.id));
+  const active: TicketSummary | undefined = activeId ? byId.get(activeId) : undefined;
+  const dnd = { sensors, onDragStart, onDragOver, onDragEnd, onDragCancel: endDrag };
 
-  return {
-    byId,
-    columns: preview ?? base,
-    active: activeId ? byId.get(activeId) : undefined,
-    merge,
-    confirmMerge,
-    cancelMerge: () => setMerge(undefined),
-    dnd: {
-      sensors,
-      onDragStart: ({ active: dragged }: DragStartEvent) => setActiveId(String(dragged.id)),
-      onDragOver,
-      onDragEnd,
-      onDragCancel: endDrag,
-    },
-  };
+  return { byId, columns, active, dnd, ...confirm };
+}
+
+const NO_COLUMN: string = 'no column';
+
+const nameOf = (id: Dnd.UniqueIdentifier): string => Board.columnNamed(String(id)) ?? NO_COLUMN;
+
+/** Where a drag is, for a screen reader: read from what it is over now, not from the last render. */
+function placeOf(over: Dnd.Over | null): string {
+  if (!over) return NO_COLUMN;
+  if (!hasSortableData(over)) return nameOf(over.id);
+  const { containerId, index, items } = over.data.current.sortable;
+  const place: string = `${nameOf(containerId)}, position ${index + 1} of ${items.length}`;
+
+  return place;
 }
 
 /** How `column` looks while `active` is dragged. */
@@ -420,7 +462,7 @@ export function Component() {
           >
             {active && Board.moveHint(active)}
           </p>
-          <DndContext
+          <Dnd.DndContext
             {...dnd}
             collisionDetection={collision}
             accessibility={{
@@ -430,12 +472,8 @@ export function Component() {
               },
               announcements: {
                 onDragStart: ({ active: dragged }) => `Picked up ${title(dragged.id)}.`,
-                onDragOver: ({ active: dragged }) => {
-                  const column = Board.columnIn(columns, String(dragged.id));
-                  return column
-                    ? `${title(dragged.id)} is over ${Board.columnName(column)}, position ${columns[column].indexOf(String(dragged.id)) + 1} of ${columns[column].length}.`
-                    : undefined;
-                },
+                onDragOver: ({ active: dragged, over }) =>
+                  `${title(dragged.id)} is over ${placeOf(over)}.`,
                 onDragEnd: ({ active: dragged }) => `Dropped ${title(dragged.id)}.`,
                 onDragCancel: ({ active: dragged }) =>
                   `Move cancelled. ${title(dragged.id)} is back where it was.`,
@@ -480,14 +518,14 @@ export function Component() {
                 );
               })}
             </div>
-            <DragOverlay>
+            <Dnd.DragOverlay>
               {active && (
                 <div className={cx(CARD, 'shadow-lift rotate-1 cursor-grabbing')}>
                   <TicketCard ticket={active} />
                 </div>
               )}
-            </DragOverlay>
-          </DndContext>
+            </Dnd.DragOverlay>
+          </Dnd.DndContext>
         </section>
       </div>
       {merge && (
