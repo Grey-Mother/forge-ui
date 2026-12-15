@@ -12,7 +12,7 @@ The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API 
   - Every other column is no drop target, and a hint says why when a drag starts. When forge refuses (a stale move is a `409`) the ticket goes back and a toast gives forge's reason.
   - By keyboard: Space picks a card up, the arrows move it, Space drops it. Or use "Move to…" in the ticket's `•••` menu.
 - **Pipeline**: the factory floor. Every ticket by station (`intake → plan → build → review → deploy`).
-- **Tickets**: a filterable list, and a page per ticket with its description, done criteria, repositories, risk and runs. Its `•••` menu edits it (lowering the risk needs a reason), moves it, cancels it behind a confirm, or deletes it. A done or cancelled ticket can only be reordered and deleted.
+- **Tickets**: a filterable list, and a page per ticket with its description, done criteria, pull requests, repositories, risk and runs. Its `•••` menu edits it (lowering the risk needs a reason), moves it, cancels it behind a confirm, or deletes it. A done or cancelled ticket can only be reordered and deleted.
 - **New ticket**: "Start now" submits to forge, which starts the real pipeline at once. "Save to backlog" keeps it at intake until someone moves it to Plan.
 - **Artifacts**: references to plans, designs, data sets and links, from forge's `/v1/artifacts`. Filter by type, sort, add and delete. Designs are the artifacts of type `design`.
 - **Agents**: forge serves nothing for these yet. The page names what forge has to add.
@@ -76,7 +76,6 @@ The UI names these where they would appear, and shows no stand-in data.
 | --------------------------- | ------------------------------------------------------------------- |
 | A "needs you" list          | A list of open gates (a gate is approved by moving its ticket)      |
 | Plan text and review notes  | The run's `output`, `reason` and times on the station record        |
-| Pull request links          | A `pull_requests` table and field on the ticket                     |
 | Plan comments               | A `plan_comments` table and endpoints                               |
 | Artifacts on a ticket       | A `ticket_artifacts` link and `artifacts` on the ticket (GM-020)    |
 | Agent prompts               | A config table, `GET /v1/config`, `PUT /v1/config/agents/{station}` |

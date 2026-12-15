@@ -6,6 +6,11 @@ import { PRIORITIES, RISK_LEVELS, TICKET_TYPES } from '../api/types';
 import { toast } from '../lib/toast';
 import { Dialog } from './Dialog';
 
+/** The longest risk reason forge's contract takes. One of only spaces counts as none. */
+const REASON_MAX: number = 500;
+
+const isTooLong = (reason?: string): boolean => (reason?.trim().length ?? 0) > REASON_MAX;
+
 const lines = (s: string) =>
   s
     .split(/[\n,]/)
@@ -30,6 +35,7 @@ export function toCreateTicket(form: Record<string, string>): CreateTicket | str
   if (bad) return `"${bad}" is not a repository name. Write it as owner/name.`;
   if (!dod.length) return 'Add at least one done criterion.';
   if (tags.some((t) => t.length > 100)) return 'A tag can be at most 100 characters.';
+  if (isTooLong(form.reason)) return `The risk reason can be at most ${REASON_MAX} characters.`;
   return {
     title,
     description,
@@ -66,11 +72,10 @@ const isBacklog = (t: Pick<Ticket, 'status'>): boolean => t.status === BACKLOG;
 
 const LABEL = 'label mb-1 block';
 
-/**
- * The fields of a ticket form. Without `defaults` it is a new ticket; with them, an edit, where
- * forge can change a type, a priority or a risk but not take one away.
- */
-export function TicketFields({ defaults }: { defaults?: Record<string, string> }) {
+type Defaults = Record<string, string> | undefined;
+
+/** The ticket's text: title, description, repositories, tags and done criteria. */
+function TextFields({ defaults }: { defaults: Defaults }) {
   return (
     <>
       <label>
@@ -125,6 +130,14 @@ export function TicketFields({ defaults }: { defaults?: Record<string, string> }
           className="field w-full resize-y"
         />
       </label>
+    </>
+  );
+}
+
+/** The ticket's choices: type, priority, and risk with its reason. */
+function ChoiceFields({ defaults }: { defaults: Defaults }) {
+  return (
+    <>
       <div className="grid gap-3.5 sm:grid-cols-3">
         <label>
           <span className={LABEL}>Type</span>
@@ -158,8 +171,21 @@ export function TicketFields({ defaults }: { defaults?: Record<string, string> }
         <span className={LABEL}>
           {defaults ? 'Why this risk level (needed to lower it)' : 'Why this risk level (optional)'}
         </span>
-        <input name="reason" autoComplete="off" className="field w-full" />
+        <input name="reason" maxLength={REASON_MAX} autoComplete="off" className="field w-full" />
       </label>
+    </>
+  );
+}
+
+/**
+ * The fields of a ticket form. Without `defaults` it is a new ticket; with them, an edit, where
+ * forge can change a type, a priority or a risk but not take one away.
+ */
+export function TicketFields({ defaults }: { defaults?: Record<string, string> }) {
+  return (
+    <>
+      <TextFields defaults={defaults} />
+      <ChoiceFields defaults={defaults} />
     </>
   );
 }

@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
-import type { Station, Ticket } from '../api/types';
+import type { PullRequest, Station, Ticket } from '../api/types';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
 import { Dialog } from '../components/Dialog';
 import { EditTicketDialog } from '../components/EditTicketDialog';
@@ -21,7 +21,6 @@ const FOLD = 4;
 
 // What forge does not serve yet, in a word each.
 const COMING = [
-  ['Pull requests', 'GM-025'],
   ['Linked artifacts', 'GM-020'],
   ['Plan and review notes', 'run output'],
   ['Plan comments', 'not planned'],
@@ -122,7 +121,12 @@ function CancelDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void
       { onSuccess: () => toast(`${ticket.key} cancelled.`), onSettled: onClose },
     );
   return (
-    <Dialog title={`Cancel ${ticket.key}?`} onClose={onClose} className="w-[min(460px,94vw)]">
+    <Dialog
+      title={`Cancel ${ticket.key}?`}
+      onClose={onClose}
+      busy={act.isPending}
+      className="w-[min(460px,94vw)]"
+    >
       <div className="grid gap-2 p-4 text-[13.5px]">
         <p>Cancelling stops the ticket for good. Forge then:</p>
         <ul className="text-muted grid list-disc gap-1 pl-5">
@@ -133,7 +137,7 @@ function CancelDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void
         <p className="text-muted">A cancelled ticket cannot be started again.</p>
       </div>
       <div className="border-line flex justify-end gap-2 border-t px-4 py-3">
-        <button type="button" className="btn" onClick={onClose}>
+        <button type="button" className="btn" onClick={onClose} disabled={act.isPending}>
           Keep ticket
         </button>
         <button
@@ -229,35 +233,43 @@ function DeleteItem({
   );
 }
 
-function Actions({ ticket }: { ticket: Ticket }) {
+/** The menu's state: which dialog is open, and the move a merge confirm was opened for. */
+function useTicketMenu(ticket: Ticket) {
   const act = useTicketAction();
   const menu = useRef<HTMLDetailsElement>(null);
-  const [armed, setArmed] = useState(false);
   const [dialog, setDialog] = useState<TicketDialog>();
-  const move: Move | undefined = moveOf(ticket);
+  const [merge, setMerge] = useState<Move>();
   const close = () => setDialog(undefined);
   const pick = (which: TicketDialog) => {
     menu.current?.removeAttribute('open');
     setDialog(which);
   };
 
-  const send = (to: Move) => act.mutate({ ticket, action: to.action, to: to.to });
-  // NOTE: a move to Done merges the pull requests, so it asks first.
-  const onMove = (to: Move) => {
-    if (mergesOnMove(to)) {
-      pick('merge');
+  const send = (move: Move) => act.mutate({ ticket, action: move.action, to: move.to });
+  // NOTE: a move to Done merges the pull requests, so it asks first, and keeps the move it asked about.
+  const onMove = (move: Move) => {
+    if (!mergesOnMove(move)) {
+      menu.current?.removeAttribute('open');
+      send(move);
       return;
     }
 
-    menu.current?.removeAttribute('open');
-    send(to);
+    setMerge(move);
+    pick('merge');
   };
 
   const onMerge = () => {
     close();
-    if (move) send(move);
+    if (merge) send(merge);
   };
 
+  return { menu, dialog, busy: act.isPending, close, pick, onMove, onMerge };
+}
+
+function Actions({ ticket }: { ticket: Ticket }) {
+  const { menu, dialog, busy, close, pick, onMove, onMerge } = useTicketMenu(ticket);
+  const [armed, setArmed] = useState(false);
+  const move: Move | undefined = moveOf(ticket);
   return (
     <>
       <details ref={menu} className="relative ml-auto" onToggle={() => setArmed(false)}>
@@ -270,13 +282,7 @@ function Actions({ ticket }: { ticket: Ticket }) {
           </span>
         </summary>
         <div className="bg-panel shadow-lift absolute right-0 z-10 mt-1.5 grid min-w-44 rounded-lg p-1">
-          <TicketMenuItems
-            ticket={ticket}
-            move={move}
-            busy={act.isPending}
-            onPick={pick}
-            onMove={onMove}
-          />
+          <TicketMenuItems ticket={ticket} move={move} busy={busy} onPick={pick} onMove={onMove} />
           <DeleteItem ticket={ticket} armed={armed} onArm={() => setArmed(true)} />
         </div>
       </details>
@@ -286,6 +292,35 @@ function Actions({ ticket }: { ticket: Ticket }) {
         <ConfirmMergeDialog ticket={ticket} onConfirm={onMerge} onClose={close} />
       )}
     </>
+  );
+}
+
+/** The pull requests of the ticket's latest build, with how forge's merge of each went. */
+function PullRequests({ ticket }: { ticket: Ticket }) {
+  const pulls: PullRequest[] = ticket.pull_requests ?? [];
+  if (!pulls.length) return null;
+  return (
+    <section aria-label="Pull requests" className="panel">
+      <h2 className={PANEL_TITLE}>pull requests · {pulls.length}</h2>
+      <ul className="grid gap-1.5 px-4 py-3">
+        {pulls.map((pull) => (
+          <li key={pull.url} className="text-[12.5px]">
+            <a
+              href={pull.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono text-[12px] underline-offset-2 [overflow-wrap:anywhere] hover:underline"
+            >
+              {pull.repo}#{pull.number}
+            </a>
+            {pull.merged && <span className="text-ok ml-2">merged</span>}
+            {pull.merge_error && (
+              <span className="text-bad ml-2">merge failed: {pull.merge_error}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -374,6 +409,8 @@ export function Component() {
               />
             </div>
           </section>
+
+          <PullRequests ticket={ticket} />
 
           <section aria-label="Repositories" className="panel">
             <h2 className={PANEL_TITLE}>repositories · {ticket.repositories.length}</h2>

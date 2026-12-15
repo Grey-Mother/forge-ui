@@ -49,10 +49,8 @@ function riskChange(next: CreateTicket, changed: (name: string) => boolean): Ris
 /** Forge's own 400, said before the request: lowering the risk needs a reason. */
 function riskError(ticket: Ticket, risk?: Risk): string | undefined {
   const from: RiskLevel = levelOf(ticket.risk);
-  const unexplained: boolean = !!risk && lowers(from, risk.level) && !risk.reason;
-  const error: string | undefined = unexplained
-    ? `Lowering the risk from ${from} to ${risk!.level} needs a reason.`
-    : undefined;
+  if (!risk || !lowers(from, risk.level) || risk.reason) return undefined;
+  const error: string = `Lowering the risk from ${from} to ${risk.level} needs a reason.`;
 
   return error;
 }
@@ -101,44 +99,58 @@ export function toUpdateTicket(ticket: Ticket, form: Form): UpdateTicket | strin
   return body;
 }
 
-export function EditTicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) {
+/** Saving an edit: what is wrong with the form, or forge's refusal, shows as `error`. */
+function useSaveEdit(opened: Ticket, onClose: () => void) {
   const edit = useEditTicket();
   const [error, setError] = useState('');
-
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const form = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
-    const body: UpdateTicket | string = toUpdateTicket(ticket, form);
-    if (typeof body === 'string') return setError(body);
-    setError('');
+  const save = (body: UpdateTicket) =>
     edit.mutate(
-      { id: ticket.id, body },
+      { id: opened.id, body },
       {
         onSuccess: () => {
-          toast(`${ticket.key} saved.`);
+          toast(`${opened.key} saved.`);
           onClose();
         },
         // NOTE: forge's own reason for a 400 or a 409, in plain words; it saved nothing.
-        onError: (refusal: Error) => setError(plainReason(refusal.message, ticket)),
+        onError: (refusal: Error) => setError(plainReason(refusal.message, opened)),
       },
     );
+
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = Object.fromEntries(new FormData(e.currentTarget)) as Form;
+    const body: UpdateTicket | string = toUpdateTicket(opened, form);
+    if (typeof body === 'string') {
+      setError(body);
+      return;
+    }
+
+    setError('');
+    save(body);
   };
 
+  return { error, submit, saving: edit.isPending };
+}
+
+export function EditTicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) {
+  // NOTE: the ticket as it was when the dialog opened. The page polls, and a change by forge or someone else in the meantime is not the person's edit.
+  const [opened] = useState<Ticket>(ticket);
+  const { error, submit, saving } = useSaveEdit(opened, onClose);
   return (
-    <Dialog title={`Edit ${ticket.key}`} onClose={onClose} busy={edit.isPending}>
+    <Dialog title={`Edit ${opened.key}`} onClose={onClose} busy={saving}>
       <form onSubmit={submit} noValidate className="flex min-h-0 flex-col">
         <div className="grid gap-3.5 overflow-y-auto p-4">
-          <TicketFields defaults={formOf(ticket)} />
+          <TicketFields defaults={formOf(opened)} />
         </div>
         <div className="border-line flex items-center gap-2 border-t px-4 py-3">
           <p role="alert" className="text-bad mr-auto text-[13px]">
             {error}
           </p>
-          <button type="button" className="btn" onClick={onClose} disabled={edit.isPending}>
+          <button type="button" className="btn" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-pri" disabled={edit.isPending}>
-            {edit.isPending ? 'Saving…' : 'Save changes'}
+          <button type="submit" className="btn btn-pri" disabled={saving}>
+            {saving ? 'Saving…' : 'Save changes'}
           </button>
         </div>
       </form>

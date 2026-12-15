@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TicketSummary } from '../api/types';
 import { setPref } from '../lib/prefs';
-import { useToast } from '../lib/toast';
+import { ToastProbe, toastText, writes } from '../test/helpers';
 import { toCreateTicket } from '../components/NewTicketDialog';
 import { Component as BoardPage } from './BoardPage';
 
@@ -57,20 +57,6 @@ const LIST = { metadata: { limit: 50, page: 1, total: TICKETS.length }, data: TI
 /** What forge answers to anything but the list: the ticket a write or a single read returns. */
 let reply: TicketSummary;
 const isList = (url: unknown): boolean => String(url).includes('/v1/tickets?');
-const writes = () =>
-  vi
-    .mocked(fetch)
-    .mock.calls.filter(([, init]) => init?.method)
-    .map(([url, init]) => ({
-      url: String(url),
-      method: init!.method,
-      body: JSON.parse(init!.body as string) as unknown,
-    }));
-
-function ToastProbe() {
-  return <output aria-label="toast">{useToast()}</output>;
-}
-const toastText = () => screen.getByRole('status', { name: 'toast' }).textContent;
 
 beforeEach(() => {
   reply = TICKETS[0]!;

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ticket } from '../api/types';
 import { toUpdateTicket } from '../components/EditTicketDialog';
 import { setPref } from '../lib/prefs';
-import { useToast } from '../lib/toast';
+import { ToastProbe, toastText, writes } from '../test/helpers';
 import { Component as TicketPage } from './TicketPage';
 
 const TICKET: Ticket = {
@@ -41,11 +41,6 @@ const TICKET: Ticket = {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function ToastProbe() {
-  return <output aria-label="toast">{useToast()}</output>;
-}
-const toastText = () => screen.getByRole('status', { name: 'toast' }).textContent;
-
 /**
  * Forge answers every write with `refusal` when there is one, and with the ticket otherwise.
  * Once a write went out, the ticket reads as changed by `after`.
@@ -74,8 +69,9 @@ function renderTicket(
       );
     }),
   );
+  const qc = new QueryClient();
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={['/tickets/t1']}>
         <ToastProbe />
         <Suspense fallback="loading">
@@ -86,6 +82,7 @@ function renderTicket(
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return qc;
 }
 
 it("shows the current station's runs, and another station's when it is picked", async () => {
@@ -137,15 +134,6 @@ it('asks twice before deleting', async () => {
 });
 
 describe('the ••• menu', () => {
-  const writes = () =>
-    vi
-      .mocked(fetch)
-      .mock.calls.filter(([, init]) => init?.method)
-      .map(([url, init]) => ({
-        url: String(url),
-        method: init!.method,
-        body: JSON.parse(init!.body as string) as unknown,
-      }));
   const openMenu = async (user: ReturnType<typeof userEvent.setup>) =>
     user.click(await screen.findByLabelText('Ticket actions'));
   const GATE = { id: 'g1', kind: 'plan_approval' as const, created: TICKET.created };
@@ -299,6 +287,57 @@ describe('the ••• menu', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('diffs an edit against the ticket as it was when the dialog opened, not as polled since', async () => {
+    const user = userEvent.setup();
+    setPref('me', 'maya');
+    const qc = renderTicket({ risk: { level: 'R1' } });
+    await openMenu(user);
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Edit GM-007' }));
+    // Forge changes the ticket while the dialog is open: a new title, and an agent raises the risk.
+    act(() => {
+      qc.setQueryData<Ticket>(['tickets', 't1'], (now) =>
+        now ? { ...now, title: 'Renamed by someone else', risk: { level: 'R3' } } : now,
+      );
+    });
+    expect(await screen.findByText('Renamed by someone else')).toBeInTheDocument();
+    expect(dialog.getByRole('textbox', { name: 'Title' })).toHaveValue('Rate limit the API');
+
+    await user.selectOptions(dialog.getByRole('combobox', { name: 'Priority' }), 'low');
+    await user.click(dialog.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        { url: '/api/v1/tickets/t1', method: 'PATCH', body: { priority: 'low' } },
+      ]),
+    );
+  });
+
+  it('lists the pull requests, with how the merge of each went', async () => {
+    renderTicket({
+      pull_requests: [
+        {
+          repo: 'example/api',
+          number: 7,
+          url: 'https://github.com/example/api/pull/7',
+          merged: '2026-12-08T10:15:00.000Z',
+        },
+        {
+          repo: 'example/web',
+          number: 9,
+          url: 'https://github.com/example/web/pull/9',
+          merge_error: 'Pull Request is not mergeable',
+        },
+      ],
+    });
+    const pulls = within(await screen.findByRole('region', { name: 'Pull requests' }));
+    expect(pulls.getByRole('link', { name: 'example/api#7' })).toHaveAttribute(
+      'href',
+      'https://github.com/example/api/pull/7',
+    );
+    expect(pulls.getByText('merged')).toBeInTheDocument();
+    expect(pulls.getByText('merge failed: Pull Request is not mergeable')).toBeInTheDocument();
+  });
+
   it("shows forge's refusal in the edit dialog and keeps it open", async () => {
     const user = userEvent.setup();
     setPref('me', 'maya');
@@ -353,8 +392,8 @@ describe('toUpdateTicket', () => {
       type: 'bug',
       priority: 'low',
     });
-    expect(toUpdateTicket(TICKET, { ...FORM, repositories: '' })).toMatch(
-      /at least one repository/,
+    expect(toUpdateTicket(TICKET, { ...FORM, repositories: '' })).toBe(
+      'Name at least one repository, as owner/name.',
     );
   });
 
@@ -369,6 +408,26 @@ describe('toUpdateTicket', () => {
     { from: undefined, to: 'R3', reason: '', result: { risk: { level: 'R3' } } },
     { from: 'R1', to: 'R0', reason: '', result: 'Lowering the risk from R1 to R0 needs a reason.' },
     { from: 'R1', to: 'R0', reason: 'docs', result: { risk: { level: 'R0', reason: 'docs' } } },
+    // Forge takes no reason of only spaces, so it counts as none.
+    {
+      from: 'R1',
+      to: 'R0',
+      reason: '   ',
+      result: 'Lowering the risk from R1 to R0 needs a reason.',
+    },
+    { from: 'R1', to: 'R3', reason: '   ', result: { risk: { level: 'R3' } } },
+    {
+      from: 'R1',
+      to: 'R0',
+      reason: 'x'.repeat(500),
+      result: { risk: { level: 'R0', reason: 'x'.repeat(500) } },
+    },
+    {
+      from: 'R1',
+      to: 'R0',
+      reason: 'x'.repeat(501),
+      result: 'The risk reason can be at most 500 characters.',
+    },
     { from: 'R1', to: 'R3', reason: '', result: { risk: { level: 'R3' } } },
     { from: 'R1', to: 'R1', reason: '', result: 'Nothing changed.' },
     { from: 'R1', to: 'R1', reason: 'why', result: { risk: { level: 'R1', reason: 'why' } } },

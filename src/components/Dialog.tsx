@@ -28,13 +28,19 @@ export function Dialog({
     if (dialog && !dialog.open) dialog.showModal();
   }, []);
 
+  // NOTE: a browser closes a dialog on a second Escape whatever `cancel` says, so a busy one reopens.
+  const close = () => {
+    if (busy) ref.current?.showModal();
+    else onClose();
+  };
+
   return (
     // The click handler only closes on the backdrop; keyboard users have Escape and the Close button.
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      onClose={onClose}
+      onClose={close}
       onCancel={(e) => busy && e.preventDefault()}
       onClick={(e) => e.target === e.currentTarget && !busy && onClose()}
       className={cx('w-[min(680px,94vw)]', className)}
