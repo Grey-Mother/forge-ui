@@ -1,0 +1,88 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setPref } from '../lib/prefs';
+import { useToast } from '../lib/toast';
+import { useTicketAction, type TicketChange } from './queries';
+import type { TicketSummary } from './types';
+
+describe('useTicketAction', () => {
+  const fetchMock = vi.fn<typeof fetch>();
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  // NOTE: only the fields the hook reads and writes matter here.
+  const LIST = [
+    { id: 't1', key: 'GM-001', station: 'intake', status: 'ready', rank: 1 },
+    { id: 't2', key: 'GM-002', station: 'intake', status: 'ready', rank: 2 },
+  ] as TicketSummary[];
+  const START: TicketChange = {
+    ticket: LIST[0]!,
+    action: { kind: 'update', body: { status: 'in_progress' } },
+    patch: { station: 'plan', status: 'in_progress' },
+  };
+  let qc: QueryClient;
+  const list = () => qc.getQueryData<TicketSummary[]>(['tickets']);
+  const setup = () =>
+    renderHook(() => ({ act: useTicketAction(), toast: useToast() }), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+      ),
+    });
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock);
+    setPref('me', 'maya');
+    qc = new QueryClient();
+    qc.setQueryData(['tickets'], LIST);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    fetchMock.mockReset();
+  });
+
+  it('shows the move at once and keeps it when forge accepts', async () => {
+    let answer: (response: Response) => void = () => {};
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const { result } = setup();
+    act(() => result.current.act.mutate(START));
+    await waitFor(() =>
+      expect(list()![0]).toMatchObject({ station: 'plan', status: 'in_progress' }),
+    );
+    expect(list()![1]).toBe(LIST[1]);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe('/api/v1/tickets/t1');
+    expect(init).toMatchObject({ method: 'PATCH', body: '{"status":"in_progress"}' });
+    await act(async () => answer(json({ ...LIST[0], ...START.patch })));
+    await waitFor(() => expect(result.current.act.isSuccess).toBe(true));
+    expect(result.current.toast).toBe('');
+  });
+
+  it("rolls the list back on a 409 and says forge's reason in plain words", async () => {
+    fetchMock.mockResolvedValueOnce(
+      json({ description: "Ticket 't1' is in_progress at plan; it cannot take created" }, 409),
+    );
+    const { result } = setup();
+    act(() => result.current.act.mutate(START));
+    await waitFor(() => expect(result.current.act.isError).toBe(true));
+    expect(list()).toEqual(LIST);
+    expect(result.current.toast).toBe('GM-001 is in progress at plan; it has already been started');
+  });
+
+  it('approves a gate through the gate, and rolls back when it was already decided', async () => {
+    fetchMock.mockResolvedValueOnce(json({ description: "Gate 'g1' was already decided" }, 409));
+    const { result } = setup();
+    act(() =>
+      result.current.act.mutate({
+        ticket: LIST[1]!,
+        action: { kind: 'approve', gateId: 'g1' },
+        patch: { station: 'build' },
+      }),
+    );
+    await waitFor(() => expect(result.current.act.isError).toBe(true));
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe('/api/v1/gates/g1');
+    expect(init).toMatchObject({ method: 'PATCH', body: '{"status":"approved"}' });
+    expect(list()).toEqual(LIST);
+    expect(result.current.toast).toBe("Gate 'g1' was already decided");
+  });
+});

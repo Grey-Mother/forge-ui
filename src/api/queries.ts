@@ -5,8 +5,10 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from '@tanstack/react-query';
+import { plainReason, type TicketAction } from '../lib/board';
 import { toast } from '../lib/toast';
 import * as api from './index';
+import type { Gate, Ticket, TicketSummary, UpdateTicket } from './types';
 
 // The orchestrator moves tickets on its own, so the board asks again every few seconds.
 const POLL_MS = 5000;
@@ -51,6 +53,62 @@ export function useDeleteTicket() {
     // Only the list: the deleted ticket's own page is about to close, and asking for it again is a 404.
     onSuccess: () => qc.invalidateQueries({ queryKey: ['tickets'], exact: true }),
     onError: say,
+  });
+}
+
+const LIST_KEY = ['tickets'] as const;
+
+export interface TicketChange {
+  ticket: Pick<TicketSummary, 'id' | 'key'>;
+  action: TicketAction;
+  /** Shown on the board at once, and taken back when forge refuses. */
+  patch?: Partial<TicketSummary>;
+}
+
+const isApprove = (action: TicketAction): action is Extract<TicketAction, { kind: 'approve' }> =>
+  action.kind === 'approve';
+
+async function sendChange({ ticket, action }: TicketChange): Promise<Ticket | Gate> {
+  if (isApprove(action)) {
+    const gate: Gate = await api.decideGate(action.gateId, { status: 'approved' });
+    return gate;
+  }
+  const updated: Ticket = await api.updateTicket(ticket.id, action.body);
+  return updated;
+}
+
+/**
+ * A move, a new rank, a start or a cancel. The board shows the change before forge answers;
+ * when forge refuses (a stale move is a 409) the list goes back and a toast says why.
+ */
+export function useTicketAction() {
+  const qc = useQueryClient();
+  return useMutation<Ticket | Gate, Error, TicketChange, TicketSummary[] | undefined>({
+    mutationFn: sendChange,
+    onMutate: async ({ ticket, patch }) => {
+      if (!patch) return undefined;
+      // NOTE: a poll that lands mid-request would put the ticket back where it was.
+      await qc.cancelQueries({ queryKey: LIST_KEY, exact: true });
+      const before: TicketSummary[] | undefined = qc.getQueryData<TicketSummary[]>(LIST_KEY);
+      qc.setQueryData<TicketSummary[]>(LIST_KEY, (list) =>
+        list?.map((t) => (t.id === ticket.id ? { ...t, ...patch } : t)),
+      );
+      return before;
+    },
+    onError: (error, { ticket }, before) => {
+      if (before) qc.setQueryData(LIST_KEY, before);
+      toast(plainReason(error.message, ticket));
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
+  });
+}
+
+/** Saves an edit. The dialog shows forge's refusal itself, so there is no toast. */
+export function useEditTicket() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: UpdateTicket }) => api.updateTicket(id, body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
   });
 }
 
