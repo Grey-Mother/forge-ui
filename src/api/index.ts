@@ -7,10 +7,13 @@ import type {
   ArtifactType,
   CreateArtifact,
   CreateTicket,
+  DecideGate,
+  Gate,
   Health,
   Page,
   Ticket,
   TicketSummary,
+  UpdateTicket,
 } from './types';
 
 export const API_BASE = '/api';
@@ -71,12 +74,12 @@ async function send<T>(path: string, init: RequestInit = {}): Promise<{ status: 
 
 const request = async <T>(path: string, init?: RequestInit) => (await send<T>(path, init)).body;
 
-/** Every ticket, newest change first. The list comes in pages of 50, without the runs. */
+/** Every ticket in the board's shared order, lowest rank first. Pages of 50, without the runs. */
 export async function listTickets(): Promise<TicketSummary[]> {
   const all: TicketSummary[] = [];
   for (let page = 1; ; page++) {
     const { data, metadata } = await request<Page<TicketSummary>>(
-      `/v1/tickets?sort=-modified&limit=${PAGE_SIZE}&page=${page}`,
+      `/v1/tickets?sort=rank&limit=${PAGE_SIZE}&page=${page}`,
     );
     all.push(...data);
     if (!data.length || all.length >= metadata.total) return all;
@@ -85,9 +88,23 @@ export async function listTickets(): Promise<TicketSummary[]> {
 
 export const getTicket = (id: string) => request<Ticket>(`/v1/tickets/${encodeURIComponent(id)}`);
 
-/** Submits a ticket. Forge starts its pipeline at once. */
+/** Submits a ticket. Forge starts its pipeline at once, unless its status is `ready`. */
 export const createTicket = (ticket: CreateTicket) =>
   request<Ticket>('/v1/tickets', { method: 'POST', body: JSON.stringify(ticket) });
+
+/** Edits, reorders, starts or cancels a ticket. Forge answers with the whole ticket. */
+export const updateTicket = (id: string, body: UpdateTicket) =>
+  request<Ticket>(`/v1/tickets/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  });
+
+/** Decides an open gate, which moves its ticket on. A gate already decided is a 409. */
+export const decideGate = (id: string, body: DecideGate) =>
+  request<Gate>(`/v1/gates/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  });
 
 export const deleteTicket = (id: string) =>
   request<void>(`/v1/tickets/${encodeURIComponent(id)}`, { method: 'DELETE' });

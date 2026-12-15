@@ -4,11 +4,13 @@ import {
   ApiError,
   createArtifact,
   createTicket,
+  decideGate,
   deleteArtifact,
   deleteTicket,
   getTicket,
   listArtifacts,
   listTickets,
+  updateTicket,
 } from './index';
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -57,9 +59,9 @@ it('pages through the list until it has every ticket', async () => {
   const tickets = await listTickets();
   expect(tickets).toHaveLength(120);
   expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
-    '/api/v1/tickets?sort=-modified&limit=50&page=1',
-    '/api/v1/tickets?sort=-modified&limit=50&page=2',
-    '/api/v1/tickets?sort=-modified&limit=50&page=3',
+    '/api/v1/tickets?sort=rank&limit=50&page=1',
+    '/api/v1/tickets?sort=rank&limit=50&page=2',
+    '/api/v1/tickets?sort=rank&limit=50&page=3',
   ]);
 });
 
@@ -167,4 +169,25 @@ it('deletes an artifact, and passes on a 404', async () => {
   expect(call().url).toBe('/api/v1/artifacts/a1');
   fetchMock.mockResolvedValueOnce(json({ description: "Artifact 'a1' does not exist" }, 404));
   await expect(deleteArtifact('a1')).rejects.toMatchObject({ status: 404 });
+});
+
+it("patches a ticket and decides a gate, and passes on forge's refusal", async () => {
+  setPref('me', 'maya');
+  fetchMock.mockResolvedValueOnce(json({ id: 't1', rank: 2.5 }));
+  expect(await updateTicket('t1', { rank: 2.5 })).toEqual({ id: 't1', rank: 2.5 });
+  expect(call().url).toBe('/api/v1/tickets/t1');
+  expect(call().init.method).toBe('PATCH');
+  expect(JSON.parse(call().init.body as string)).toEqual({ rank: 2.5 });
+
+  fetchMock.mockResolvedValueOnce(json({ id: 'g1', status: 'approved' }));
+  await decideGate('g1', { status: 'approved' });
+  expect(call(1).url).toBe('/api/v1/gates/g1');
+  expect(call(1).init.method).toBe('PATCH');
+  expect(JSON.parse(call(1).init.body as string)).toEqual({ status: 'approved' });
+
+  fetchMock.mockResolvedValueOnce(json({ description: "Gate 'g1' was already decided" }, 409));
+  await expect(decideGate('g1', { status: 'approved' })).rejects.toMatchObject({
+    status: 409,
+    message: "Gate 'g1' was already decided",
+  });
 });
