@@ -270,8 +270,8 @@ describe('mapBoard and toSql', () => {
     expect(rows[0].endsWith(' ON CONFLICT (repo, number) DO NOTHING;')).toBe(true);
   });
 
-  it('reads a key number past a prefix with a dash, and drops NUL from stored JSON', () => {
-    const mapped = mapBoard([ticket({ col: 'review', review: 'fine\0' })], {
+  it('reads a key number past a prefix with a dash, and drops NUL and a lone surrogate from stored JSON', () => {
+    const mapped = mapBoard([ticket({ col: 'review', review: 'fine\0\ud83d' })], {
       now: NOW,
       prefix: 'GM-X',
     });
@@ -279,8 +279,9 @@ describe('mapBoard and toSql', () => {
     expect(mapped[0].ticket.key).toBe('GM-X-007');
     expect(sql).toContain("setval('tickets_key_seq', GREATEST(7,");
     expect(sql).toContain("substring(key from '[0-9]+$')::int");
-    expect(sql).toContain('"summary":"fine"');
+    expect(sql).toContain('"summary":"fine\ufffd"');
     expect(sql).not.toContain('\\u0000');
+    expect(sql).not.toContain('\\ud83d');
   });
 });
 

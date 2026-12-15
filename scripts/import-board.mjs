@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const FALLBACK_REPO = 'Grey-Mother/forge';
 const FALLBACK_DOD = 'Imported from the Grey Mother board';
+const MS_PER_SECOND = 1000;
 const PRIORITIES = ['low', 'medium', 'high', 'critical'];
 
 const slug = (s) =>
@@ -220,7 +221,7 @@ export function mapTicket(ticket, { number, now, prefix = 'GM', uuid = randomUUI
       config_version: 1,
       // The board's own order where it has one, in forge's scale: the board counts seconds and
       // forge ranks by -ms. Otherwise forge's default, newest on top.
-      rank: Number.isFinite(ticket.order) ? ticket.order * 1000 : -created,
+      rank: Number.isFinite(ticket.order) ? ticket.order * MS_PER_SECOND : -created,
       created,
       modified,
     },
@@ -262,13 +263,13 @@ export function mapBoard(tickets, options) {
 // ---- SQL ----
 
 const text = (v) => `'${String(v).replaceAll('\0', '').replaceAll("'", "''")}'`;
-const withoutNul = (_key, v) => (typeof v === 'string' ? v.replaceAll('\0', '') : v);
+// jsonb refuses an escaped NUL and a lone surrogate, which JSON.stringify writes as escapes.
+const storable = (_key, v) => (typeof v === 'string' ? v.replaceAll('\0', '').toWellFormed() : v);
 const literal = (v) => {
   if (v === null || v === undefined) return 'NULL';
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
   if (Array.isArray(v)) return `ARRAY[${v.map(text).join(', ')}]::text[]`;
-  // jsonb refuses an escaped NUL, which JSON.stringify writes for a NUL in a string.
-  if (typeof v === 'object') return `${text(JSON.stringify(v, withoutNul))}::jsonb`;
+  if (typeof v === 'object') return `${text(JSON.stringify(v, storable))}::jsonb`;
   return text(v);
 };
 const insert = (table, row, onConflict = '') =>
@@ -298,6 +299,10 @@ export function toSql(mapped, artifacts = []) {
   ].join('\n');
 }
 
+// How many imported pull requests forge kept; one it already had for another ticket is skipped.
+const KEPT_PULLS_SQL =
+  "SELECT count(*) FROM pull_requests WHERE ticket_id IN (SELECT id FROM tickets WHERE origin = 'import');";
+
 // ---- command line ----
 
 function main() {
@@ -323,7 +328,7 @@ function main() {
     '-i',
     FORGE_PG_CONTAINER,
     'psql',
-    '-q',
+    '-qAt',
     '-U',
     FORGE_PG_USER,
     '-d',
@@ -331,7 +336,11 @@ function main() {
     '-v',
     'ON_ERROR_STOP=1',
   ];
-  const done = spawnSync('docker', psql, { input: sql, stdio: ['pipe', 'ignore', 'inherit'] });
+  const done = spawnSync('docker', psql, {
+    input: `${sql}\n${KEPT_PULLS_SQL}\n`,
+    stdio: ['pipe', 'pipe', 'inherit'],
+    encoding: 'utf8',
+  });
   if (done.error || done.status !== 0) {
     console.error(done.error?.message ?? `psql exited with ${done.status}; nothing was imported.`);
     process.exit(1);
@@ -343,6 +352,11 @@ function main() {
   console.log(`Imported ${mapped.length} tickets from ${file}`);
   console.log(`  station: ${count('station')}`);
   console.log(`  status:  ${count('status')}`);
+  const pulls = mapped.flatMap((m) => m.pull_requests).length;
+  const kept = Number(done.stdout.trim().split('\n').at(-1));
+  console.log(
+    `  pull requests: ${kept} of ${pulls} (${pulls - kept} skipped: forge already has them)`,
+  );
   console.log(
     `  designs: ${artifacts.length} sent as design artifacts (a url forge already has is left as it is)`,
   );
