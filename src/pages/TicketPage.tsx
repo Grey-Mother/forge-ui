@@ -1,10 +1,13 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { useDeleteTicket, useTicket } from '../api/queries';
+import { useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
 import type { Station, Ticket } from '../api/types';
+import { Dialog } from '../components/Dialog';
+import { EditTicketDialog } from '../components/EditTicketDialog';
 import { Markdown } from '../components/Markdown';
 import { STEP_COLOR, StationTrack } from '../components/StationTrack';
 import { Avatar, PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
+import { columnName, isSettled, moveOf, type Move } from '../lib/board';
 import { ago, cx } from '../lib/format';
 import { STATION_LABEL } from '../lib/pipeline';
 import { toast } from '../lib/toast';
@@ -17,10 +20,8 @@ const FOLD = 4;
 
 // What forge does not serve yet, in a word each.
 const COMING = [
-  ['Gate decisions', 'GM-025'],
   ['Pull requests', 'GM-025'],
   ['Linked artifacts', 'GM-020'],
-  ['Edit and cancel', 'GM-026'],
   ['Plan and review notes', 'run output'],
   ['Plan comments', 'not planned'],
 ] as const;
@@ -103,10 +104,63 @@ function Description({ text }: { text: string }) {
   );
 }
 
+const ITEM = 'hover:bg-panel2 rounded-md px-2.5 py-1.5 text-left text-[13px] whitespace-nowrap';
+
+/** Says what a cancel does in forge before it is sent: it cannot be taken back. */
+function CancelDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) {
+  const act = useTicketAction();
+  const cancel = () =>
+    act.mutate(
+      { ticket, action: { kind: 'update', body: { status: 'cancelled' } } },
+      { onSuccess: () => toast(`${ticket.key} cancelled.`), onSettled: onClose },
+    );
+  return (
+    <Dialog title={`Cancel ${ticket.key}?`} onClose={onClose} className="w-[min(460px,94vw)]">
+      <div className="grid gap-2 p-4 text-[13.5px]">
+        <p>Cancelling stops the ticket for good. Forge then:</p>
+        <ul className="text-muted grid list-disc gap-1 pl-5">
+          <li>ends the open run as failed,</li>
+          <li>rejects the open gate in your name,</li>
+          <li>closes the pull requests that are not merged.</li>
+        </ul>
+        <p className="text-muted">A cancelled ticket cannot be started again.</p>
+      </div>
+      <div className="border-line flex justify-end gap-2 border-t px-4 py-3">
+        <button type="button" className="btn" onClick={onClose}>
+          Keep ticket
+        </button>
+        <button
+          type="button"
+          className="btn bg-bad text-white"
+          disabled={act.isPending}
+          onClick={cancel}
+        >
+          {act.isPending ? 'Cancelling…' : 'Cancel ticket'}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 function Actions({ ticket }: { ticket: Ticket }) {
   const remove = useDeleteTicket();
+  const act = useTicketAction();
   const navigate = useNavigate();
+  const menu = useRef<HTMLDetailsElement>(null);
   const [armed, setArmed] = useState(false);
+  const [dialog, setDialog] = useState<'edit' | 'cancel'>();
+  const move: Move | undefined = moveOf(ticket);
+  const open = (which: 'edit' | 'cancel') => {
+    menu.current?.removeAttribute('open');
+    setDialog(which);
+  };
+  const onMove = (to: Move) => {
+    menu.current?.removeAttribute('open');
+    act.mutate(
+      { ticket, action: to.action },
+      { onSuccess: () => toast(`${ticket.key} moved to ${columnName(to.to)}.`) },
+    );
+  };
   const onDelete = () => {
     if (!armed) return setArmed(true);
     remove.mutate(ticket.id, {
@@ -117,29 +171,57 @@ function Actions({ ticket }: { ticket: Ticket }) {
     });
   };
   return (
-    <details className="relative ml-auto" onToggle={() => setArmed(false)}>
-      <summary
-        aria-label="Ticket actions"
-        className="btn btn-sm cursor-pointer list-none px-2.5 [&::-webkit-details-marker]:hidden"
-      >
-        <span aria-hidden="true" className="tracking-widest">
-          •••
-        </span>
-      </summary>
-      <div className="bg-panel shadow-lift absolute right-0 z-10 mt-1.5 grid min-w-44 rounded-lg p-1">
-        <button
-          type="button"
-          disabled={remove.isPending}
-          onClick={onDelete}
-          className={cx(
-            'rounded-md px-2.5 py-1.5 text-left text-[13px] whitespace-nowrap',
-            armed ? 'bg-bad text-white' : 'text-bad hover:bg-panel2',
-          )}
+    <>
+      <details ref={menu} className="relative ml-auto" onToggle={() => setArmed(false)}>
+        <summary
+          aria-label="Ticket actions"
+          className="btn btn-sm cursor-pointer list-none px-2.5 [&::-webkit-details-marker]:hidden"
         >
-          {armed ? 'Click again to delete' : 'Delete ticket'}
-        </button>
-      </div>
-    </details>
+          <span aria-hidden="true" className="tracking-widest">
+            •••
+          </span>
+        </summary>
+        <div className="bg-panel shadow-lift absolute right-0 z-10 mt-1.5 grid min-w-44 rounded-lg p-1">
+          {/* NOTE: forge takes no edit and no cancel on a done or cancelled ticket. */}
+          {!isSettled(ticket) && (
+            <button type="button" className={ITEM} onClick={() => open('edit')}>
+              Edit
+            </button>
+          )}
+          {move && (
+            <button
+              type="button"
+              className={ITEM}
+              title={`This will ${move.does}`}
+              disabled={act.isPending}
+              onClick={() => onMove(move)}
+            >
+              Move to {columnName(move.to)}
+            </button>
+          )}
+          {!isSettled(ticket) && (
+            <button type="button" className={ITEM} onClick={() => open('cancel')}>
+              Cancel ticket
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={remove.isPending}
+            onClick={onDelete}
+            className={cx(
+              'rounded-md px-2.5 py-1.5 text-left text-[13px] whitespace-nowrap',
+              armed ? 'bg-bad text-white' : 'text-bad hover:bg-panel2',
+            )}
+          >
+            {armed ? 'Click again to delete' : 'Delete ticket'}
+          </button>
+        </div>
+      </details>
+      {dialog === 'edit' && (
+        <EditTicketDialog ticket={ticket} onClose={() => setDialog(undefined)} />
+      )}
+      {dialog === 'cancel' && <CancelDialog ticket={ticket} onClose={() => setDialog(undefined)} />}
+    </>
   );
 }
 
@@ -158,6 +240,7 @@ export function Component() {
   // Follows the ticket as forge moves it, until you pick a station yourself.
   const [picked, setPicked] = useState<Station>();
   const station = picked ?? ticket.station;
+  const move: Move | undefined = moveOf(ticket);
 
   return (
     <div className="grid gap-4 px-6 pt-6 pb-10">
@@ -198,7 +281,13 @@ export function Component() {
         <Runs ticket={ticket} station={station} />
         {ticket.status === 'waiting' && (
           <p className="border-line text-human border-t px-4 py-2.5 text-[13px]">
-            Needs a person <span className="text-muted">· decisions arrive with GM-025</span>
+            Needs a person
+            {move && (
+              <span className="text-muted">
+                {' '}
+                · to {move.does}, choose Move to {columnName(move.to)} in the ••• menu
+              </span>
+            )}
           </p>
         )}
       </section>
