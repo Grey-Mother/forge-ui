@@ -61,9 +61,9 @@ All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new U
 
 - It reads `src/seed/board.local.json` (an export of a Grey Mother board, **gitignored**) or, when that is missing, the invented `src/seed/demo.json`.
 - The board's designs become artifacts of type `design`. A link forge already has is left as it is.
-- Each ticket keeps its key (`GM-012`) and its place: Backlog is `intake`/`ready`, Plan is `plan` with an open `plan_approval` gate, Build is `build` with a running run, Review is `review` with an open `code_review` gate, Done is `deploy`/`done`. Its `rank` is the board's own order, or newest first where the board has none. A review or done ticket with a pull request gets its `pull_requests` row, merged for a done one, so approving an imported review really merges.
+- Each ticket keeps its number, written as forge writes keys (`GM-12`, so a key forge already gave out fails the import), and its place: Backlog is `intake`/`ready`, Plan is `plan` with an open `plan_approval` gate, Build is `build` with a running run, Review is `review` with an open `code_review` gate, Done is `deploy`/`done`. Its `rank` is the board's own order, or newest first where the board has none. A review or done ticket with a pull request gets its `pull_requests` row, merged for a done one, so approving an imported review really merges.
 - **Mind a forge with a real GitHub App key.** The imported pull requests are the board's real ones: approving an imported review ticket merges the real pull request, and cancelling one closes it. Import only into a forge whose GitHub key is fake, or don't approve or cancel imported review tickets.
-- Run it again at any time: it first deletes what it imported before (`origin = 'import'`). Tickets created in forge are left alone.
+- Run it again at any time: it first deletes what it imported before (`origin = 'import'` and a key it writes again). Tickets created in forge are left alone, unless a client created one with `origin = 'import'` and one of those keys. It never moves the key sequence back.
 - `pnpm import:board --dry-run` prints the SQL instead.
 - Env: `FORGE_PG_CONTAINER` (`postgres`), `FORGE_PG_USER` (`postgres`), `FORGE_PG_DB` (`forge`), `TICKET_KEY_PREFIX` (`GM`).
 

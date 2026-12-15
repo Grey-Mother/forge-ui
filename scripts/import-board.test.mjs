@@ -32,8 +32,9 @@ const gates = (m) => m.gates.map((g) => `${g.kind} ${g.status}`);
 
 describe('mapTicket', () => {
   it('keeps the key, owner, part and times, and sets what forge sets on create', () => {
+    // Unpadded, as forge writes keys, so tickets_key_unique refuses a key forge already gave out.
     expect(mapTicket(ticket(), options).ticket).toMatchObject({
-      key: 'GM-007',
+      key: 'GM-7',
       title: 'Rate limit the API',
       description: 'Limit every endpoint.',
       type: 'triage',
@@ -240,19 +241,25 @@ describe('mapBoard and toSql', () => {
 
   it('gives tickets without a number the next ones', () => {
     expect(mapBoard(board, { now: NOW }).map((m) => m.ticket.key)).toEqual([
-      'GM-013',
-      'GM-007',
-      'GM-012',
+      'GM-13',
+      'GM-7',
+      'GM-12',
     ]);
   });
 
-  it('replaces earlier imports in one transaction and moves the key sequence past them', () => {
+  it('replaces earlier imports of its keys in one transaction and moves the key sequence past them', () => {
     const sql = toSql(mapBoard([ticket({ title: "It's done", col: 'review' })], { now: NOW }));
     const lines = sql.split('\n');
-    expect(lines[0]).toBe('BEGIN;');
-    expect(lines[1]).toBe("DELETE FROM tickets WHERE origin = 'import';");
+    expect(lines.slice(0, 4)).toEqual([
+      'BEGIN;',
+      'SET standard_conforming_strings = on;',
+      "SET client_encoding = 'UTF8';",
+      "DELETE FROM tickets WHERE origin = 'import' AND key = ANY(ARRAY['GM-7']::text[]);",
+    ]);
     expect(lines.at(-1)).toBe('COMMIT;');
     expect(lines.at(-2)).toContain("setval('tickets_key_seq', GREATEST(7,");
+    // Never back: forge may have handed out numbers past the highest key it kept.
+    expect(lines.at(-2)).toContain('(SELECT last_value FROM tickets_key_seq), 1));');
     expect(sql).toContain("'It''s done'");
     expect(sql).toContain("ARRAY['forge-backend']::text[]");
     expect(lines.filter((l) => l.startsWith('INSERT INTO stations'))).toHaveLength(2);
@@ -276,12 +283,19 @@ describe('mapBoard and toSql', () => {
       prefix: 'GM-X',
     });
     const sql = toSql(mapped);
-    expect(mapped[0].ticket.key).toBe('GM-X-007');
+    expect(mapped[0].ticket.key).toBe('GM-X-7');
     expect(sql).toContain("setval('tickets_key_seq', GREATEST(7,");
     expect(sql).toContain("substring(key from '[0-9]+$')::int");
     expect(sql).toContain('"summary":"fine\ufffd"');
     expect(sql).not.toContain('\\u0000');
     expect(sql).not.toContain('\\ud83d');
+  });
+
+  it('refuses a time that is not a number, and names the ticket and the column', () => {
+    const mapped = mapBoard([ticket({ createdAt: '2026-12-01T10:00:00Z', updatedAt: undefined })], {
+      now: NOW,
+    });
+    expect(() => toSql(mapped)).toThrow('GM-7: rank is NaN, not a number');
   });
 });
 

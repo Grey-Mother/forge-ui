@@ -6,7 +6,9 @@
 //
 // Env: FORGE_PG_CONTAINER (postgres), FORGE_PG_USER (postgres), FORGE_PG_DB (forge),
 // TICKET_KEY_PREFIX (GM).
-// Run it again at any time: it first deletes the tickets it imported before (origin = 'import').
+// Run it again at any time: it first deletes the tickets it imported before, that is those with
+// origin = 'import' and a key it writes again. A ticket a forge client created with origin 'import'
+// and one of those keys goes too, with its runs, gates and pull requests.
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -200,7 +202,8 @@ export function mapTicket(ticket, { number, now, prefix = 'GM', uuid = randomUUI
   return {
     ticket: {
       id,
-      key: `${prefix}-${String(number).padStart(3, '0')}`,
+      // Written as forge writes keys, so tickets_key_unique refuses one forge already gave out.
+      key: `${prefix}-${number}`,
       title: ticket.title.slice(0, 300),
       description: ticket.desc?.trim() ? ticket.desc : ticket.title,
       // The values forge's own create sets (tickets.model.ts).
@@ -272,17 +275,19 @@ const literal = (v) => {
   if (typeof v === 'object') return `${text(JSON.stringify(v, storable))}::jsonb`;
   return text(v);
 };
+// NaN or Infinity would reach Postgres as a bare word, and fail without saying which value it was.
+const value = ([column, v]) => {
+  if (typeof v === 'number' && !Number.isFinite(v))
+    throw new Error(`${column} is ${v}, not a number`);
+  return literal(v);
+};
 const insert = (table, row, onConflict = '') =>
-  `INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.values(row).map(literal).join(', ')})${onConflict};`;
+  `INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.entries(row).map(value).join(', ')})${onConflict};`;
 
-export function toSql(mapped, artifacts = []) {
-  // The key's number is its trailing digits, whatever dashes the prefix has.
-  const max = Math.max(0, ...mapped.map((m) => Number(m.ticket.key.match(/\d+$/)?.[0] ?? 0)));
-  return [
-    'BEGIN;',
-    // Runs and gates go with their ticket (ON DELETE CASCADE).
-    "DELETE FROM tickets WHERE origin = 'import';",
-    ...mapped.flatMap((m) => [
+/** One mapped ticket's inserts. A value Postgres would refuse names the ticket it came from. */
+function ticketSql(m) {
+  try {
+    return [
       insert('tickets', m.ticket),
       ...m.stations.map((r) => insert('stations', { reason: null, ...r })),
       ...m.gates.map((g) => insert('gates', g)),
@@ -290,11 +295,28 @@ export function toSql(mapped, artifacts = []) {
       ...(m.pull_requests ?? []).map((p) =>
         insert('pull_requests', p, ' ON CONFLICT (repo, number) DO NOTHING'),
       ),
-    ]),
+    ];
+  } catch (error) {
+    throw new Error(`${m.ticket.key}: ${error.message}`, { cause: error });
+  }
+}
+
+export function toSql(mapped, artifacts = []) {
+  // The key's number is its trailing digits, whatever dashes the prefix has.
+  const max = Math.max(0, ...mapped.map((m) => Number(m.ticket.key.match(/\d+$/)?.[0] ?? 0)));
+  const keys = mapped.map((m) => m.ticket.key);
+  return [
+    'BEGIN;',
+    // A literal escapes only its quotes, which is safe only with standard strings.
+    'SET standard_conforming_strings = on;',
+    "SET client_encoding = 'UTF8';",
+    // Runs and gates go with their ticket (ON DELETE CASCADE).
+    `DELETE FROM tickets WHERE origin = 'import' AND key = ANY(${literal(keys)});`,
+    ...mapped.flatMap(ticketSql),
     // Artifacts have no origin to delete by, so a re-run relies on the unique url.
     ...artifacts.map((a) => insert('artifacts', a, ' ON CONFLICT (url) DO NOTHING')),
-    // New tickets continue after the highest key, imported or not.
-    `SELECT setval('tickets_key_seq', GREATEST(${max}, (SELECT COALESCE(MAX(substring(key from '[0-9]+$')::int), 0) FROM tickets), 1));`,
+    // New tickets continue after the highest key, imported or not; the sequence never goes back.
+    `SELECT setval('tickets_key_seq', GREATEST(${max}, (SELECT COALESCE(MAX(substring(key from '[0-9]+$')::int), 0) FROM tickets), (SELECT last_value FROM tickets_key_seq), 1));`,
     'COMMIT;',
   ].join('\n');
 }
@@ -305,19 +327,8 @@ const KEPT_PULLS_SQL =
 
 // ---- command line ----
 
-function main() {
-  const seed = (name) => fileURLToPath(new URL(`../src/seed/${name}`, import.meta.url));
-  const file = [seed('board.local.json'), seed('demo.json')].find(existsSync);
-  const { tickets, designs = [] } = JSON.parse(readFileSync(file, 'utf8'));
-  const now = Date.now();
-  const artifacts = designs.map((d) => mapDesign(d, { now })).filter(Boolean);
-  const mapped = mapBoard(tickets, {
-    now,
-    prefix: process.env.TICKET_KEY_PREFIX || 'GM',
-  });
-  const sql = toSql(mapped, artifacts);
-  if (process.argv.includes('--dry-run')) return void process.stdout.write(`${sql}\n`);
-
+/** Runs the SQL through psql in forge's Postgres container, and answers psql's output. */
+function runPsql(sql) {
   const {
     FORGE_PG_CONTAINER = 'postgres',
     FORGE_PG_USER = 'postgres',
@@ -345,6 +356,11 @@ function main() {
     console.error(done.error?.message ?? `psql exited with ${done.status}; nothing was imported.`);
     process.exit(1);
   }
+  return done.stdout;
+}
+
+/** What was imported, by station and status, and how many pull requests forge kept. */
+function printSummary(mapped, artifacts, file, stdout) {
   const count = (key) =>
     Object.entries(Object.groupBy(mapped, (m) => m.ticket[key]))
       .map(([k, v]) => `${k} ${v.length}`)
@@ -353,13 +369,29 @@ function main() {
   console.log(`  station: ${count('station')}`);
   console.log(`  status:  ${count('status')}`);
   const pulls = mapped.flatMap((m) => m.pull_requests).length;
-  const kept = Number(done.stdout.trim().split('\n').at(-1));
+  const kept = Number(stdout.trim().split('\n').at(-1));
   console.log(
-    `  pull requests: ${kept} of ${pulls} (${pulls - kept} skipped: forge already has them)`,
+    `  pull requests: ${kept} of ${pulls} (${pulls - kept} skipped: already linked to another ticket)`,
   );
   console.log(
     `  designs: ${artifacts.length} sent as design artifacts (a url forge already has is left as it is)`,
   );
+}
+
+function main() {
+  const seed = (name) => fileURLToPath(new URL(`../src/seed/${name}`, import.meta.url));
+  const file = [seed('board.local.json'), seed('demo.json')].find(existsSync);
+  const { tickets, designs = [] } = JSON.parse(readFileSync(file, 'utf8'));
+  const now = Date.now();
+  const artifacts = designs.map((d) => mapDesign(d, { now })).filter(Boolean);
+  const mapped = mapBoard(tickets, {
+    now,
+    prefix: process.env.TICKET_KEY_PREFIX || 'GM',
+  });
+  const sql = toSql(mapped, artifacts);
+  if (process.argv.includes('--dry-run')) return void process.stdout.write(`${sql}\n`);
+  const stdout = runPsql(sql);
+  printSummary(mapped, artifacts, file, stdout);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main();
