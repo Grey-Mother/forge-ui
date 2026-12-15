@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setPref } from '../lib/prefs';
 import {
   ApiError,
@@ -10,6 +10,7 @@ import {
   getTicket,
   listArtifacts,
   listTickets,
+  TimedOutError,
   updateTicket,
 } from './index';
 
@@ -192,9 +193,60 @@ it("patches a ticket and decides a gate, and passes on forge's refusal", async (
   });
 });
 
-it('gives up on a request forge does not answer, and says the change may have gone through', async () => {
-  setPref('me', 'maya');
-  fetchMock.mockRejectedValueOnce(new DOMException('signal timed out', 'TimeoutError'));
-  await expect(deleteTicket('t1')).rejects.toThrow('Forge did not answer in 30 seconds.');
-  expect(call().init.signal).toBeInstanceOf(AbortSignal);
+describe('when forge does not answer', () => {
+  const TIMEOUT = () => new DOMException('signal timed out', 'TimeoutError');
+
+  it.each([
+    { name: 'a read', send: () => getTicket('t1'), message: 'Forge did not answer in 30 seconds.' },
+    {
+      name: 'a write',
+      send: () => deleteTicket('t1'),
+      message:
+        'Forge did not answer in 30 seconds. The board will show whether the change went through.',
+    },
+    {
+      name: 'a gate decision',
+      send: () => decideGate('g1', { status: 'approved' }),
+      message:
+        'Forge did not answer in 120 seconds. The board will show whether the change went through.',
+    },
+  ])('gives up on $name and says what that means', async ({ send, message }) => {
+    setPref('me', 'maya');
+    fetchMock.mockRejectedValueOnce(TIMEOUT());
+    const error = await send().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TimedOutError);
+    expect(error).toMatchObject({ status: 0, message });
+    expect(call().init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it.each([
+    { name: 'a read', send: () => getTicket('t1'), ms: 30_000 },
+    { name: 'an edit', send: () => updateTicket('t1', { rank: 2 }), ms: 30_000 },
+    { name: 'a cancel', send: () => updateTicket('t1', { status: 'cancelled' }), ms: 120_000 },
+    { name: 'a gate decision', send: () => decideGate('g1', { status: 'approved' }), ms: 120_000 },
+  ])('waits longer for what calls GitHub: $name gets $ms ms', async ({ send, ms }) => {
+    setPref('me', 'maya');
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    fetchMock.mockResolvedValueOnce(json({ id: 't1' }));
+    await send();
+    expect(timeout).toHaveBeenCalledWith(ms);
+    timeout.mockRestore();
+  });
+
+  it('counts a stall in the body as no answer too', async () => {
+    const response = json({ id: 't1' });
+    vi.spyOn(response, 'text').mockRejectedValueOnce(TIMEOUT());
+    fetchMock.mockResolvedValueOnce(response);
+    await expect(getTicket('t1')).rejects.toMatchObject({
+      status: 0,
+      message: 'Forge did not answer in 30 seconds.',
+    });
+  });
+
+  it('says an answer that is not JSON could not be read', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('<html>', { status: 200 }));
+    const error = await getTicket('t1').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 200, message: "Forge's answer could not be read." });
+  });
 });

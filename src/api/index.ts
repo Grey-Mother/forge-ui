@@ -19,12 +19,19 @@ export const API_BASE = '/api';
 const PAGE_SIZE = 50; // the contract's maximum
 /** A request forge hasn't answered by then fails, so a hung write can't freeze the board's polling. */
 const REQUEST_TIMEOUT_MS = 30_000;
+/** A gate decision or a cancel waits on forge's GitHub calls: two of up to 30 s each per pull request. */
+const GITHUB_WRITE_TIMEOUT_MS: number = 120_000;
+const MS_PER_SECOND: number = 1000;
 const UNREACHABLE = 'Forge is not reachable. Is it running?';
-const TIMED_OUT =
-  'Forge did not answer in 30 seconds. Reload to see whether the change went through.';
+const UNREADABLE: string = "Forge's answer could not be read.";
+const MAYBE_CHANGED: string = 'The board will show whether the change went through.';
 
 const isTimeout = (failure: unknown): boolean =>
   failure instanceof DOMException && failure.name === 'TimeoutError';
+
+const isGatewayError = (status: number): boolean => status >= 502 && status <= 504;
+const isNoContent = (text: string): boolean => text === '';
+const isCancel = (body: UpdateTicket): boolean => body.status === 'cancelled';
 
 export class ApiError extends Error {
   constructor(
@@ -34,6 +41,9 @@ export class ApiError extends Error {
     super(message);
   }
 }
+
+/** Forge did not answer in time. A write may still have gone through. */
+export class TimedOutError extends ApiError {}
 
 /** Forge answers `{ description }`; for a validation error the description is a JSON list. */
 function describe(status: number, body: string) {
@@ -51,35 +61,114 @@ function describe(status: number, body: string) {
   } catch {
     // Not JSON: a proxy's error page.
   }
-  return status >= 502 && status <= 504 ? UNREACHABLE : `Forge answered ${status}.`;
+  const fallback: string = isGatewayError(status) ? UNREACHABLE : `Forge answered ${status}.`;
+
+  return fallback;
 }
 
-async function send<T>(path: string, init: RequestInit = {}): Promise<{ status: number; body: T }> {
-  const user = toUserId(getPref('me'));
+/** How long a request may take, and whether it changes something. */
+interface Wait {
+  ms: number;
+  isWrite: boolean;
+}
+
+/** What forge's silence means: nothing for a read; for a write, the board will tell. */
+function timedOut({ ms, isWrite }: Wait): TimedOutError {
+  const waited: string = `Forge did not answer in ${ms / MS_PER_SECOND} seconds.`;
+  const message: string = isWrite ? `${waited} ${MAYBE_CHANGED}` : waited;
+  const error: TimedOutError = new TimedOutError(0, message);
+
+  return error;
+}
+
+/** The error a request that broke off becomes: forge's silence, or `otherwise`. */
+function brokeOff(failure: unknown, wait: Wait, status: number, otherwise: string): ApiError {
+  const error: ApiError = isTimeout(failure) ? timedOut(wait) : new ApiError(status, otherwise);
+
+  return error;
+}
+
+/** The caller's signal, if any, and the timeout: whichever fires first ends the request. */
+function signalOf(ms: number, caller?: AbortSignal | null): AbortSignal {
+  const timeout: AbortSignal = AbortSignal.timeout(ms);
+  const signal: AbortSignal = caller ? AbortSignal.any([caller, timeout]) : timeout;
+
+  return signal;
+}
+
+async function fetchFrom(path: string, init: RequestInit, wait: Wait): Promise<Response> {
+  try {
+    const response: Response = await fetch(API_BASE + path, init);
+
+    return response;
+  } catch (failure) {
+    throw brokeOff(failure, wait, 0, UNREACHABLE);
+  }
+}
+
+// NOTE: the timeout also covers the body, so a stall after the headers is forge's silence too.
+async function textOf(response: Response, wait: Wait): Promise<string> {
+  try {
+    const text: string = await response.text();
+
+    return text;
+  } catch (failure) {
+    throw brokeOff(failure, wait, response.status, UNREACHABLE);
+  }
+}
+
+/** A successful answer's JSON, or nothing for an empty one such as a 204. */
+function parsed<T>(text: string, status: number): T {
+  if (isNoContent(text)) return undefined as T;
+  try {
+    const body: T = JSON.parse(text);
+
+    return body;
+  } catch {
+    throw new ApiError(status, UNREADABLE);
+  }
+}
+
+/** The answer's body, or forge's refusal as an ApiError. */
+async function bodyOf<T>(response: Response, wait: Wait): Promise<T> {
+  const text: string = await textOf(response, wait);
+  if (response.ok) {
+    const body: T = parsed<T>(text, response.status);
+
+    return body;
+  }
+
+  const reason: string = describe(response.status, text);
+  throw new ApiError(response.status, reason);
+}
+
+interface SendInit extends RequestInit {
+  /** How long forge has to answer, body included. */
+  timeoutMs?: number;
+}
+
+async function send<T>(
+  path: string,
+  { timeoutMs = REQUEST_TIMEOUT_MS, ...init }: SendInit = {},
+): Promise<{ status: number; body: T }> {
+  const user: string = toUserId(getPref('me'));
   // Every ticket request needs both headers. Reads work before you say who you are; writes do not.
   if (!user && init.method) throw new ApiError(0, 'Say who you are in Settings first.');
-  let response: Response;
-  try {
-    response = await fetch(API_BASE + path, {
-      ...init,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      headers: {
-        'X-Request-Id': crypto.randomUUID(),
-        'X-User-Id': user || 'anonymous',
-        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-      },
-    });
-  } catch (failure) {
-    const reason: string = isTimeout(failure) ? TIMED_OUT : UNREACHABLE;
-    throw new ApiError(0, reason);
-  }
-  if (!response.ok)
-    throw new ApiError(response.status, describe(response.status, await response.text()));
-  const body = (response.status === 204 ? undefined : await response.json()) as T;
-  return { status: response.status, body };
+  const wait: Wait = { ms: timeoutMs, isWrite: !!init.method };
+  const headers: Record<string, string> = {
+    'X-Request-Id': crypto.randomUUID(),
+    'X-User-Id': user || 'anonymous',
+    ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+  };
+  const signal: AbortSignal = signalOf(timeoutMs, init.signal);
+  const response: Response = await fetchFrom(path, { ...init, signal, headers }, wait);
+  const body: T = await bodyOf<T>(response, wait);
+  const answer: { status: number; body: T } = { status: response.status, body };
+
+  return answer;
 }
 
-const request = async <T>(path: string, init?: RequestInit) => (await send<T>(path, init)).body;
+const request = async <T>(path: string, init?: SendInit) => (await send<T>(path, init)).body;
 
 /** Every ticket in the board's shared order, lowest rank first. Pages of 50, without the runs. */
 export async function listTickets(): Promise<TicketSummary[]> {
@@ -104,6 +193,8 @@ export const updateTicket = (id: string, body: UpdateTicket) =>
   request<Ticket>(`/v1/tickets/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(body),
+    // NOTE: a cancel closes the ticket's pull requests on GitHub before forge answers.
+    timeoutMs: isCancel(body) ? GITHUB_WRITE_TIMEOUT_MS : REQUEST_TIMEOUT_MS,
   });
 
 /** Decides an open gate, which moves its ticket on. A gate already decided is a 409. */
@@ -111,6 +202,8 @@ export const decideGate = (id: string, body: DecideGate) =>
   request<unknown>(`/v1/gates/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(body),
+    // NOTE: approving a code review merges its pull requests on GitHub before forge answers.
+    timeoutMs: GITHUB_WRITE_TIMEOUT_MS,
   });
 
 export const deleteTicket = (id: string) =>

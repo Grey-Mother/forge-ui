@@ -22,9 +22,7 @@ const LIST_KEY = ['tickets'] as const;
 const TICKET_MUTATION = ['tickets', 'change'] as const;
 
 const NO_POLL = false;
-
 const isAny = (count: number): boolean => count > 0;
-
 const isLast = (count: number): boolean => count === 1;
 
 export interface Refetching {
@@ -129,6 +127,16 @@ async function readDecided(id: string): Promise<Ticket | undefined> {
   }
 }
 
+/** Approves a gate. A timeout is no refusal: forge may have approved it and still be merging. */
+async function approve(gateId: string): Promise<void> {
+  try {
+    await api.decideGate(gateId, { status: 'approved' });
+  } catch (failure) {
+    // NOTE: the move stays and the read below says where the ticket is; the board then refreshes.
+    if (!(failure instanceof api.TimedOutError)) throw failure;
+  }
+}
+
 async function sendChange({ ticket, action }: TicketChange): Promise<Ticket | undefined> {
   switch (action.kind) {
     case 'update': {
@@ -137,7 +145,7 @@ async function sendChange({ ticket, action }: TicketChange): Promise<Ticket | un
       return updated;
     }
     case 'approve': {
-      await api.decideGate(action.gateId, { status: 'approved' });
+      await approve(action.gateId);
       // NOTE: the gate answers 200 even when the merge then fails, so read where the ticket really is.
       const decided: Ticket | undefined = await readDecided(ticket.id);
 
@@ -151,9 +159,11 @@ async function sendChange({ ticket, action }: TicketChange): Promise<Ticket | un
   }
 }
 
+type ListUpdate = (list?: TicketSummary[]) => TicketSummary[] | undefined;
+
 const replaced =
-  (ticket: TicketSummary) =>
-  (list?: TicketSummary[]): TicketSummary[] | undefined =>
+  (ticket: TicketSummary): ListUpdate =>
+  (list) =>
     list?.map((t) => (t.id === ticket.id ? ticket : t));
 
 /** Shows the change on the board before forge answers, and returns the ticket as it was. */
@@ -166,7 +176,7 @@ async function showPatch(
   await qc.cancelQueries({ queryKey: LIST_KEY, exact: true });
   const list: TicketSummary[] | undefined = qc.getQueryData<TicketSummary[]>(LIST_KEY);
   const before: TicketSummary | undefined = list?.find((t) => t.id === ticket.id);
-  const patched = before && replaced({ ...before, ...patch });
+  const patched: ListUpdate | undefined = before && replaced({ ...before, ...patch });
   if (patched) qc.setQueryData<TicketSummary[]>(LIST_KEY, patched);
 
   return before;
@@ -193,7 +203,7 @@ export function useTicketAction() {
     onMutate: (change) => showPatch(qc, change),
     onError: (error, { ticket }, before) => {
       // NOTE: only this ticket goes back, so another change still in flight keeps its place.
-      const restore = before && replaced(before);
+      const restore: ListUpdate | undefined = before && replaced(before);
       if (restore) qc.setQueryData<TicketSummary[]>(LIST_KEY, restore);
       const reason: string = plainReason(error.message, ticket);
       toast(reason);

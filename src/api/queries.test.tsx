@@ -111,6 +111,24 @@ describe('useTicketAction', () => {
     expect(result.current.toast).toBe('GM-002 is approved; refreshing to see where it is.');
   });
 
+  it('keeps an approve that timed out, and says where forge has the ticket', async () => {
+    fetchMock
+      .mockRejectedValueOnce(new DOMException('signal timed out', 'TimeoutError'))
+      .mockResolvedValueOnce(json({ ...LIST[1], station: 'review', status: 'waiting' }));
+    const { result } = setup();
+    act(() =>
+      result.current.act.mutate({
+        ticket: LIST[1]!,
+        action: { kind: 'approve', gateId: 'g1' },
+        patch: { station: 'deploy', status: 'done' },
+        to: 'done',
+      }),
+    );
+    await waitFor(() => expect(result.current.act.isSuccess).toBe(true));
+    expect(list()![1]).toMatchObject({ station: 'deploy' });
+    expect(result.current.toast).toBe('GM-002 is approved. Forge is still merging it.');
+  });
+
   it("rolls the list back on a 409 and says forge's reason in plain words", async () => {
     fetchMock.mockResolvedValueOnce(
       json({ description: "Ticket 't1' is in_progress at plan; it cannot take created" }, 409),
