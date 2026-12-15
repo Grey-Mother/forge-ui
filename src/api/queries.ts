@@ -1,9 +1,11 @@
 import {
   keepPreviousData,
+  useSuspenseQuery,
+  useQueryClient,
+  useIsMutating,
+  type QueryClient,
   useMutation,
   useQuery,
-  useQueryClient,
-  useSuspenseQuery,
 } from '@tanstack/react-query';
 import { moveOutcome, plainReason } from '../lib/board';
 import type { ColumnId, TicketAction } from '../lib/board';
@@ -16,19 +18,41 @@ const POLL_MS = 5000;
 
 const LIST_KEY = ['tickets'] as const;
 
-const ticketsQuery = { queryKey: LIST_KEY, queryFn: api.listTickets, refetchInterval: POLL_MS };
+/** Every hook that changes a ticket carries this key, so the polls can tell one is in flight. */
+const TICKET_MUTATION = ['tickets', 'change'] as const;
 
-export const useTickets = () => useSuspenseQuery(ticketsQuery).data;
+const NO_POLL = false;
+
+/**
+ * When to ask forge again. Not while a ticket change is in flight: a poll that lands mid-request
+ * would undo the change the board already shows, worst on a merge that takes a while.
+ */
+export function usePollInterval(): number | false {
+  // NOTE: the hook re-renders its page when a change starts or ends, which is what resets the timer.
+  const changing: boolean = useIsMutating({ mutationKey: TICKET_MUTATION }) > 0;
+  const interval: number | false = changing ? NO_POLL : POLL_MS;
+
+  return interval;
+}
+
+function useTicketsQuery() {
+  const refetchInterval: number | false = usePollInterval();
+  return { queryKey: LIST_KEY, queryFn: api.listTickets, refetchInterval };
+}
+
+export const useTickets = () => useSuspenseQuery(useTicketsQuery()).data;
 
 /** For the shell: no suspense and no throw, so a forge outage never takes the navigation down. */
-export const useTicketsQuietly = () => useQuery(ticketsQuery).data ?? [];
+export const useTicketsQuietly = () => useQuery(useTicketsQuery()).data ?? [];
 
-export const useTicket = (id: string) =>
-  useSuspenseQuery({
+export function useTicket(id: string) {
+  const refetchInterval: number | false = usePollInterval();
+  return useSuspenseQuery({
     queryKey: ['tickets', id],
     queryFn: () => api.getTicket(id),
-    refetchInterval: POLL_MS,
+    refetchInterval,
   }).data;
+}
 
 export const useHealth = () =>
   useQuery({
@@ -68,7 +92,19 @@ export interface TicketChange {
   to?: ColumnId;
 }
 
-async function sendChange({ ticket, action }: TicketChange): Promise<Ticket> {
+/** Where the ticket is after an approve, or nothing when forge cannot be read just then. */
+async function readDecided(id: string): Promise<Ticket | undefined> {
+  try {
+    const decided: Ticket = await api.getTicket(id);
+
+    return decided;
+  } catch {
+    // NOTE: the gate is approved all the same, so a failed read must not look like a refusal.
+    return undefined;
+  }
+}
+
+async function sendChange({ ticket, action }: TicketChange): Promise<Ticket | undefined> {
   switch (action.kind) {
     case 'update': {
       const updated: Ticket = await api.updateTicket(ticket.id, action.body);
@@ -78,7 +114,7 @@ async function sendChange({ ticket, action }: TicketChange): Promise<Ticket> {
     case 'approve': {
       await api.decideGate(action.gateId, { status: 'approved' });
       // NOTE: the gate answers 200 even when the merge then fails, so read where the ticket really is.
-      const decided: Ticket = await api.getTicket(ticket.id);
+      const decided: Ticket | undefined = await readDecided(ticket.id);
 
       return decided;
     }
@@ -90,41 +126,52 @@ async function sendChange({ ticket, action }: TicketChange): Promise<Ticket> {
   }
 }
 
+const replaced =
+  (ticket: TicketSummary) =>
+  (list?: TicketSummary[]): TicketSummary[] | undefined =>
+    list?.map((t) => (t.id === ticket.id ? ticket : t));
+
+/** Shows the change on the board before forge answers, and returns the ticket as it was. */
+async function showPatch(
+  qc: QueryClient,
+  { ticket, patch }: TicketChange,
+): Promise<TicketSummary | undefined> {
+  if (!patch) return undefined;
+  // NOTE: a poll already on its way would put the ticket back where it was.
+  await qc.cancelQueries({ queryKey: LIST_KEY, exact: true });
+  const list: TicketSummary[] | undefined = qc.getQueryData<TicketSummary[]>(LIST_KEY);
+  const before: TicketSummary | undefined = list?.find((t) => t.id === ticket.id);
+  if (before) qc.setQueryData<TicketSummary[]>(LIST_KEY, replaced({ ...before, ...patch }));
+
+  return before;
+}
+
+/** Says how a move went: from the ticket as it is now, or that it could not be read. */
+function sayOutcome(decided: Ticket | undefined, { ticket, to }: TicketChange): void {
+  if (!to) return;
+  const outcome: string = decided
+    ? moveOutcome(decided, to)
+    : `${ticket.key} is approved; refreshing to see where it is.`;
+  toast(outcome);
+}
+
 /**
  * A move, a new rank, a start or a cancel. The board shows the change before forge answers;
  * when forge refuses (a stale move is a 409) the ticket goes back and a toast says why.
  */
 export function useTicketAction() {
   const qc = useQueryClient();
-  return useMutation<Ticket, Error, TicketChange, TicketSummary | undefined>({
+  return useMutation<Ticket | undefined, Error, TicketChange, TicketSummary | undefined>({
+    mutationKey: TICKET_MUTATION,
     mutationFn: sendChange,
-    onMutate: async ({ ticket, patch }) => {
-      if (!patch) return undefined;
-      // NOTE: a poll that lands mid-request would put the ticket back where it was.
-      await qc.cancelQueries({ queryKey: LIST_KEY, exact: true });
-      const list: TicketSummary[] | undefined = qc.getQueryData<TicketSummary[]>(LIST_KEY);
-      const before: TicketSummary | undefined = list?.find((t) => t.id === ticket.id);
-      qc.setQueryData<TicketSummary[]>(LIST_KEY, (now) =>
-        now?.map((t) => (t.id === ticket.id ? { ...t, ...patch } : t)),
-      );
-
-      return before;
-    },
+    onMutate: (change) => showPatch(qc, change),
     onError: (error, { ticket }, before) => {
       // NOTE: only this ticket goes back, so another change still in flight keeps its place.
-      if (before)
-        qc.setQueryData<TicketSummary[]>(LIST_KEY, (now) =>
-          now?.map((t) => (t.id === before.id ? before : t)),
-        );
-
+      if (before) qc.setQueryData<TicketSummary[]>(LIST_KEY, replaced(before));
       const reason: string = plainReason(error.message, ticket);
       toast(reason);
     },
-    onSuccess: (ticket, { to }) => {
-      if (!to) return;
-      const outcome: string = moveOutcome(ticket, to);
-      toast(outcome);
-    },
+    onSuccess: sayOutcome,
     onSettled: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
   });
 }
@@ -133,6 +180,7 @@ export function useTicketAction() {
 export function useEditTicket() {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: TICKET_MUTATION,
     mutationFn: ({ id, body }: { id: string; body: UpdateTicket }) => api.updateTicket(id, body),
     onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
   });

@@ -3,6 +3,7 @@ import type {
   TicketStatus,
   UpdateTicket,
   GateKind,
+  OpenGate,
   Priority,
   Station,
   Ticket,
@@ -34,7 +35,7 @@ export const columnOf = (t: Pick<TicketSummary, 'station' | 'status'>): ColumnId
 export const isClosed = (t: Pick<TicketSummary, 'status'>) =>
   t.status === 'cancelled' || t.status === 'failed' || t.status === 'rolled_back';
 
-export const columnName = (id: ColumnId): string => COLUMNS.find((c) => c.id === id)!.name;
+export const columnName = (id: ColumnId): string => COLUMNS.find((c) => c.id === id)?.name ?? id;
 
 export const isColumnId = (id: string): id is ColumnId => COLUMNS.some((c) => c.id === id);
 
@@ -57,8 +58,28 @@ const isBacklog = (t: Movable): boolean => t.station === 'intake' && t.status ==
 
 const isR0 = (t: Movable): boolean => t.risk?.level === 'R0';
 
-const waitsAt = (t: Movable, station: Station, kind: GateKind): boolean =>
+type AtGate = Movable & { gate: OpenGate };
+
+const waitsAt = (t: Movable, station: Station, kind: GateKind): t is AtGate =>
   t.station === station && t.status === 'waiting' && t.gate?.kind === kind;
+
+function startMove(t: Movable): Move {
+  // NOTE: forge sends an R0 ticket straight to build, with no plan.
+  const to: ColumnId = isR0(t) ? 'build' : 'plan';
+  const start: Move = {
+    to,
+    action: { kind: 'update', body: { status: 'in_progress' } },
+    does: 'start it',
+  };
+
+  return start;
+}
+
+function approveMove(gate: OpenGate, to: ColumnId, does: string): Move {
+  const approve: Move = { to, action: { kind: 'approve', gateId: gate.id }, does };
+
+  return approve;
+}
 
 /**
  * The one column a person can move the ticket to, and the forge action behind it. Every other
@@ -66,33 +87,20 @@ const waitsAt = (t: Movable, station: Station, kind: GateKind): boolean =>
  */
 export function moveOf(t: Movable): Move | undefined {
   if (isBacklog(t)) {
-    // NOTE: forge sends an R0 ticket straight to build, with no plan.
-    const to: ColumnId = isR0(t) ? 'build' : 'plan';
-    const start: Move = {
-      to,
-      action: { kind: 'update', body: { status: 'in_progress' } },
-      does: 'start it',
-    };
+    const start: Move = startMove(t);
 
     return start;
   }
 
   if (waitsAt(t, 'plan', 'plan_approval')) {
-    const approvePlan: Move = {
-      to: 'build',
-      action: { kind: 'approve', gateId: t.gate!.id },
-      does: 'approve its plan',
-    };
+    const approvePlan: Move = approveMove(t.gate, 'build', 'approve its plan');
 
     return approvePlan;
   }
 
   if (waitsAt(t, 'review', 'code_review')) {
-    const approveReview: Move = {
-      to: 'done',
-      action: { kind: 'approve', gateId: t.gate!.id },
-      does: 'approve its review, which merges it',
-    };
+    const does: string = 'approve its review, which merges it';
+    const approveReview: Move = approveMove(t.gate, 'done', does);
 
     return approveReview;
   }
@@ -210,7 +218,7 @@ export function moveInColumns(map: ColumnMap, id: string, to: ColumnId, index: n
 
 const RANK_STEP: number = 1;
 
-// ponytail: midpoints lose precision after ~50 drops in one gap, and equal ranks order by id; rebalance in forge if it shows.
+// NOTE: midpoints lose precision after ~50 drops in one gap, and equal ranks order by id; rebalance in forge if it shows.
 /**
  * A rank that sorts between two neighbours: their midpoint, one above the first at the top, one
  * below the last at the bottom. Undefined in an empty column, where any rank will do.
@@ -245,10 +253,22 @@ const STATION_OF: Record<ColumnId, Station> = {
   done: 'deploy',
 };
 
+const STATUS_OF: Record<ColumnId, TicketStatus> = {
+  backlog: 'ready',
+  plan: 'in_progress',
+  build: 'in_progress',
+  review: 'in_progress',
+  done: 'done',
+};
+
 /** The ticket after its move, as forge will most likely answer. */
 function movedPatch(to: ColumnId, rank: number): Partial<TicketSummary> {
-  const status: TicketStatus = isDoneColumn(to) ? 'done' : 'in_progress';
-  const patch: Partial<TicketSummary> = { station: STATION_OF[to], status, gate: undefined, rank };
+  const patch: Partial<TicketSummary> = {
+    station: STATION_OF[to],
+    status: STATUS_OF[to],
+    gate: undefined,
+    rank,
+  };
 
   return patch;
 }
@@ -264,6 +284,18 @@ function reorderOf(was: string[], ids: string[], id: string, rank?: number): Dro
   return reorder;
 }
 
+type Update = Extract<TicketAction, { kind: 'update' }>;
+
+const isUpdate = (action: TicketAction): action is Update => action.kind === 'update';
+
+/** The move with the rank it was dropped at. Only a start can carry one; a gate decision cannot. */
+function placedAction(action: TicketAction, rank?: number): TicketAction | undefined {
+  if (!isUpdate(action) || rank === undefined) return undefined;
+  const placed: TicketAction = { kind: 'update', body: { ...action.body, rank } };
+
+  return placed;
+}
+
 /** The ticket's move to `column`, or nothing when forge has no action that leads there. */
 function moveDropOf(
   t: TicketSummary,
@@ -273,18 +305,13 @@ function moveDropOf(
 ): Drop | undefined {
   const move: Move | undefined = moveOf(t);
   if (move?.to !== column) return undefined;
-  // NOTE: a start carries the rank it was dropped at; a gate decision cannot, and forge puts the ticket on top (-now).
-  const placed: Drop | undefined =
-    move.action.kind === 'update' && rank !== undefined
-      ? {
-          action: { kind: 'update', body: { ...move.action.body, rank } },
-          patch: movedPatch(column, rank),
-          to: column,
-        }
-      : undefined;
-  const onTop: Drop = { action: move.action, patch: movedPatch(column, -now), to: column };
+  const placed: TicketAction | undefined = placedAction(move.action, rank);
+  // NOTE: without a rank of its own, forge puts a ticket that changes station on top (-now).
+  const landed: number = placed && rank !== undefined ? rank : -now;
+  const patch: Partial<TicketSummary> = movedPatch(column, landed);
+  const drop: Drop = { action: placed ?? move.action, patch, to: column };
 
-  return placed ?? onTop;
+  return drop;
 }
 
 /**

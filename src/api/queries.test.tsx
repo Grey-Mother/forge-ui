@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setPref } from '../lib/prefs';
 import { useToast } from '../lib/toast';
-import { useTicketAction, type TicketChange } from './queries';
+import { usePollInterval, useTicketAction, type TicketChange } from './queries';
 import type { TicketSummary } from './types';
 
 describe('useTicketAction', () => {
@@ -23,7 +23,7 @@ describe('useTicketAction', () => {
   let qc: QueryClient;
   const list = () => qc.getQueryData<TicketSummary[]>(['tickets']);
   const setup = () =>
-    renderHook(() => ({ act: useTicketAction(), toast: useToast() }), {
+    renderHook(() => ({ act: useTicketAction(), toast: useToast(), poll: usePollInterval() }), {
       wrapper: ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={qc}>{children}</QueryClientProvider>
       ),
@@ -55,6 +55,35 @@ describe('useTicketAction', () => {
     await act(async () => answer(json({ ...LIST[0], ...START.patch })));
     await waitFor(() => expect(result.current.act.isSuccess).toBe(true));
     expect(result.current.toast).toBe('');
+  });
+
+  it('stops polling while a change is in flight, and starts again when forge answers', async () => {
+    let answer: (response: Response) => void = () => {};
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const { result } = setup();
+    expect(result.current.poll).toBe(5000);
+    act(() => result.current.act.mutate(START));
+    await waitFor(() => expect(result.current.poll).toBe(false));
+    await act(async () => answer(json({ ...LIST[0], ...START.patch })));
+    await waitFor(() => expect(result.current.poll).toBe(5000));
+  });
+
+  it('does not take an approve back when only the read after it fails', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'g1', status: 'approved' }))
+      .mockResolvedValueOnce(json({ description: 'boom' }, 500));
+    const { result } = setup();
+    act(() =>
+      result.current.act.mutate({
+        ticket: LIST[1]!,
+        action: { kind: 'approve', gateId: 'g1' },
+        patch: { station: 'build' },
+        to: 'build',
+      }),
+    );
+    await waitFor(() => expect(result.current.act.isSuccess).toBe(true));
+    expect(list()![1]).toMatchObject({ station: 'build' });
+    expect(result.current.toast).toBe('GM-002 is approved; refreshing to see where it is.');
   });
 
   it("rolls the list back on a 409 and says forge's reason in plain words", async () => {
