@@ -111,23 +111,63 @@ describe('useTicketAction', () => {
     expect(result.current.toast).toBe('GM-002 is approved; refreshing to see where it is.');
   });
 
-  it('keeps an approve that timed out, and says where forge has the ticket', async () => {
-    fetchMock
-      .mockRejectedValueOnce(new DOMException('signal timed out', 'TimeoutError'))
-      .mockResolvedValueOnce(json({ ...LIST[1], station: 'review', status: 'waiting' }));
-    const { result } = setup();
-    act(() =>
-      result.current.act.mutate({
-        ticket: LIST[1]!,
-        action: { kind: 'approve', gateId: 'g1' },
-        patch: { station: 'deploy', status: 'done' },
-        to: 'done',
-      }),
-    );
-    await waitFor(() => expect(result.current.act.isSuccess).toBe(true));
-    expect(list()![1]).toMatchObject({ station: 'deploy' });
-    expect(result.current.toast).toBe('GM-002 is approved. Forge is still merging it.');
-  });
+  it.each([
+    {
+      name: 'merging it',
+      to: 'done',
+      read: () => json({ ...LIST[1], station: 'review', status: 'in_progress' }),
+      said: 'GM-002 is approved. Forge is still merging it.',
+    },
+    {
+      name: 'still waiting at the same gate',
+      to: 'done',
+      read: () => json({ ...LIST[1], station: 'review', status: 'waiting', gate: { id: 'g1' } }),
+      said:
+        'GM-002 is still waiting at review. Forge did not answer in 120 seconds. ' +
+        'The board will show whether the change went through.',
+    },
+    {
+      name: 'still waiting at the plan gate',
+      to: 'build',
+      read: () => json({ ...LIST[1], station: 'plan', status: 'waiting', gate: { id: 'g1' } }),
+      said:
+        'GM-002 is still waiting at plan. Forge did not answer in 120 seconds. ' +
+        'The board will show whether the change went through.',
+    },
+    {
+      name: 'past the plan gate',
+      to: 'build',
+      read: () => json({ ...LIST[1], station: 'build', status: 'in_progress' }),
+      said: 'GM-002 moved to Build.',
+    },
+    {
+      name: 'unreadable',
+      to: 'done',
+      read: () => json({ description: 'boom' }, 500),
+      said:
+        'GM-002: Forge did not answer in 120 seconds. ' +
+        'The board will show whether the change went through.',
+    },
+  ] as const)(
+    'keeps an approve that timed out, and says so truthfully when forge has the ticket $name',
+    async ({ to, read, said }) => {
+      fetchMock
+        .mockRejectedValueOnce(new DOMException('signal timed out', 'TimeoutError'))
+        .mockResolvedValueOnce(read());
+      const { result } = setup();
+      act(() =>
+        result.current.act.mutate({
+          ticket: LIST[1]!,
+          action: { kind: 'approve', gateId: 'g1' },
+          patch: { station: 'deploy', status: 'done' },
+          to,
+        }),
+      );
+      await waitFor(() => expect(result.current.act.isSuccess).toBe(true));
+      expect(list()![1]).toMatchObject({ station: 'deploy' });
+      expect(result.current.toast).toBe(said);
+    },
+  );
 
   it("rolls the list back on a 409 and says forge's reason in plain words", async () => {
     fetchMock.mockResolvedValueOnce(

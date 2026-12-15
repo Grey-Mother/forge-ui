@@ -37,6 +37,7 @@ export interface Refetching {
  */
 export function useRefetching(): Refetching {
   // NOTE: the hook re-renders its page when a change starts or ends, which is what resets the timer.
+  // NOTE: a slow approve or cancel pauses polling for up to the write timeout (120 s).
   const inFlight: number = useIsMutating({ mutationKey: TICKET_MUTATION });
   const changing: boolean = isAny(inFlight);
   const refetching: Refetching = {
@@ -122,34 +123,49 @@ async function readDecided(id: string): Promise<Ticket | undefined> {
 
     return decided;
   } catch {
-    // NOTE: the gate is approved all the same, so a failed read must not look like a refusal.
+    // NOTE: forge took the approve, or may have, so a failed read must not look like a refusal.
     return undefined;
   }
 }
 
-/** Approves a gate. A timeout is no refusal: forge may have approved it and still be merging. */
-async function approve(gateId: string): Promise<void> {
+/**
+ * Approves a gate, and returns forge's silence when it did not answer: no refusal, since forge may
+ * have approved it and still be merging.
+ */
+async function approve(gateId: string): Promise<api.TimedOutError | undefined> {
   try {
     await api.decideGate(gateId, { status: 'approved' });
+
+    return undefined;
   } catch (failure) {
-    // NOTE: the move stays and the read below says where the ticket is; the board then refreshes.
+    // NOTE: the move stays and the read after it says where the ticket is; the board then refreshes.
     if (!(failure instanceof api.TimedOutError)) throw failure;
+
+    return failure;
   }
 }
 
-async function sendChange({ ticket, action }: TicketChange): Promise<Ticket | undefined> {
+/** What a change came back with: the ticket as forge has it now, and forge's silence on an approve. */
+interface Sent {
+  decided: Ticket | undefined;
+  timeout: api.TimedOutError | undefined;
+}
+
+async function sendChange({ ticket, action }: TicketChange): Promise<Sent> {
   switch (action.kind) {
     case 'update': {
-      const updated: Ticket = await api.updateTicket(ticket.id, action.body);
+      const decided: Ticket = await api.updateTicket(ticket.id, action.body);
+      const updated: Sent = { decided, timeout: undefined };
 
       return updated;
     }
     case 'approve': {
-      await approve(action.gateId);
+      const timeout: api.TimedOutError | undefined = await approve(action.gateId);
       // NOTE: the gate answers 200 even when the merge then fails, so read where the ticket really is.
       const decided: Ticket | undefined = await readDecided(ticket.id);
+      const approved: Sent = { decided, timeout };
 
-      return decided;
+      return approved;
     }
     default: {
       const unknown: never = action;
@@ -182,12 +198,29 @@ async function showPatch(
   return before;
 }
 
-/** Says how a move went: from the ticket as it is now, or that it could not be read. */
-function sayOutcome(decided: Ticket | undefined, { ticket, to }: TicketChange): void {
-  if (!to) return;
-  const outcome: string = decided
-    ? moveOutcome(decided, to)
-    : `${ticket.key} is approved; refreshing to see where it is.`;
+/** The ticket still waits at the gate the approve was for: forge has not decided it. */
+const waitsAtGate = (t: Ticket, { action }: TicketChange): boolean =>
+  action.kind === 'approve' && t.gate?.id === action.gateId;
+
+/**
+ * How a move went, from the ticket as it is now. After forge's silence it is "approved" only when
+ * the ticket shows it: a ticket still at its gate, or one that cannot be read, may not be.
+ */
+function outcomeOf({ decided, timeout }: Sent, change: TicketChange, to: ColumnId): string {
+  const { key } = change.ticket;
+  if (!decided && timeout) return `${key}: ${timeout.message}`;
+  if (!decided) return `${key} is approved; refreshing to see where it is.`;
+  if (timeout && waitsAtGate(decided, change))
+    return `${key} is still waiting at ${decided.station}. ${timeout.message}`;
+
+  const outcome: string = moveOutcome(decided, to);
+
+  return outcome;
+}
+
+function sayOutcome(sent: Sent, change: TicketChange): void {
+  if (!change.to) return;
+  const outcome: string = outcomeOf(sent, change, change.to);
   toast(outcome);
 }
 
@@ -197,7 +230,7 @@ function sayOutcome(decided: Ticket | undefined, { ticket, to }: TicketChange): 
  */
 export function useTicketAction() {
   const qc = useQueryClient();
-  return useMutation<Ticket | undefined, Error, TicketChange, TicketSummary | undefined>({
+  return useMutation<Sent, Error, TicketChange, TicketSummary | undefined>({
     mutationKey: TICKET_MUTATION,
     mutationFn: sendChange,
     onMutate: (change) => showPatch(qc, change),

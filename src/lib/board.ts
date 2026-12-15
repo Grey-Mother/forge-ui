@@ -163,17 +163,21 @@ export const canHold = (t: Movable, column: ColumnId): boolean =>
 
 type Outcome = Pick<Ticket, 'key' | 'station' | 'status' | 'pull_requests'>;
 
+/** Forge is at work on the ticket: at review, that is the merge after an approve. */
+const isInProgress = (t: Pick<Ticket, 'status'>): boolean => t.status === 'in_progress';
+
 /**
  * What to say after a move forge accepted, read from the ticket as it is now. An approved review
  * answers 200 even when the merge then fails or is still running, so "moved" is said only when
- * the ticket got there.
+ * the ticket got there, and "merging" only while forge is at work on it.
  */
 export function moveOutcome(t: Outcome, to: ColumnId): string {
   const arrived: boolean = columnOf(t) === to;
+  const merging: boolean = isDoneColumn(to) && isInProgress(t);
   const mergeError: string | undefined = t.pull_requests?.find((pr) => pr.merge_error)?.merge_error;
   if (arrived) return `${t.key} moved to ${columnName(to)}.`;
   if (mergeError) return `${t.key} was approved, but its merge failed: ${mergeError}`;
-  if (isDoneColumn(to)) return `${t.key} is approved. Forge is still merging it.`;
+  if (merging) return `${t.key} is approved. Forge is still merging it.`;
   return `${t.key} did not move to ${columnName(to)}; it is ${t.status} at ${t.station}.`;
 }
 

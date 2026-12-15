@@ -292,6 +292,11 @@ describe('moving a ticket', () => {
       said: 'GM-007 was approved, but its merge failed: Pull Request is not mergeable',
     },
     {
+      name: 'it still waits at review',
+      now: { station: 'review', status: 'waiting', pull_requests: [] },
+      said: 'GM-007 did not move to Done; it is waiting at review.',
+    },
+    {
       name: 'forge is still merging',
       now: { station: 'review', status: 'in_progress', pull_requests: [] },
       said: 'GM-007 is approved. Forge is still merging it.',

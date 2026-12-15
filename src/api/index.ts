@@ -1,19 +1,7 @@
 // The Forge API client: every request the UI makes goes through `request`.
 // The browser calls /api on its own origin; Vite (dev) or nginx (container) proxies it to forge.
 import { getPref, toUserId } from '../lib/prefs';
-import type {
-  Artifact,
-  ArtifactSort,
-  ArtifactType,
-  CreateArtifact,
-  CreateTicket,
-  DecideGate,
-  Health,
-  Page,
-  Ticket,
-  TicketSummary,
-  UpdateTicket,
-} from './types';
+import type * as Types from './types';
 
 export const API_BASE = '/api';
 const PAGE_SIZE = 50; // the contract's maximum
@@ -31,7 +19,7 @@ const isTimeout = (failure: unknown): boolean =>
 
 const isGatewayError = (status: number): boolean => status >= 502 && status <= 504;
 const isNoContent = (text: string): boolean => text === '';
-const isCancel = (body: UpdateTicket): boolean => body.status === 'cancelled';
+const isCancel = (body: Types.UpdateTicket): boolean => body.status === 'cancelled';
 
 export class ApiError extends Error {
   constructor(
@@ -42,11 +30,17 @@ export class ApiError extends Error {
   }
 }
 
-/** Forge did not answer in time. A write may still have gone through. */
+/**
+ * Forge did not answer in time, or its answer to a write it took broke off. A write may still
+ * have gone through.
+ */
 export class TimedOutError extends ApiError {}
 
-/** Forge answers `{ description }`; for a validation error the description is a JSON list. */
-function describe(status: number, body: string) {
+/**
+ * Forge answers `{ description }`; for a validation error the description is a JSON list. A proxy's
+ * 502-504 to a write can come after forge took it, so it is no proof the change failed.
+ */
+function describe(status: number, body: string, isWrite: boolean): string {
   try {
     const { description } = JSON.parse(body) as { description?: unknown };
     if (typeof description === 'string') {
@@ -61,7 +55,10 @@ function describe(status: number, body: string) {
   } catch {
     // Not JSON: a proxy's error page.
   }
-  const fallback: string = isGatewayError(status) ? UNREACHABLE : `Forge answered ${status}.`;
+  if (!isGatewayError(status)) return `Forge answered ${status}.`;
+  const fallback: string = isWrite
+    ? `Forge's proxy answered ${status}. ${MAYBE_CHANGED}`
+    : UNREACHABLE;
 
   return fallback;
 }
@@ -81,28 +78,31 @@ function timedOut({ ms, isWrite }: Wait): TimedOutError {
   return error;
 }
 
-/** The error a request that broke off becomes: forge's silence, or `otherwise`. */
-function brokeOff(failure: unknown, wait: Wait, status: number, otherwise: string): ApiError {
-  const error: ApiError = isTimeout(failure) ? timedOut(wait) : new ApiError(status, otherwise);
+/** The error a request that never got an answer becomes: forge's silence, or forge out of reach. */
+function brokeOff(failure: unknown, wait: Wait): ApiError {
+  const error: ApiError = isTimeout(failure) ? timedOut(wait) : new ApiError(0, UNREACHABLE);
 
   return error;
 }
 
-/** The caller's signal, if any, and the timeout: whichever fires first ends the request. */
-function signalOf(ms: number, caller?: AbortSignal | null): AbortSignal {
-  const timeout: AbortSignal = AbortSignal.timeout(ms);
-  const signal: AbortSignal = caller ? AbortSignal.any([caller, timeout]) : timeout;
+/** A body cut off after the headers. A write forge took may have gone through, as after a timeout. */
+function cutOff({ ok, status }: Response, { isWrite }: Wait): ApiError {
+  const took: boolean = ok && isWrite;
+  const error: ApiError = took
+    ? new TimedOutError(status, `${UNREADABLE} ${MAYBE_CHANGED}`)
+    : new ApiError(status, UNREADABLE);
 
-  return signal;
+  return error;
 }
 
 async function fetchFrom(path: string, init: RequestInit, wait: Wait): Promise<Response> {
+  const url: string = API_BASE + path;
   try {
-    const response: Response = await fetch(API_BASE + path, init);
+    const response: Response = await fetch(url, init);
 
     return response;
   } catch (failure) {
-    throw brokeOff(failure, wait, 0, UNREACHABLE);
+    throw brokeOff(failure, wait);
   }
 }
 
@@ -113,7 +113,8 @@ async function textOf(response: Response, wait: Wait): Promise<string> {
 
     return text;
   } catch (failure) {
-    throw brokeOff(failure, wait, response.status, UNREACHABLE);
+    const error: ApiError = isTimeout(failure) ? timedOut(wait) : cutOff(response, wait);
+    throw error;
   }
 }
 
@@ -138,7 +139,7 @@ async function bodyOf<T>(response: Response, wait: Wait): Promise<T> {
     return body;
   }
 
-  const reason: string = describe(response.status, text);
+  const reason: string = describe(response.status, text, wait.isWrite);
   throw new ApiError(response.status, reason);
 }
 
@@ -160,7 +161,8 @@ async function send<T>(
     'X-User-Id': user || 'anonymous',
     ...(init.body ? { 'Content-Type': 'application/json' } : {}),
   };
-  const signal: AbortSignal = signalOf(timeoutMs, init.signal);
+
+  const signal: AbortSignal = AbortSignal.timeout(timeoutMs);
   const response: Response = await fetchFrom(path, { ...init, signal, headers }, wait);
   const body: T = await bodyOf<T>(response, wait);
   const answer: { status: number; body: T } = { status: response.status, body };
@@ -171,10 +173,10 @@ async function send<T>(
 const request = async <T>(path: string, init?: SendInit) => (await send<T>(path, init)).body;
 
 /** Every ticket in the board's shared order, lowest rank first. Pages of 50, without the runs. */
-export async function listTickets(): Promise<TicketSummary[]> {
-  const all: TicketSummary[] = [];
+export async function listTickets(): Promise<Types.TicketSummary[]> {
+  const all: Types.TicketSummary[] = [];
   for (let page = 1; ; page++) {
-    const { data, metadata } = await request<Page<TicketSummary>>(
+    const { data, metadata } = await request<Types.Page<Types.TicketSummary>>(
       `/v1/tickets?sort=rank&limit=${PAGE_SIZE}&page=${page}`,
     );
     all.push(...data);
@@ -182,23 +184,29 @@ export async function listTickets(): Promise<TicketSummary[]> {
   }
 }
 
-export const getTicket = (id: string) => request<Ticket>(`/v1/tickets/${encodeURIComponent(id)}`);
+export const getTicket = (id: string) =>
+  request<Types.Ticket>(`/v1/tickets/${encodeURIComponent(id)}`);
 
 /** Submits a ticket. Forge starts its pipeline at once, unless its status is `ready`. */
-export const createTicket = (ticket: CreateTicket) =>
-  request<Ticket>('/v1/tickets', { method: 'POST', body: JSON.stringify(ticket) });
+export const createTicket = (ticket: Types.CreateTicket) =>
+  request<Types.Ticket>('/v1/tickets', { method: 'POST', body: JSON.stringify(ticket) });
 
 /** Edits, reorders, starts or cancels a ticket. Forge answers with the whole ticket. */
-export const updateTicket = (id: string, body: UpdateTicket) =>
-  request<Ticket>(`/v1/tickets/${encodeURIComponent(id)}`, {
+export async function updateTicket(id: string, body: Types.UpdateTicket): Promise<Types.Ticket> {
+  // NOTE: a cancel closes the ticket's pull requests on GitHub before forge answers.
+  const timeoutMs: number = isCancel(body) ? GITHUB_WRITE_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+  const path: string = `/v1/tickets/${encodeURIComponent(id)}`;
+  const updated: Types.Ticket = await request<Types.Ticket>(path, {
     method: 'PATCH',
     body: JSON.stringify(body),
-    // NOTE: a cancel closes the ticket's pull requests on GitHub before forge answers.
-    timeoutMs: isCancel(body) ? GITHUB_WRITE_TIMEOUT_MS : REQUEST_TIMEOUT_MS,
+    timeoutMs,
   });
 
+  return updated;
+}
+
 /** Decides an open gate, which moves its ticket on. A gate already decided is a 409. */
-export const decideGate = (id: string, body: DecideGate) =>
+export const decideGate = (id: string, body: Types.DecideGate) =>
   request<unknown>(`/v1/gates/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(body),
@@ -209,15 +217,15 @@ export const decideGate = (id: string, body: DecideGate) =>
 export const deleteTicket = (id: string) =>
   request<void>(`/v1/tickets/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
-export const getHealth = () => request<Health>('/health');
+export const getHealth = () => request<Types.Health>('/health');
 
 // ---- artifacts ----
 
 export const ARTIFACT_PAGE_SIZE = 25;
 
 export interface ArtifactQuery {
-  type?: ArtifactType;
-  sort?: ArtifactSort;
+  type?: Types.ArtifactType;
+  sort?: Types.ArtifactSort;
   page?: number;
 }
 
@@ -229,15 +237,15 @@ export function listArtifacts({ type, sort = '-created', page = 1 }: ArtifactQue
     limit: String(ARTIFACT_PAGE_SIZE),
   });
   if (type) query.set('type', type);
-  return request<Page<Artifact>>(`/v1/artifacts?${query}`);
+  return request<Types.Page<Types.Artifact>>(`/v1/artifacts?${query}`);
 }
 
 /**
  * Saves a reference. A url forge already has is not saved again: forge answers with the artifact
  * it has, unchanged, and `existed` is true.
  */
-export async function createArtifact(artifact: CreateArtifact) {
-  const { status, body } = await send<Artifact>('/v1/artifacts', {
+export async function createArtifact(artifact: Types.CreateArtifact) {
+  const { status, body } = await send<Types.Artifact>('/v1/artifacts', {
     method: 'POST',
     body: JSON.stringify(artifact),
   });
