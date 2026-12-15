@@ -324,7 +324,7 @@ describe('the ••• menu', () => {
         {
           repo: 'example/web',
           number: 9,
-          url: 'https://github.com/example/web/pull/9',
+          url: 'javascript:alert(1)',
           merge_error: 'Pull Request is not mergeable',
         },
       ],
@@ -335,6 +335,9 @@ describe('the ••• menu', () => {
       'https://github.com/example/api/pull/7',
     );
     expect(pulls.getByText('merged')).toBeInTheDocument();
+    // The second url is not http(s), so it is text, not a link.
+    expect(pulls.getByText('example/web#9')).toBeInTheDocument();
+    expect(pulls.queryByRole('link', { name: 'example/web#9' })).not.toBeInTheDocument();
     expect(pulls.getByText('merge failed: Pull Request is not mergeable')).toBeInTheDocument();
   });
 

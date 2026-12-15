@@ -8,6 +8,7 @@ import { EditTicketDialog } from '../components/EditTicketDialog';
 import { Markdown } from '../components/Markdown';
 import { STEP_COLOR, StationTrack } from '../components/StationTrack';
 import { Avatar, PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
+import { openable } from '../lib/artifacts';
 import { columnName, isSettled, mergesOnMove, moveOf, type Move } from '../lib/board';
 import { ago, cx } from '../lib/format';
 import { STATION_LABEL } from '../lib/pipeline';
@@ -305,14 +306,21 @@ function PullRequests({ ticket }: { ticket: Ticket }) {
       <ul className="grid gap-1.5 px-4 py-3">
         {pulls.map((pull) => (
           <li key={pull.url} className="text-[12.5px]">
-            <a
-              href={pull.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-mono text-[12px] underline-offset-2 [overflow-wrap:anywhere] hover:underline"
-            >
-              {pull.repo}#{pull.number}
-            </a>
+            {/* NOTE: the url is agent output, so only an http(s) one becomes a link. */}
+            {openable(pull.url) ? (
+              <a
+                href={pull.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-mono text-[12px] underline-offset-2 [overflow-wrap:anywhere] hover:underline"
+              >
+                {pull.repo}#{pull.number}
+              </a>
+            ) : (
+              <span className="font-mono text-[12px] [overflow-wrap:anywhere]">
+                {pull.repo}#{pull.number}
+              </span>
+            )}
             {pull.merged && <span className="text-ok ml-2">merged</span>}
             {pull.merge_error && (
               <span className="text-bad ml-2">merge failed: {pull.merge_error}</span>
