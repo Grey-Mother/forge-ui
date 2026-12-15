@@ -45,10 +45,112 @@ export function toCreateTicket(form: Record<string, string>): CreateTicket | str
         ...(form.reason?.trim() && { reason: form.reason.trim() }),
       },
     }),
+    ...(isStatus(form.status) && { status: form.status }),
   };
 }
 
+const isStatus = (value?: string): value is NonNullable<CreateTicket['status']> =>
+  value === 'ready' || value === 'in_progress';
+
 const LABEL = 'label mb-1 block';
+
+/**
+ * The fields of a ticket form. Without `defaults` it is a new ticket; with them, an edit, where
+ * forge can change a type, a priority or a risk but not take one away.
+ */
+export function TicketFields({ defaults }: { defaults?: Record<string, string> }) {
+  return (
+    <>
+      <label>
+        <span className={LABEL}>Title</span>
+        <input
+          name="title"
+          defaultValue={defaults?.title}
+          maxLength={300}
+          autoFocus
+          autoComplete="off"
+          className="field w-full"
+        />
+      </label>
+      <label>
+        <span className={LABEL}>Description (Markdown)</span>
+        <textarea
+          name="description"
+          rows={5}
+          defaultValue={defaults?.description}
+          className="field w-full resize-y"
+        />
+      </label>
+      <div className="grid gap-3.5 sm:grid-cols-2">
+        <label>
+          <span className={LABEL}>Repositories, one per line</span>
+          <textarea
+            name="repositories"
+            defaultValue={defaults?.repositories}
+            rows={2}
+            placeholder="owner/name"
+            spellCheck={false}
+            className="field w-full resize-y font-mono text-[13px]"
+          />
+        </label>
+        <label>
+          <span className={LABEL}>Tags, comma separated</span>
+          <textarea
+            name="tags"
+            defaultValue={defaults?.tags}
+            rows={2}
+            spellCheck={false}
+            className="field w-full resize-y font-mono text-[13px]"
+          />
+        </label>
+      </div>
+      <label>
+        <span className={LABEL}>Done when, one criterion per line</span>
+        <textarea
+          name="dod"
+          rows={3}
+          defaultValue={defaults?.dod}
+          className="field w-full resize-y"
+        />
+      </label>
+      <div className="grid gap-3.5 sm:grid-cols-3">
+        <label>
+          <span className={LABEL}>Type</span>
+          <select name="type" defaultValue={defaults?.type ?? ''} className="field w-full">
+            {!defaults && <option value="">triage (default)</option>}
+            {TICKET_TYPES.filter((t) => defaults || t !== 'triage').map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className={LABEL}>Priority</span>
+          <select name="priority" defaultValue={defaults?.priority ?? ''} className="field w-full">
+            {!defaults?.priority && <option value="">not set</option>}
+            {PRIORITIES.map((p) => (
+              <option key={p}>{p}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className={LABEL}>Risk</span>
+          <select name="risk" defaultValue={defaults?.risk ?? ''} className="field w-full">
+            {!defaults?.risk && <option value="">not set</option>}
+            {RISK_LEVELS.map((r) => (
+              <option key={r}>{r}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <label>
+        <span className={LABEL}>
+          {defaults ? 'Why this risk level (needed to lower it)' : 'Why this risk level (optional)'}
+        </span>
+        <input name="reason" autoComplete="off" className="field w-full" />
+      </label>
+    </>
+  );
+}
 
 export function NewTicketDialog({ onClose }: { onClose: () => void }) {
   const create = useCreateTicket();
@@ -57,13 +159,22 @@ export function NewTicketDialog({ onClose }: { onClose: () => void }) {
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const form = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    // NOTE: the button that submitted carries the status: ready for the backlog, in_progress to start.
+    const { submitter } = e.nativeEvent as SubmitEvent;
+    const form = Object.fromEntries(new FormData(e.currentTarget, submitter)) as Record<
+      string,
+      string
+    >;
     const body = toCreateTicket(form);
     if (typeof body === 'string') return setError(body);
     setError('');
     create.mutate(body, {
       onSuccess: (ticket) => {
-        toast(`${ticket.key} submitted. It is at ${ticket.station}.`);
+        toast(
+          ticket.status === 'ready'
+            ? `${ticket.key} saved to the backlog.`
+            : `${ticket.key} started. It is at ${ticket.station}.`,
+        );
         onClose();
         void navigate(`/tickets/${ticket.id}`);
       },
@@ -75,81 +186,11 @@ export function NewTicketDialog({ onClose }: { onClose: () => void }) {
       <form onSubmit={submit} noValidate className="flex min-h-0 flex-col">
         <div className="grid gap-3.5 overflow-y-auto p-4">
           <p className="border-human/40 bg-human/8 rounded-lg border px-3 py-2 text-[13px]">
-            Submitting starts the real pipeline: forge requests a plan run at once (a build run for
-            R0), and agents work on the repositories you name.
+            Start now starts the real pipeline: forge requests a plan run at once (a build run for
+            R0), and agents work on the repositories you name. Save to backlog keeps the ticket at
+            intake until someone moves it to Plan.
           </p>
-          <label>
-            <span className={LABEL}>Title</span>
-            <input
-              name="title"
-              maxLength={300}
-              autoFocus
-              autoComplete="off"
-              className="field w-full"
-            />
-          </label>
-          <label>
-            <span className={LABEL}>Description (Markdown)</span>
-            <textarea name="description" rows={5} className="field w-full resize-y" />
-          </label>
-          <div className="grid gap-3.5 sm:grid-cols-2">
-            <label>
-              <span className={LABEL}>Repositories, one per line</span>
-              <textarea
-                name="repositories"
-                rows={2}
-                placeholder="owner/name"
-                spellCheck={false}
-                className="field w-full resize-y font-mono text-[13px]"
-              />
-            </label>
-            <label>
-              <span className={LABEL}>Tags, comma separated</span>
-              <textarea
-                name="tags"
-                rows={2}
-                spellCheck={false}
-                className="field w-full resize-y font-mono text-[13px]"
-              />
-            </label>
-          </div>
-          <label>
-            <span className={LABEL}>Done when, one criterion per line</span>
-            <textarea name="dod" rows={3} className="field w-full resize-y" />
-          </label>
-          <div className="grid gap-3.5 sm:grid-cols-3">
-            <label>
-              <span className={LABEL}>Type</span>
-              <select name="type" defaultValue="" className="field w-full">
-                <option value="">triage (default)</option>
-                {TICKET_TYPES.filter((t) => t !== 'triage').map((t) => (
-                  <option key={t}>{t}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span className={LABEL}>Priority</span>
-              <select name="priority" defaultValue="" className="field w-full">
-                <option value="">not set</option>
-                {PRIORITIES.map((p) => (
-                  <option key={p}>{p}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span className={LABEL}>Risk</span>
-              <select name="risk" defaultValue="" className="field w-full">
-                <option value="">not set</option>
-                {RISK_LEVELS.map((r) => (
-                  <option key={r}>{r}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <label>
-            <span className={LABEL}>Why this risk level (optional)</span>
-            <input name="reason" autoComplete="off" className="field w-full" />
-          </label>
+          <TicketFields />
         </div>
         <div className="border-line flex items-center gap-2 border-t px-4 py-3">
           <p role="alert" className="text-bad mr-auto text-[13px]">
@@ -158,8 +199,23 @@ export function NewTicketDialog({ onClose }: { onClose: () => void }) {
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-pri" disabled={create.isPending}>
-            {create.isPending ? 'Submitting…' : 'Submit ticket'}
+          <button
+            type="submit"
+            name="status"
+            value="ready"
+            className="btn"
+            disabled={create.isPending}
+          >
+            Save to backlog
+          </button>
+          <button
+            type="submit"
+            name="status"
+            value="in_progress"
+            className="btn btn-pri"
+            disabled={create.isPending}
+          >
+            {create.isPending ? 'Submitting…' : 'Start now'}
           </button>
         </div>
       </form>
