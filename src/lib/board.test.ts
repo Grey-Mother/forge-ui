@@ -161,6 +161,8 @@ describe('moving a ticket', () => {
     kind,
     created: '2026-12-08T10:15:00.000Z',
   });
+  const isBacklogRow = (row: { station: Station; status: TicketStatus }): boolean =>
+    row.station === 'intake' && row.status === 'ready';
 
   it.each<{
     station: Station;
@@ -224,8 +226,9 @@ describe('moving a ticket', () => {
     expect(move?.to).toBe(row.to);
     if (row.action) expect(move?.action).toEqual(row.action);
     // Its own column and the ones its move takes hold it (Plan too, for any backlog ticket).
-    const starts = row.station === 'intake' && row.status === 'ready';
-    const takes = [...(row.to ? [row.to] : []), ...(starts ? ['plan'] : [])];
+    const starts: boolean = isBacklogRow(row);
+    const plan: Board.ColumnId[] = starts ? ['plan'] : [];
+    const takes: Board.ColumnId[] = [...(row.to ? [row.to] : []), ...plan];
     const holds = Board.COLUMNS.map((c) => c.id).filter((c) => Board.canHold(t, c));
     expect(holds.sort()).toEqual([...new Set([Board.columnOf(t), ...takes])].sort());
   });

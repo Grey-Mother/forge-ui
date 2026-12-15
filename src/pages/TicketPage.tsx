@@ -113,48 +113,106 @@ const isMerge = (dialog?: TicketDialog): boolean => dialog === 'merge';
 
 const ITEM = 'hover:bg-panel2 rounded-md px-2.5 py-1.5 text-left text-[13px] whitespace-nowrap';
 
-/** Says what a cancel does in forge before it is sent: it cannot be taken back. */
-function CancelDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) {
+/** Cancelling the ticket in forge; the dialog closes once forge has answered. */
+function useCancel(ticket: Ticket, onClose: () => void) {
   const act = useTicketAction();
   const cancel = () =>
     act.mutate(
       { ticket, action: { kind: 'update', body: { status: 'cancelled' } } },
       { onSuccess: () => toast(`${ticket.key} cancelled.`), onSettled: onClose },
     );
+
+  return { cancel, cancelling: act.isPending };
+}
+
+/** What forge does on a cancel, said before it is sent: it cannot be taken back. */
+function CancelText() {
+  return (
+    <div className="grid gap-2 p-4 text-[13.5px]">
+      <p>Cancelling stops the ticket for good. Forge then:</p>
+      <ul className="text-muted grid list-disc gap-1 pl-5">
+        <li>ends the open run as failed,</li>
+        <li>rejects the open gate in your name,</li>
+        <li>closes the pull requests that are not merged.</li>
+      </ul>
+      <p className="text-muted">A cancelled ticket cannot be started again.</p>
+    </div>
+  );
+}
+
+function CancelButtons({
+  cancelling,
+  onKeep,
+  onCancel,
+}: {
+  cancelling: boolean;
+  onKeep: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="border-line flex justify-end gap-2 border-t px-4 py-3">
+      <button type="button" className="btn" onClick={onKeep} disabled={cancelling}>
+        Keep ticket
+      </button>
+      <button
+        type="button"
+        className="btn bg-bad text-white"
+        disabled={cancelling}
+        onClick={onCancel}
+      >
+        {cancelling ? 'Cancelling…' : 'Cancel ticket'}
+      </button>
+    </div>
+  );
+}
+
+function CancelDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) {
+  const { cancel, cancelling } = useCancel(ticket, onClose);
   return (
     <Dialog
       title={`Cancel ${ticket.key}?`}
       onClose={onClose}
-      busy={act.isPending}
+      busy={cancelling}
       className="w-[min(460px,94vw)]"
     >
-      <div className="grid gap-2 p-4 text-[13.5px]">
-        <p>Cancelling stops the ticket for good. Forge then:</p>
-        <ul className="text-muted grid list-disc gap-1 pl-5">
-          <li>ends the open run as failed,</li>
-          <li>rejects the open gate in your name,</li>
-          <li>closes the pull requests that are not merged.</li>
-        </ul>
-        <p className="text-muted">A cancelled ticket cannot be started again.</p>
-      </div>
-      <div className="border-line flex justify-end gap-2 border-t px-4 py-3">
-        <button type="button" className="btn" onClick={onClose} disabled={act.isPending}>
-          Keep ticket
-        </button>
-        <button
-          type="button"
-          className="btn bg-bad text-white"
-          disabled={act.isPending}
-          onClick={cancel}
-        >
-          {act.isPending ? 'Cancelling…' : 'Cancel ticket'}
-        </button>
-      </div>
+      <CancelText />
+      <CancelButtons cancelling={cancelling} onKeep={onClose} onCancel={cancel} />
     </Dialog>
   );
 }
 
 type TicketDialog = 'edit' | 'cancel' | 'merge';
+
+function MenuItem({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" className={ITEM} onClick={onClick}>
+      {children}
+    </button>
+  );
+}
+
+/** The move forge can make next, by the name of the column it takes the ticket to. */
+function MoveItem({
+  move,
+  busy,
+  onMove,
+}: {
+  move: Move;
+  busy: boolean;
+  onMove: (move: Move) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={ITEM}
+      title={`This will ${move.does}`}
+      disabled={busy}
+      onClick={() => onMove(move)}
+    >
+      Move to {columnName(move.to)}
+    </button>
+  );
+}
 
 /** The menu's own items: what a person can do to the ticket in forge. Delete is added by Actions. */
 function TicketMenuItems({
@@ -174,31 +232,31 @@ function TicketMenuItems({
   const open: boolean = !isSettled(ticket);
   return (
     <>
-      {open && (
-        <button type="button" className={ITEM} onClick={() => onPick('edit')}>
-          Edit
-        </button>
-      )}
-      {move && (
-        <button
-          type="button"
-          className={ITEM}
-          title={`This will ${move.does}`}
-          disabled={busy}
-          onClick={() => onMove(move)}
-        >
-          Move to {columnName(move.to)}
-        </button>
-      )}
-      {open && (
-        <button type="button" className={ITEM} onClick={() => onPick('cancel')}>
-          Cancel ticket
-        </button>
-      )}
+      {open && <MenuItem onClick={() => onPick('edit')}>Edit</MenuItem>}
+      {move && <MoveItem move={move} busy={busy} onMove={onMove} />}
+      {open && <MenuItem onClick={() => onPick('cancel')}>Cancel ticket</MenuItem>}
     </>
   );
 }
 
+const DELETE_ITEM = 'rounded-md px-2.5 py-1.5 text-left text-[13px] whitespace-nowrap';
+
+/** Deleting the ticket in forge, then going back to the board. */
+function useDeleteAndLeave(ticket: Ticket) {
+  const remove = useDeleteTicket();
+  const navigate = useNavigate();
+  const deleteIt = () =>
+    remove.mutate(ticket.id, {
+      onSuccess: () => {
+        toast(`${ticket.key} deleted.`);
+        void navigate('/');
+      },
+    });
+
+  return { deleteIt, deleting: remove.isPending };
+}
+
+/** Delete asks twice: the first click arms it, the second deletes. */
 function DeleteItem({
   ticket,
   armed,
@@ -208,26 +266,14 @@ function DeleteItem({
   armed: boolean;
   onArm: () => void;
 }) {
-  const remove = useDeleteTicket();
-  const navigate = useNavigate();
-  const onDelete = () => {
-    if (!armed) return onArm();
-    remove.mutate(ticket.id, {
-      onSuccess: () => {
-        toast(`${ticket.key} deleted.`);
-        void navigate('/');
-      },
-    });
-  };
+  const { deleteIt, deleting } = useDeleteAndLeave(ticket);
+  const onClick: () => void = armed ? deleteIt : onArm;
   return (
     <button
       type="button"
-      disabled={remove.isPending}
-      onClick={onDelete}
-      className={cx(
-        'rounded-md px-2.5 py-1.5 text-left text-[13px] whitespace-nowrap',
-        armed ? 'bg-bad text-white' : 'text-bad hover:bg-panel2',
-      )}
+      disabled={deleting}
+      onClick={onClick}
+      className={cx(DELETE_ITEM, armed ? 'bg-bad text-white' : 'text-bad hover:bg-panel2')}
     >
       {armed ? 'Click again to delete' : 'Delete ticket'}
     </button>
@@ -296,6 +342,24 @@ function Actions({ ticket }: { ticket: Ticket }) {
   );
 }
 
+/** A pull request by its repo and number, linked when its url can be opened. */
+function PullLink({ pull }: { pull: PullRequest }) {
+  const name: string = `${pull.repo}#${pull.number}`;
+  // NOTE: the url is agent output, so only an http(s) one becomes a link.
+  if (!openable(pull.url))
+    return <span className="font-mono text-[12px] [overflow-wrap:anywhere]">{name}</span>;
+  return (
+    <a
+      href={pull.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="font-mono text-[12px] underline-offset-2 [overflow-wrap:anywhere] hover:underline"
+    >
+      {name}
+    </a>
+  );
+}
+
 /** The pull requests of the ticket's latest build, with how forge's merge of each went. */
 function PullRequests({ ticket }: { ticket: Ticket }) {
   const pulls: PullRequest[] = ticket.pull_requests ?? [];
@@ -306,21 +370,7 @@ function PullRequests({ ticket }: { ticket: Ticket }) {
       <ul className="grid gap-1.5 px-4 py-3">
         {pulls.map((pull) => (
           <li key={pull.url} className="text-[12.5px]">
-            {/* NOTE: the url is agent output, so only an http(s) one becomes a link. */}
-            {openable(pull.url) ? (
-              <a
-                href={pull.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-mono text-[12px] underline-offset-2 [overflow-wrap:anywhere] hover:underline"
-              >
-                {pull.repo}#{pull.number}
-              </a>
-            ) : (
-              <span className="font-mono text-[12px] [overflow-wrap:anywhere]">
-                {pull.repo}#{pull.number}
-              </span>
-            )}
+            <PullLink pull={pull} />
             {pull.merged && <span className="text-ok ml-2">merged</span>}
             {pull.merge_error && (
               <span className="text-bad ml-2">merge failed: {pull.merge_error}</span>

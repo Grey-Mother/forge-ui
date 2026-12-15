@@ -2,6 +2,40 @@ import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { cx } from '../lib/format';
 import { Icon } from './ui';
 
+function TitleBar({
+  id,
+  title,
+  header,
+  busy,
+  onClose,
+}: {
+  id: string;
+  title: string;
+  header?: ReactNode;
+  busy: boolean;
+  onClose: () => void;
+}) {
+  return (
+    <div className="border-line flex items-center gap-3 border-b py-2 pr-2 pl-4">
+      <h2 id={id} className="label truncate">
+        {title}
+      </h2>
+      <div className="ml-auto flex items-center gap-2">
+        {header}
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={busy}
+          aria-label="Close"
+          className="text-soft hover:text-ink hover:bg-panel2 grid size-8 place-items-center rounded-lg"
+        >
+          <Icon name="close" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** A modal on the native <dialog>: focus trap, Escape and the backdrop come from the platform. */
 export function Dialog({
   title,
@@ -46,23 +80,7 @@ export function Dialog({
       className={cx('w-[min(680px,94vw)]', className)}
     >
       <div className="flex max-h-[calc(100dvh-32px)] flex-col">
-        <div className="border-line flex items-center gap-3 border-b py-2 pr-2 pl-4">
-          <h2 id={titleId} className="label truncate">
-            {title}
-          </h2>
-          <div className="ml-auto flex items-center gap-2">
-            {header}
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={busy}
-              aria-label="Close"
-              className="text-soft hover:text-ink hover:bg-panel2 grid size-8 place-items-center rounded-lg"
-            >
-              <Icon name="close" />
-            </button>
-          </div>
-        </div>
+        <TitleBar id={titleId} title={title} header={header} busy={busy} onClose={onClose} />
         {children}
       </div>
     </dialog>

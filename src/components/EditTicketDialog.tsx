@@ -5,7 +5,7 @@ import type { CreateTicket, Risk, RiskLevel, Ticket, UpdateTicket } from '../api
 import { plainReason } from '../lib/board';
 import { toast } from '../lib/toast';
 import { Dialog } from './Dialog';
-import { TicketFields, textFieldsOf, toCreateTicket } from './NewTicketDialog';
+import { TicketFields, isProblem, textFieldsOf, toCreateTicket } from './NewTicketDialog';
 
 /** Forge counts a ticket without a risk as the highest level. */
 const UNSET_RISK: RiskLevel = 'R3';
@@ -84,8 +84,9 @@ function choiceChanges(next: CreateTicket, changed: (name: string) => boolean): 
  */
 export function toUpdateTicket(ticket: Ticket, form: Form): UpdateTicket | string {
   const next: CreateTicket | string = toCreateTicket(form);
-  if (typeof next === 'string') return next;
-  const changed = changedIn(formOf(ticket), form);
+  if (isProblem(next)) return next;
+  const was: Form = formOf(ticket);
+  const changed: (name: string) => boolean = changedIn(was, form);
   const risk: Risk | undefined = riskChange(next, changed);
   const error: string | undefined = riskError(ticket, risk);
   if (error) return error;
@@ -120,7 +121,7 @@ function useSaveEdit(opened: Ticket, onClose: () => void) {
     e.preventDefault();
     const form: Form = textFieldsOf(e.currentTarget);
     const body: UpdateTicket | string = toUpdateTicket(opened, form);
-    if (typeof body === 'string') {
+    if (isProblem(body)) {
       setError(body);
       return;
     }

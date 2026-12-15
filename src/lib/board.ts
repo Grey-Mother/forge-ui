@@ -31,6 +31,9 @@ export const columnOf = (t: Pick<TicketSummary, 'station' | 'status'>): ColumnId
   // A finished ticket is Done wherever forge left its station.
   t.status === 'done' ? 'done' : STATION_COLUMN[t.station];
 
+/** Forge waits for a person to act on the ticket. */
+export const isWaiting = (t?: Pick<TicketSummary, 'status'>): boolean => t?.status === 'waiting';
+
 /** Cancelled, failed and rolled back: out of the factory without shipping. */
 export const isClosed = (t: Pick<TicketSummary, 'status'>) =>
   t.status === 'cancelled' || t.status === 'failed' || t.status === 'rolled_back';
@@ -113,6 +116,7 @@ export function moveOf(t: Movable): Move | undefined {
 }
 
 const isDoneColumn = (column: ColumnId): boolean => column === 'done';
+const isPlanColumn = (column: ColumnId): boolean => column === 'plan';
 
 /** A move to Done approves the code review, and forge then merges the pull requests. */
 export const mergesOnMove = (move: Pick<Move, 'to'>): boolean => isDoneColumn(move.to);
@@ -127,12 +131,20 @@ const NO_MOVE: Record<TicketStatus, string> = {
   rolled_back: 'it was rolled back',
 };
 
+/** The columns a drop makes the move on, in words: an R0 backlog ticket starts on Plan or Build. */
+function dropTargets(t: Movable, move: Move): string {
+  const alsoPlan: boolean = dropsOn(t, 'plan') && !isPlanColumn(move.to);
+  const to: string = columnName(move.to);
+  const where: string = alsoPlan ? `${columnName('plan')} or ${to}` : to;
+
+  return where;
+}
+
 /** Where a ticket can go, in a sentence: shown when a drag starts and on a refused drop. */
 export function moveHint(t: Movable & Pick<TicketSummary, 'key'>): string {
   const move: Move | undefined = moveOf(t);
-  const where: string = move && dropsOn(t, 'plan') && move.to !== 'plan' ? 'Plan or Build' : '';
   const hint: string = move
-    ? `Drop ${t.key} on ${where || columnName(move.to)} to ${move.does}, or reorder it in its column.`
+    ? `Drop ${t.key} on ${dropTargets(t, move)} to ${move.does}, or reorder it in its column.`
     : `${t.key} can only be reordered in its column: ${NO_MOVE[t.status]}.`;
 
   return hint;
@@ -143,7 +155,7 @@ export function moveHint(t: Movable & Pick<TicketSummary, 'key'>): string {
  * an R0 one, which forge then sends on to Build.
  */
 export const dropsOn = (t: Movable, column: ColumnId): boolean =>
-  column === moveOf(t)?.to || (isBacklog(t) && column === 'plan');
+  column === moveOf(t)?.to || (isBacklog(t) && isPlanColumn(column));
 
 /** Whether a ticket may be dropped in a column: its own, or one its move takes. */
 export const canHold = (t: Movable, column: ColumnId): boolean =>
