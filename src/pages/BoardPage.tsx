@@ -4,9 +4,11 @@ import {
   KeyboardSensor,
   PointerSensor,
   closestCorners,
+  pointerWithin,
   useDroppable,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
   type DragOverEvent,
   type DragStartEvent,
@@ -128,6 +130,15 @@ function Column({
     </section>
   );
 }
+
+/** What the drag is over: what is under the pointer, else (keyboard) the closest corners. */
+const collision: CollisionDetection = (args) => {
+  const under: ReturnType<CollisionDetection> = pointerWithin(args);
+  // NOTE: closestCorners alone lets a short card in the next column beat a tall empty column under the pointer.
+  const over: ReturnType<CollisionDetection> = under.length ? under : closestCorners(args);
+
+  return over;
+};
 
 /** The columns while the dragged ticket hovers over another column that can hold it. */
 function previewOver(
@@ -411,7 +422,7 @@ export function Component() {
           </p>
           <DndContext
             {...dnd}
-            collisionDetection={closestCorners}
+            collisionDetection={collision}
             accessibility={{
               screenReaderInstructions: {
                 draggable:
