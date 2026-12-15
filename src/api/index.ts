@@ -17,6 +17,14 @@ import type {
 
 export const API_BASE = '/api';
 const PAGE_SIZE = 50; // the contract's maximum
+/** A request forge hasn't answered by then fails, so a hung write can't freeze the board's polling. */
+const REQUEST_TIMEOUT_MS = 30_000;
+const UNREACHABLE = 'Forge is not reachable. Is it running?';
+const TIMED_OUT =
+  'Forge did not answer in 30 seconds. Reload to see whether the change went through.';
+
+const isTimeout = (failure: unknown): boolean =>
+  failure instanceof DOMException && failure.name === 'TimeoutError';
 
 export class ApiError extends Error {
   constructor(
@@ -43,9 +51,7 @@ function describe(status: number, body: string) {
   } catch {
     // Not JSON: a proxy's error page.
   }
-  return status >= 502 && status <= 504
-    ? 'Forge is not reachable. Is it running?'
-    : `Forge answered ${status}.`;
+  return status >= 502 && status <= 504 ? UNREACHABLE : `Forge answered ${status}.`;
 }
 
 async function send<T>(path: string, init: RequestInit = {}): Promise<{ status: number; body: T }> {
@@ -56,14 +62,16 @@ async function send<T>(path: string, init: RequestInit = {}): Promise<{ status: 
   try {
     response = await fetch(API_BASE + path, {
       ...init,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: {
         'X-Request-Id': crypto.randomUUID(),
         'X-User-Id': user || 'anonymous',
         ...(init.body ? { 'Content-Type': 'application/json' } : {}),
       },
     });
-  } catch {
-    throw new ApiError(0, 'Forge is not reachable. Is it running?');
+  } catch (failure) {
+    const reason: string = isTimeout(failure) ? TIMED_OUT : UNREACHABLE;
+    throw new ApiError(0, reason);
   }
   if (!response.ok)
     throw new ApiError(response.status, describe(response.status, await response.text()));

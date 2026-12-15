@@ -190,6 +190,16 @@ export function TicketFields({ defaults }: { defaults?: Record<string, string> }
   );
 }
 
+const isText = (value: FormDataEntryValue): value is string => typeof value === 'string';
+
+/** A form's text fields by name; FormData can also hold files, which these forms never have. */
+export function textFieldsOf(form: HTMLFormElement): Record<string, string> {
+  const fields: Record<string, string> = {};
+  for (const [name, value] of new FormData(form)) if (isText(value)) fields[name] = value;
+
+  return fields;
+}
+
 export function NewTicketDialog({ onClose }: { onClose: () => void }) {
   const create = useCreateTicket();
   const navigate = useNavigate();
@@ -197,7 +207,7 @@ export function NewTicketDialog({ onClose }: { onClose: () => void }) {
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const fields = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    const fields: Record<string, string> = textFieldsOf(e.currentTarget);
     const form: Record<string, string> = { ...fields, status: statusOf(e.nativeEvent) };
     const body = toCreateTicket(form);
     if (typeof body === 'string') return setError(body);

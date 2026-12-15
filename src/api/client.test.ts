@@ -191,3 +191,10 @@ it("patches a ticket and decides a gate, and passes on forge's refusal", async (
     message: "Gate 'g1' was already decided",
   });
 });
+
+it('gives up on a request forge does not answer, and says the change may have gone through', async () => {
+  setPref('me', 'maya');
+  fetchMock.mockRejectedValueOnce(new DOMException('signal timed out', 'TimeoutError'));
+  await expect(deleteTicket('t1')).rejects.toThrow('Forge did not answer in 30 seconds.');
+  expect(call().init.signal).toBeInstanceOf(AbortSignal);
+});
