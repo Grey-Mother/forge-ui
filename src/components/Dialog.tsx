@@ -8,6 +8,7 @@ export function Dialog({
   onClose,
   className,
   header,
+  busy = false,
   children,
 }: {
   title: string;
@@ -15,6 +16,8 @@ export function Dialog({
   className?: string;
   /** Extra controls in the title bar. */
   header?: ReactNode;
+  /** While true the dialog cannot be closed: a request is in flight and its answer shows here. */
+  busy?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -32,7 +35,8 @@ export function Dialog({
       ref={ref}
       aria-labelledby={titleId}
       onClose={onClose}
-      onClick={(e) => e.target === e.currentTarget && onClose()}
+      onCancel={(e) => busy && e.preventDefault()}
+      onClick={(e) => e.target === e.currentTarget && !busy && onClose()}
       className={cx('w-[min(680px,94vw)]', className)}
     >
       <div className="flex max-h-[calc(100dvh-32px)] flex-col">
@@ -45,6 +49,7 @@ export function Dialog({
             <button
               type="button"
               onClick={onClose}
+              disabled={busy}
               aria-label="Close"
               className="text-soft hover:text-ink hover:bg-panel2 grid size-8 place-items-center rounded-lg"
             >

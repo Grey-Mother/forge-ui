@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Ticket } from '../api/types';
 import { toUpdateTicket } from '../components/EditTicketDialog';
 import { setPref } from '../lib/prefs';
+import { useToast } from '../lib/toast';
 import { Component as TicketPage } from './TicketPage';
 
 const TICKET: Ticket = {
@@ -40,27 +41,43 @@ const TICKET: Ticket = {
 
 afterEach(() => vi.unstubAllGlobals());
 
-/** Forge answers every write with `refusal` when there is one, and with the ticket otherwise. */
+function ToastProbe() {
+  return <output aria-label="toast">{useToast()}</output>;
+}
+const toastText = () => screen.getByRole('status', { name: 'toast' }).textContent;
+
+/**
+ * Forge answers every write with `refusal` when there is one, and with the ticket otherwise.
+ * Once a write went out, the ticket reads as changed by `after`.
+ */
 function renderTicket(
   over: Partial<Ticket> = {},
-  refusal?: { status: number; description: string },
+  {
+    refusal,
+    after,
+  }: { refusal?: { status: number; description: string }; after?: Partial<Ticket> } = {},
 ) {
   const ticket: Ticket = { ...TICKET, ...over };
+  let written = false;
   vi.stubGlobal(
     'fetch',
-    vi.fn((_url: string, init?: RequestInit) =>
-      Promise.resolve(
-        init?.method && refusal
-          ? new Response(JSON.stringify({ description: refusal.description }), {
-              status: refusal.status,
-            })
-          : new Response(JSON.stringify(ticket)),
-      ),
-    ),
+    vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.method && refusal)
+        return Promise.resolve(
+          new Response(JSON.stringify({ description: refusal.description }), {
+            status: refusal.status,
+          }),
+        );
+      written ||= !!init?.method;
+      return Promise.resolve(
+        new Response(JSON.stringify(written ? { ...ticket, ...after } : ticket)),
+      );
+    }),
   );
   render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter initialEntries={['/tickets/t1']}>
+        <ToastProbe />
         <Suspense fallback="loading">
           <Routes>
             <Route path="/tickets/:id" element={<TicketPage />} />
@@ -162,9 +179,9 @@ describe('the ••• menu', () => {
     expect(writes()).toEqual([]);
   });
 
-  it.each(['done', 'cancelled'] as const)(
-    'offers no edit and no cancel on a %s ticket',
-    async (status) => {
+  it.each([{ status: 'done' }, { status: 'cancelled' }] as const)(
+    'offers no edit and no cancel on a $status ticket',
+    async ({ status }) => {
       const user = userEvent.setup();
       renderTicket({ status });
       await openMenu(user);
@@ -174,15 +191,76 @@ describe('the ••• menu', () => {
     },
   );
 
-  it('moves a ticket by its real action: approving the open gate', async () => {
+  it('moves a ticket by its real action, and says it moved once it got there', async () => {
     const user = userEvent.setup();
     setPref('me', 'maya');
-    renderTicket({ station: 'plan', gate: GATE });
+    renderTicket(
+      { station: 'plan', gate: GATE },
+      { after: { station: 'build', status: 'in_progress', gate: undefined } },
+    );
     await openMenu(user);
     await user.click(screen.getByRole('button', { name: 'Move to Build' }));
-    expect(writes()).toEqual([
-      { url: '/api/v1/gates/g1', method: 'PATCH', body: { status: 'approved' } },
-    ]);
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        { url: '/api/v1/gates/g1', method: 'PATCH', body: { status: 'approved' } },
+      ]),
+    );
+    await waitFor(() => expect(toastText()).toBe('GM-007 moved to Build.'));
+  });
+
+  it('starts a backlog ticket with Move to Plan', async () => {
+    const user = userEvent.setup();
+    setPref('me', 'maya');
+    renderTicket(
+      { station: 'intake', status: 'ready' },
+      { after: { station: 'plan', status: 'in_progress' } },
+    );
+    await openMenu(user);
+    await user.click(screen.getByRole('button', { name: 'Move to Plan' }));
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        { url: '/api/v1/tickets/t1', method: 'PATCH', body: { status: 'in_progress' } },
+      ]),
+    );
+    await waitFor(() => expect(toastText()).toBe('GM-007 moved to Plan.'));
+  });
+
+  it('asks before Move to Done, which merges, and does not say moved while forge merges', async () => {
+    const user = userEvent.setup();
+    setPref('me', 'maya');
+    renderTicket(
+      { station: 'review', gate: { ...GATE, kind: 'code_review' } },
+      { after: { status: 'in_progress', gate: undefined } },
+    );
+    await openMenu(user);
+    await user.click(screen.getByRole('button', { name: 'Move to Done' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Approve and merge GM-007?' }));
+    expect(dialog.getByText(/Forge then merges its pull requests/)).toBeInTheDocument();
+    expect(writes()).toEqual([]);
+
+    await user.click(dialog.getByRole('button', { name: 'Approve and merge' }));
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        { url: '/api/v1/gates/g1', method: 'PATCH', body: { status: 'approved' } },
+      ]),
+    );
+    await waitFor(() => expect(toastText()).toBe('GM-007 is approved. Forge is still merging it.'));
+  });
+
+  it("says forge's reason when it refuses a cancel", async () => {
+    const user = userEvent.setup();
+    setPref('me', 'maya');
+    renderTicket(
+      {},
+      { refusal: { status: 409, description: "Ticket 't1' is merging; it cannot take cancelled" } },
+    );
+    await openMenu(user);
+    await user.click(screen.getByRole('button', { name: 'Cancel ticket' }));
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel ticket' }),
+    );
+    await waitFor(() => expect(toastText()).toBe('GM-007 is merging; it cannot be cancelled'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('offers no move where forge has no action', async () => {
@@ -217,19 +295,26 @@ describe('the ••• menu', () => {
         body: { risk: { level: 'R1', reason: 'only docs' } },
       },
     ]);
+    await waitFor(() => expect(toastText()).toBe('GM-007 saved.'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it("shows forge's refusal in the edit dialog and keeps it open", async () => {
     const user = userEvent.setup();
     setPref('me', 'maya');
-    renderTicket({}, { status: 409, description: "Ticket 't1' is done; only its rank can change" });
+    renderTicket(
+      {},
+      { refusal: { status: 409, description: "Ticket 't1' is done; only its rank can change" } },
+    );
     await openMenu(user);
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Edit GM-007' }));
     await user.type(dialog.getByRole('textbox', { name: 'Title' }), ' v2');
     await user.click(dialog.getByRole('button', { name: 'Save changes' }));
-    expect(await dialog.findByRole('alert')).toHaveTextContent(
-      "Ticket 't1' is done; only its rank can change",
+    await waitFor(() =>
+      expect(dialog.getByRole('alert')).toHaveTextContent(
+        'GM-007 is done; only its rank can change',
+      ),
     );
   });
 });

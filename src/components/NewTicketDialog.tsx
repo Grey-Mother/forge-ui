@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { useCreateTicket } from '../api/queries';
-import type { CreateTicket, Priority, RiskLevel, TicketType } from '../api/types';
+import type { CreateTicket, Priority, RiskLevel, Ticket, TicketType } from '../api/types';
 import { PRIORITIES, RISK_LEVELS, TICKET_TYPES } from '../api/types';
 import { toast } from '../lib/toast';
 import { Dialog } from './Dialog';
@@ -51,6 +51,18 @@ export function toCreateTicket(form: Record<string, string>): CreateTicket | str
 
 const isStatus = (value?: string): value is NonNullable<CreateTicket['status']> =>
   value === 'ready' || value === 'in_progress';
+
+const BACKLOG: NonNullable<CreateTicket['status']> = 'ready';
+
+// NOTE: the button that submitted carries the status; without one the ticket is saved, never started.
+function statusOf(event: Event): string {
+  const submitter: unknown = 'submitter' in event ? event.submitter : null;
+  const status: string = submitter instanceof HTMLButtonElement ? submitter.value : BACKLOG;
+
+  return status;
+}
+
+const isBacklog = (t: Pick<Ticket, 'status'>): boolean => t.status === BACKLOG;
 
 const LABEL = 'label mb-1 block';
 
@@ -159,19 +171,15 @@ export function NewTicketDialog({ onClose }: { onClose: () => void }) {
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    // NOTE: the button that submitted carries the status: ready for the backlog, in_progress to start.
-    const { submitter } = e.nativeEvent as SubmitEvent;
-    const form = Object.fromEntries(new FormData(e.currentTarget, submitter)) as Record<
-      string,
-      string
-    >;
+    const fields = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    const form: Record<string, string> = { ...fields, status: statusOf(e.nativeEvent) };
     const body = toCreateTicket(form);
     if (typeof body === 'string') return setError(body);
     setError('');
     create.mutate(body, {
       onSuccess: (ticket) => {
         toast(
-          ticket.status === 'ready'
+          isBacklog(ticket)
             ? `${ticket.key} saved to the backlog.`
             : `${ticket.key} started. It is at ${ticket.station}.`,
         );

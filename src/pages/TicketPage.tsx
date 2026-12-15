@@ -2,12 +2,13 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
 import type { Station, Ticket } from '../api/types';
+import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
 import { Dialog } from '../components/Dialog';
 import { EditTicketDialog } from '../components/EditTicketDialog';
 import { Markdown } from '../components/Markdown';
 import { STEP_COLOR, StationTrack } from '../components/StationTrack';
 import { Avatar, PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
-import { columnName, isSettled, moveOf, type Move } from '../lib/board';
+import { columnName, isSettled, mergesOnMove, moveOf, type Move } from '../lib/board';
 import { ago, cx } from '../lib/format';
 import { STATION_LABEL } from '../lib/pipeline';
 import { toast } from '../lib/toast';
@@ -104,6 +105,12 @@ function Description({ text }: { text: string }) {
   );
 }
 
+const isEdit = (dialog?: TicketDialog): boolean => dialog === 'edit';
+
+const isCancel = (dialog?: TicketDialog): boolean => dialog === 'cancel';
+
+const isMerge = (dialog?: TicketDialog): boolean => dialog === 'merge';
+
 const ITEM = 'hover:bg-panel2 rounded-md px-2.5 py-1.5 text-left text-[13px] whitespace-nowrap';
 
 /** Says what a cancel does in forge before it is sent: it cannot be taken back. */
@@ -142,27 +149,64 @@ function CancelDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void
   );
 }
 
-function Actions({ ticket }: { ticket: Ticket }) {
+type TicketDialog = 'edit' | 'cancel' | 'merge';
+
+/** The menu's own items: what a person can do to the ticket in forge. Delete is added by Actions. */
+function TicketMenuItems({
+  ticket,
+  move,
+  busy,
+  onPick,
+  onMove,
+}: {
+  ticket: Ticket;
+  move?: Move;
+  busy: boolean;
+  onPick: (dialog: TicketDialog) => void;
+  onMove: (move: Move) => void;
+}) {
+  // NOTE: forge takes no edit and no cancel on a done or cancelled ticket.
+  const open: boolean = !isSettled(ticket);
+  return (
+    <>
+      {open && (
+        <button type="button" className={ITEM} onClick={() => onPick('edit')}>
+          Edit
+        </button>
+      )}
+      {move && (
+        <button
+          type="button"
+          className={ITEM}
+          title={`This will ${move.does}`}
+          disabled={busy}
+          onClick={() => onMove(move)}
+        >
+          Move to {columnName(move.to)}
+        </button>
+      )}
+      {open && (
+        <button type="button" className={ITEM} onClick={() => onPick('cancel')}>
+          Cancel ticket
+        </button>
+      )}
+    </>
+  );
+}
+
+function DeleteItem({
+  ticket,
+  armed,
+  onArm,
+}: {
+  ticket: Ticket;
+  armed: boolean;
+  onArm: () => void;
+}) {
   const remove = useDeleteTicket();
-  const act = useTicketAction();
   const navigate = useNavigate();
-  const menu = useRef<HTMLDetailsElement>(null);
-  const [armed, setArmed] = useState(false);
-  const [dialog, setDialog] = useState<'edit' | 'cancel'>();
-  const move: Move | undefined = moveOf(ticket);
-  const open = (which: 'edit' | 'cancel') => {
-    menu.current?.removeAttribute('open');
-    setDialog(which);
-  };
-  const onMove = (to: Move) => {
-    menu.current?.removeAttribute('open');
-    act.mutate(
-      { ticket, action: to.action },
-      { onSuccess: () => toast(`${ticket.key} moved to ${columnName(to.to)}.`) },
-    );
-  };
   const onDelete = () => {
-    if (!armed) return setArmed(true);
+    if (!armed) return onArm();
     remove.mutate(ticket.id, {
       onSuccess: () => {
         toast(`${ticket.key} deleted.`);
@@ -170,6 +214,50 @@ function Actions({ ticket }: { ticket: Ticket }) {
       },
     });
   };
+  return (
+    <button
+      type="button"
+      disabled={remove.isPending}
+      onClick={onDelete}
+      className={cx(
+        'rounded-md px-2.5 py-1.5 text-left text-[13px] whitespace-nowrap',
+        armed ? 'bg-bad text-white' : 'text-bad hover:bg-panel2',
+      )}
+    >
+      {armed ? 'Click again to delete' : 'Delete ticket'}
+    </button>
+  );
+}
+
+function Actions({ ticket }: { ticket: Ticket }) {
+  const act = useTicketAction();
+  const menu = useRef<HTMLDetailsElement>(null);
+  const [armed, setArmed] = useState(false);
+  const [dialog, setDialog] = useState<TicketDialog>();
+  const move: Move | undefined = moveOf(ticket);
+  const close = () => setDialog(undefined);
+  const pick = (which: TicketDialog) => {
+    menu.current?.removeAttribute('open');
+    setDialog(which);
+  };
+
+  const send = (to: Move) => act.mutate({ ticket, action: to.action, to: to.to });
+  // NOTE: a move to Done merges the pull requests, so it asks first.
+  const onMove = (to: Move) => {
+    if (mergesOnMove(to)) {
+      pick('merge');
+      return;
+    }
+
+    menu.current?.removeAttribute('open');
+    send(to);
+  };
+
+  const onMerge = () => {
+    close();
+    if (move) send(move);
+  };
+
   return (
     <>
       <details ref={menu} className="relative ml-auto" onToggle={() => setArmed(false)}>
@@ -182,45 +270,21 @@ function Actions({ ticket }: { ticket: Ticket }) {
           </span>
         </summary>
         <div className="bg-panel shadow-lift absolute right-0 z-10 mt-1.5 grid min-w-44 rounded-lg p-1">
-          {/* NOTE: forge takes no edit and no cancel on a done or cancelled ticket. */}
-          {!isSettled(ticket) && (
-            <button type="button" className={ITEM} onClick={() => open('edit')}>
-              Edit
-            </button>
-          )}
-          {move && (
-            <button
-              type="button"
-              className={ITEM}
-              title={`This will ${move.does}`}
-              disabled={act.isPending}
-              onClick={() => onMove(move)}
-            >
-              Move to {columnName(move.to)}
-            </button>
-          )}
-          {!isSettled(ticket) && (
-            <button type="button" className={ITEM} onClick={() => open('cancel')}>
-              Cancel ticket
-            </button>
-          )}
-          <button
-            type="button"
-            disabled={remove.isPending}
-            onClick={onDelete}
-            className={cx(
-              'rounded-md px-2.5 py-1.5 text-left text-[13px] whitespace-nowrap',
-              armed ? 'bg-bad text-white' : 'text-bad hover:bg-panel2',
-            )}
-          >
-            {armed ? 'Click again to delete' : 'Delete ticket'}
-          </button>
+          <TicketMenuItems
+            ticket={ticket}
+            move={move}
+            busy={act.isPending}
+            onPick={pick}
+            onMove={onMove}
+          />
+          <DeleteItem ticket={ticket} armed={armed} onArm={() => setArmed(true)} />
         </div>
       </details>
-      {dialog === 'edit' && (
-        <EditTicketDialog ticket={ticket} onClose={() => setDialog(undefined)} />
+      {isEdit(dialog) && <EditTicketDialog ticket={ticket} onClose={close} />}
+      {isCancel(dialog) && <CancelDialog ticket={ticket} onClose={close} />}
+      {isMerge(dialog) && (
+        <ConfirmMergeDialog ticket={ticket} onConfirm={onMerge} onClose={close} />
       )}
-      {dialog === 'cancel' && <CancelDialog ticket={ticket} onClose={() => setDialog(undefined)} />}
     </>
   );
 }

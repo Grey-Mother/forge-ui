@@ -7,7 +7,7 @@ The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API 
 - **Board**: Backlog, Plan, Build, Review and Done. A ticket's column comes from its station and status in forge. Filter by owner, tag or text. Dragging a ticket does only what forge can really do:
   - Backlog → Plan starts it (Build for an `R0` ticket).
   - Plan → Build approves its open `plan_approval` gate.
-  - Review → Done approves its open `code_review` gate, which merges.
+  - Review → Done approves its open `code_review` gate, which merges, so it asks first. After an approve the UI reads the ticket again: it says "moved" only when the ticket got there, and otherwise gives GitHub's merge error or says forge is still merging.
   - Inside a column it sets the ticket's `rank`, the order everyone sees.
   - Every other column is no drop target, and a hint says why when a drag starts. When forge refuses (a stale move is a `409`) the ticket goes back and a toast gives forge's reason.
   - By keyboard: Space picks a card up, the arrows move it, Space drops it. Or use "Move to…" in the ticket's `•••` menu.

@@ -9,6 +9,7 @@ import {
   useSensors,
   type DragEndEvent,
   type DragOverEvent,
+  type DragStartEvent,
 } from '@dnd-kit/core';
 import {
   SortableContext,
@@ -24,8 +25,9 @@ import {
   type ReactNode,
 } from 'react';
 import { useNavigate } from 'react-router';
-import { useTicketAction, useTickets } from '../api/queries';
+import { useTicketAction, useTickets, type TicketChange } from '../api/queries';
 import type { TicketSummary } from '../api/types';
+import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
 import { NewTicketDialog } from '../components/NewTicketDialog';
 import { TicketCard } from '../components/TicketCard';
 import { Avatar, ColumnIcon, Empty, Icon, PageHeader, Tag } from '../components/ui';
@@ -33,13 +35,13 @@ import * as Board from '../lib/board';
 import { cx } from '../lib/format';
 import { toast } from '../lib/toast';
 
-const { COLUMNS, columnOf, countBy, isClosed, matchesFilter } = Board;
-type TicketFilter = Board.TicketFilter;
 const CARD = 'bg-panel shadow-card rounded-[10px] px-3 pt-3 pb-2.5';
 /** How far the pointer travels before a press becomes a drag, so a click still opens the card. */
 const DRAG_DISTANCE_PX = 6;
 
 const isEnter = (e: ReactKeyboardEvent): boolean => e.key === 'Enter';
+
+const isWaiting = (t?: Pick<TicketSummary, 'status'>): boolean => t?.status === 'waiting';
 
 function SortableCard({ ticket }: { ticket: TicketSummary }) {
   const navigate = useNavigate();
@@ -64,7 +66,7 @@ function SortableCard({ ticket }: { ticket: TicketSummary }) {
       className={cx(
         CARD,
         'hover:shadow-lift animate-pop cursor-grab touch-none transition-shadow duration-300',
-        ticket.status === 'waiting' && 'ring-human/50 ring-1',
+        isWaiting(ticket) && 'ring-human/50 ring-1',
         isDragging && 'opacity-30',
       )}
     >
@@ -76,6 +78,20 @@ function SortableCard({ ticket }: { ticket: TicketSummary }) {
 /** How a column looks while a ticket is dragged: where it can go, and where it cannot. */
 type DropState = 'idle' | 'target' | 'home' | 'refused';
 
+const DROP_CLASS: Record<DropState, string> = {
+  idle: '',
+  target: 'outline-human/60 outline-2 -outline-offset-2 outline-dashed',
+  home: '',
+  refused: 'opacity-45',
+};
+
+const DROP_TINT: Record<DropState, boolean> = {
+  idle: false,
+  target: true,
+  home: true,
+  refused: false,
+};
+
 function Column({
   column,
   ids,
@@ -83,7 +99,7 @@ function Column({
   header,
   children,
 }: {
-  column: (typeof COLUMNS)[number];
+  column: (typeof Board.COLUMNS)[number];
   ids: string[];
   drop: DropState;
   header: ReactNode;
@@ -95,11 +111,10 @@ function Column({
       aria-label={column.name}
       className={cx(
         'border-line flex w-[290px] shrink-0 flex-col gap-2.5 border-r p-2.5 transition-[opacity,background-color] last:border-r-0 @[1180px]:w-auto',
-        drop === 'refused' && 'opacity-45',
-        drop === 'target' && 'outline-human/60 outline-2 -outline-offset-2 outline-dashed',
+        DROP_CLASS[drop],
       )}
       style={
-        drop === 'target' || drop === 'home'
+        DROP_TINT[drop]
           ? { background: `color-mix(in srgb, ${column.color} 7%, transparent)` }
           : undefined
       }
@@ -114,12 +129,131 @@ function Column({
   );
 }
 
-export function Component() {
-  const tickets = useTickets();
+/** The columns while the dragged ticket hovers over another column that can hold it. */
+function previewOver(
+  map: Board.ColumnMap,
+  ticket: TicketSummary,
+  { active, over }: DragOverEvent,
+): Board.ColumnMap {
+  const overId: string = String(over?.id ?? '');
+  const from: Board.ColumnId | undefined = Board.columnIn(map, ticket.id);
+  const to: Board.ColumnId | undefined = Board.columnAt(map, overId);
+  // NOTE: within a column the sortable list shows the gap itself; only a change of column needs us.
+  if (!over || !from || !to || from === to || !Board.canHold(ticket, to)) return map;
+  const overIndex: number = map[to].indexOf(overId);
+  const top: number = active.rect.current.translated?.top ?? 0;
+  const below: number = top > over.rect.top + over.rect.height / 2 ? 1 : 0;
+  const index: number = overIndex < 0 ? map[to].length : overIndex + below;
+  const next: Board.ColumnMap = Board.moveInColumns(map, ticket.id, to, index);
+
+  return next;
+}
+
+/** The columns once the ticket is let go on `overId`: at that card's place in its own column. */
+function settleOn(map: Board.ColumnMap, id: string, overId: string): Board.ColumnMap {
+  const column: Board.ColumnId | undefined = Board.columnIn(map, id);
+  const overIndex: number = column ? map[column].indexOf(overId) : -1;
+  if (!column || overIndex < 0) return map;
+  const settled: Board.ColumnMap = Board.moveInColumns(map, id, column, overIndex);
+
+  return settled;
+}
+
+/** Why a drop on `overId` is refused, or nothing when the ticket may land there. */
+function refusalOf(
+  map: Board.ColumnMap,
+  ticket: TicketSummary,
+  overId: string,
+): string | undefined {
+  const column: Board.ColumnId | undefined = Board.columnAt(map, overId);
+  if (!column || Board.canHold(ticket, column)) return undefined;
+  const refusal: string = `${ticket.key} cannot go to ${Board.columnName(column)}. ${Board.moveHint(ticket)}`;
+
+  return refusal;
+}
+
+/** Drag and drop on the board: the preview while dragging, and what a drop asks forge. */
+function useBoardDrag(tickets: TicketSummary[], shown: TicketSummary[]) {
   const act = useTicketAction();
   const [preview, setPreview] = useState<Board.ColumnMap | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [filter, setFilter] = useState<TicketFilter>({});
+  // NOTE: a drop on Done merges, so it waits here until the person confirms it.
+  const [merge, setMerge] = useState<TicketChange>();
+  const byId: Map<string, TicketSummary> = new Map(tickets.map((t) => [t.id, t]));
+  const base: Board.ColumnMap = Board.toColumns(shown);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: DRAG_DISTANCE_PX } }),
+    // NOTE: Enter opens a card, so only Space picks it up.
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+      keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space', 'Enter'] },
+    }),
+  );
+
+  const endDrag = () => {
+    setPreview(null);
+    setActiveId(null);
+  };
+
+  const onDragOver = (event: DragOverEvent) => {
+    const ticket: TicketSummary | undefined = byId.get(String(event.active.id));
+    if (ticket) setPreview((prev) => previewOver(prev ?? base, ticket, event));
+  };
+
+  const onDragEnd = ({ active: dragged, over }: DragEndEvent) => {
+    const ticket: TicketSummary | undefined = byId.get(String(dragged.id));
+    const map: Board.ColumnMap = preview ?? base;
+    endDrag();
+    if (!over || !ticket) return;
+    const overId: string = String(over.id);
+    const refusal: string | undefined = refusalOf(map, ticket, overId);
+    if (refusal) {
+      toast(refusal);
+      return;
+    }
+
+    const settled: Board.ColumnMap = settleOn(map, ticket.id, overId);
+    const drop: Board.Drop | undefined = Board.dropOf(tickets, base, settled, ticket.id);
+    if (!drop) return;
+    const change: TicketChange = { ticket, ...drop };
+    const merges: boolean = !!drop.to && Board.mergesOnMove({ to: drop.to });
+    if (merges) setMerge(change);
+    else act.mutate(change);
+  };
+
+  const confirmMerge = () => {
+    if (merge) act.mutate(merge);
+    setMerge(undefined);
+  };
+
+  return {
+    byId,
+    columns: preview ?? base,
+    active: activeId ? byId.get(activeId) : undefined,
+    merge,
+    confirmMerge,
+    cancelMerge: () => setMerge(undefined),
+    dnd: {
+      sensors,
+      onDragStart: ({ active: dragged }: DragStartEvent) => setActiveId(String(dragged.id)),
+      onDragOver,
+      onDragEnd,
+      onDragCancel: endDrag,
+    },
+  };
+}
+
+/** How `column` looks while `active` is dragged. */
+function dropStateOf(column: Board.ColumnId, active?: TicketSummary): DropState {
+  if (!active) return 'idle';
+  if (column === Board.moveOf(active)?.to) return 'target';
+  if (column === Board.columnOf(active)) return 'home';
+  return 'refused';
+}
+
+export function Component() {
+  const tickets = useTickets();
+  const [filter, setFilter] = useState<Board.TicketFilter>({});
   const [showClosed, setShowClosed] = useState(false);
   const [creating, setCreating] = useState(false);
 
@@ -136,80 +270,18 @@ export function Component() {
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  const closed = tickets.filter(isClosed).length;
-  const onBoard = tickets.filter((t) => showClosed || !isClosed(t));
-  const shown = onBoard.filter((t) => matchesFilter(t, filter));
+  const closed = tickets.filter(Board.isClosed).length;
+  const onBoard = tickets.filter((t) => showClosed || !Board.isClosed(t));
+  const shown = onBoard.filter((t) => Board.matchesFilter(t, filter));
   const filtered = shown.length !== onBoard.length;
-  const count = (id: string) => onBoard.filter((t) => columnOf(t) === id).length;
+  const count = (id: string) => onBoard.filter((t) => Board.columnOf(t) === id).length;
   const done = count('done');
 
-  const byId = new Map(tickets.map((t) => [t.id, t]));
-  const base: Board.ColumnMap = Board.toColumns(shown);
-  const columns: Board.ColumnMap = preview ?? base;
-  const active: TicketSummary | undefined = activeId ? byId.get(activeId) : undefined;
-  const title = (id: string | number): string => byId.get(String(id))?.title ?? 'ticket';
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: DRAG_DISTANCE_PX } }),
-    // NOTE: Enter opens a card, so only Space picks it up.
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-      keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space', 'Enter'] },
-    }),
+  const { byId, columns, active, merge, confirmMerge, cancelMerge, dnd } = useBoardDrag(
+    tickets,
+    shown,
   );
-
-  const columnAt = (map: Board.ColumnMap, overId: string): Board.ColumnId | undefined =>
-    Board.isColumnId(overId) ? overId : Board.columnIn(map, overId);
-
-  const endDrag = () => {
-    setPreview(null);
-    setActiveId(null);
-  };
-
-  const onDragOver = ({ active: dragged, over }: DragOverEvent) => {
-    const ticket: TicketSummary | undefined = byId.get(String(dragged.id));
-    if (!over || !ticket) return;
-    const overId = String(over.id);
-    setPreview((prev) => {
-      const map: Board.ColumnMap = prev ?? base;
-      const from: Board.ColumnId | undefined = Board.columnIn(map, ticket.id);
-      const to: Board.ColumnId | undefined = columnAt(map, overId);
-      // NOTE: within a column the sortable list shows the gap itself; only a change of column needs us.
-      if (!from || !to || from === to || !Board.canHold(ticket, to)) return prev;
-      const overIndex: number = map[to].indexOf(overId);
-      const top: number = dragged.rect.current.translated?.top ?? 0;
-      const below: number = top > over.rect.top + over.rect.height / 2 ? 1 : 0;
-      const index: number = overIndex < 0 ? map[to].length : overIndex + below;
-      return Board.moveInColumns(map, ticket.id, to, index);
-    });
-  };
-
-  const onDragEnd = ({ active: dragged, over }: DragEndEvent) => {
-    const ticket: TicketSummary | undefined = byId.get(String(dragged.id));
-    let map: Board.ColumnMap = preview ?? base;
-    endDrag();
-    if (!over || !ticket) return;
-    const overId = String(over.id);
-    const overColumn: Board.ColumnId | undefined = columnAt(map, overId);
-    if (overColumn && !Board.canHold(ticket, overColumn)) {
-      toast(
-        `${ticket.key} cannot go to ${Board.columnName(overColumn)}. ${Board.moveHint(ticket)}`,
-      );
-      return;
-    }
-    const column: Board.ColumnId | undefined = Board.columnIn(map, ticket.id);
-    const overIndex: number = column ? map[column].indexOf(overId) : -1;
-    if (column && overIndex >= 0) map = Board.moveInColumns(map, ticket.id, column, overIndex);
-    const drop: Board.Drop | undefined = Board.dropOf(tickets, base, map, ticket.id);
-    if (drop) act.mutate({ ticket, ...drop });
-  };
-
-  const dropState = (column: Board.ColumnId): DropState => {
-    if (!active) return 'idle';
-    if (column === Board.moveOf(active)?.to) return 'target';
-    if (column === columnOf(active)) return 'home';
-    return 'refused';
-  };
+  const title = (id: string | number): string => byId.get(String(id))?.title ?? 'ticket';
 
   return (
     <>
@@ -246,9 +318,9 @@ export function Component() {
               />
             </label>
             <div role="group" aria-label="Filter by owner" className="flex gap-1.5">
-              {countBy(tickets, (t) => [t.user_id]).map(([user]) => {
+              {Board.countBy(tickets, (t) => [t.user_id]).map(([user]) => {
                 const open = tickets.filter(
-                  (t) => t.user_id === user && t.status !== 'done' && !isClosed(t),
+                  (t) => t.user_id === user && t.status !== 'done' && !Board.isClosed(t),
                 ).length;
                 const on = filter.user === user;
                 return (
@@ -276,7 +348,7 @@ export function Component() {
             </div>
             <span className="bg-line h-5 w-px" />
             <div role="group" aria-label="Filter by tag" className="flex flex-wrap gap-1.5">
-              {countBy(tickets, (t) => t.tags)
+              {Board.countBy(tickets, (t) => t.tags)
                 .slice(0, 8)
                 .map(([tag]) => {
                   const on = filter.tag === tag;
@@ -306,7 +378,7 @@ export function Component() {
             )}
             <div className="ml-auto grid min-w-52 gap-1.5 max-xl:ml-0 max-xl:basis-full">
               <div className="bg-panel2 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
-                {COLUMNS.map((c) => (
+                {Board.COLUMNS.map((c) => (
                   <span
                     key={c.id}
                     style={{ flex: count(c.id), background: c.color }}
@@ -315,7 +387,7 @@ export function Component() {
                 ))}
               </div>
               <div className="label flex flex-wrap gap-x-3.5 gap-y-1">
-                {COLUMNS.map((c) => (
+                {Board.COLUMNS.map((c) => (
                   <span key={c.id}>
                     <i
                       className="mr-1.5 inline-block size-2 rounded-full"
@@ -338,12 +410,8 @@ export function Component() {
             {active && Board.moveHint(active)}
           </p>
           <DndContext
-            sensors={sensors}
+            {...dnd}
             collisionDetection={closestCorners}
-            onDragStart={({ active: dragged }) => setActiveId(String(dragged.id))}
-            onDragOver={onDragOver}
-            onDragEnd={onDragEnd}
-            onDragCancel={endDrag}
             accessibility={{
               screenReaderInstructions: {
                 draggable:
@@ -364,15 +432,15 @@ export function Component() {
             }}
           >
             <div className="flex overflow-x-auto @[1180px]:grid @[1180px]:grid-cols-5">
-              {COLUMNS.map((c) => {
+              {Board.COLUMNS.map((c) => {
                 const ids: string[] = columns[c.id];
-                const waiting = ids.filter((id) => byId.get(id)?.status === 'waiting').length;
+                const waiting = ids.filter((id) => isWaiting(byId.get(id))).length;
                 return (
                   <Column
                     key={c.id}
                     column={c}
                     ids={ids}
-                    drop={dropState(c.id)}
+                    drop={dropStateOf(c.id, active)}
                     header={
                       <header className="flex h-8 items-center gap-2 px-1.5">
                         <ColumnIcon id={c.id} color={c.color} />
@@ -411,6 +479,9 @@ export function Component() {
           </DndContext>
         </section>
       </div>
+      {merge && (
+        <ConfirmMergeDialog ticket={merge.ticket} onConfirm={confirmMerge} onClose={cancelMerge} />
+      )}
       {creating && <NewTicketDialog onClose={() => setCreating(false)} />}
     </>
   );
