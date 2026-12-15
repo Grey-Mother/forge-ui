@@ -15,12 +15,10 @@ import type { Ticket, TicketSummary, UpdateTicket } from './types';
 
 // The orchestrator moves tickets on its own, so the board asks again every few seconds.
 const POLL_MS = 5000;
-
 const LIST_KEY = ['tickets'] as const;
 
 /** Every hook that changes a ticket carries this key, so the polls can tell one is in flight. */
 const TICKET_MUTATION = ['tickets', 'change'] as const;
-
 const NO_POLL = false;
 const isAny = (count: number): boolean => count > 0;
 const isLast = (count: number): boolean => count === 1;

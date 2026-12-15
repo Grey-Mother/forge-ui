@@ -27,7 +27,6 @@ import { toast } from '../lib/toast';
 const CARD = 'bg-panel shadow-card rounded-[10px] px-3 pt-3 pb-2.5';
 /** How far the pointer travels before a press becomes a drag, so a click still opens the card. */
 const DRAG_DISTANCE_PX = 6;
-
 const isEnter = (e: ReactKeyboardEvent): boolean => e.key === 'Enter';
 
 /** Whether any card is being dragged, by pointer or keyboard. */
@@ -299,6 +298,7 @@ function useDragPreview(byId: ById, base: Board.ColumnMap) {
     const id: string = String(dragged.id);
     setActiveId(id);
   };
+
   const active: TicketSummary | undefined = activeId ? byId.get(activeId) : undefined;
   const columns: Board.ColumnMap = preview ?? base;
 
@@ -335,7 +335,6 @@ function useBoardDrag(tickets: TicketSummary[], shown: TicketSummary[]) {
 }
 
 const NO_COLUMN: string = 'no column';
-
 const nameOf = (id: Dnd.UniqueIdentifier): string => Board.columnNamed(String(id)) ?? NO_COLUMN;
 
 /** Where a drag is, for a screen reader: read from what it is over now, not from the last render. */
@@ -505,7 +504,6 @@ export function Component() {
   const filtered = shown.length !== onBoard.length;
   const count = (id: string) => onBoard.filter((t) => Board.columnOf(t) === id).length;
   const done = count('done');
-
   const { merge, confirmMerge, cancelMerge, ...board } = useBoardDrag(tickets, shown);
 
   return (

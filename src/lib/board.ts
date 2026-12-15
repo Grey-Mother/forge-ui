@@ -43,7 +43,6 @@ export const columnNamed = (id: string): string | undefined =>
   COLUMNS.find((c) => c.id === id)?.name;
 
 export const columnName = (id: ColumnId): string => columnNamed(id) ?? id;
-
 export const isColumnId = (id: string): id is ColumnId => COLUMNS.some((c) => c.id === id);
 
 // NOTE: only what forge can really do moves a ticket.
@@ -62,7 +61,6 @@ export interface Move {
 type Movable = Pick<TicketSummary, 'station' | 'status' | 'gate' | 'risk'>;
 
 const isBacklog = (t: Movable): boolean => t.station === 'intake' && t.status === 'ready';
-
 const isR0 = (t: Movable): boolean => t.risk?.level === 'R0';
 
 type AtGate = Movable & { gate: OpenGate };

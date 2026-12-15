@@ -8,16 +8,12 @@ import { Dialog } from './Dialog';
 
 /** The longest risk reason forge's contract takes. One of only spaces counts as none. */
 const REASON_MAX: number = 500;
-
 const isTooLong = (reason?: string): boolean => (reason?.trim().length ?? 0) > REASON_MAX;
-
 const isTicketType = (value?: string): value is TicketType => TICKET_TYPES.some((t) => t === value);
 const isPriority = (value?: string): value is Priority => PRIORITIES.some((p) => p === value);
 const isRiskLevel = (value?: string): value is RiskLevel => RISK_LEVELS.some((r) => r === value);
-
 const TITLE_MAX: number = 300;
 const TAG_MAX: number = 100;
-
 const isRepository = (name: string): boolean => /^[\w.-]+\/[\w.-]+$/.test(name);
 const isTagTooLong = (tag: string): boolean => tag.length > TAG_MAX;
 
@@ -93,6 +89,7 @@ export function toCreateTicket(form: Record<string, string>): CreateTicket | str
   const tooLong: string | undefined = isTooLong(form.reason)
     ? `The risk reason can be at most ${REASON_MAX} characters.`
     : undefined;
+
   const problem: string | undefined = wordsProblem(text) ?? listsProblem(text) ?? tooLong;
   if (problem) return problem;
   const { title, description, repositories, dod, tags } = text;
@@ -123,7 +120,6 @@ function statusOf(event: Event): string {
 }
 
 const isBacklog = (t: Pick<Ticket, 'status'>): boolean => t.status === BACKLOG;
-
 const LABEL = 'label mb-1 block';
 const NOT_SET: string = 'not set';
 const NEW_TYPE: string = 'triage (default)';
@@ -150,7 +146,7 @@ function AboutFields({ defaults }: { defaults: Defaults }) {
         <input
           name="title"
           defaultValue={defaults?.title}
-          maxLength={300}
+          maxLength={TITLE_MAX}
           autoFocus
           autoComplete="off"
           className="field w-full"
@@ -226,6 +222,7 @@ function TypeChoice({ defaults }: { defaults: Defaults }) {
   const options: readonly TicketType[] = defaults
     ? TICKET_TYPES
     : TICKET_TYPES.filter((t) => !isTriage(t));
+
   const blank: string | undefined = defaults ? undefined : NEW_TYPE;
 
   return <Choice name="type" label="Type" options={options} value={defaults?.type} blank={blank} />;

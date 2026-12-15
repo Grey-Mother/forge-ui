@@ -106,11 +106,8 @@ function Description({ text }: { text: string }) {
 }
 
 const isEdit = (dialog?: TicketDialog): boolean => dialog === 'edit';
-
 const isCancel = (dialog?: TicketDialog): boolean => dialog === 'cancel';
-
 const isMerge = (dialog?: TicketDialog): boolean => dialog === 'merge';
-
 const ITEM = 'hover:bg-panel2 rounded-md px-2.5 py-1.5 text-left text-[13px] whitespace-nowrap';
 
 /** Cancelling the ticket in forge; the dialog closes once forge has answered. */
@@ -348,6 +345,7 @@ function PullLink({ pull }: { pull: PullRequest }) {
   // NOTE: the url is agent output, so only an http(s) one becomes a link.
   if (!openable(pull.url))
     return <span className="font-mono text-[12px] [overflow-wrap:anywhere]">{name}</span>;
+
   return (
     <a
       href={pull.url}
