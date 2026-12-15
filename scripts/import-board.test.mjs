@@ -49,6 +49,12 @@ describe('mapTicket', () => {
     });
   });
 
+  it("ranks a ticket by the board's order, or newest first without one", () => {
+    expect(mapTicket(ticket({ order: 3.5 }), options).ticket.rank).toBe(3.5);
+    expect(mapTicket(ticket(), options).ticket.rank).toBe(-1000);
+    expect(mapTicket(ticket({ createdAt: undefined }), options).ticket.rank).toBe(-NOW);
+  });
+
   it('fills in what forge requires when the board has nothing', () => {
     const { ticket: t } = mapTicket(ticket({ desc: ' ', who: '', part: '', prio: '' }), options);
     expect(t).toMatchObject({

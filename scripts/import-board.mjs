@@ -196,6 +196,8 @@ export function mapTicket(ticket, { number, now, prefix = 'GM', uuid = randomUUI
       station,
       auto_approve: false,
       config_version: 1,
+      // The board's own order where it has one; otherwise forge's default, newest on top.
+      rank: Number.isFinite(ticket.order) ? ticket.order : -created,
       created,
       modified,
     },
