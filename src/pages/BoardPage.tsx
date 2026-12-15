@@ -134,6 +134,8 @@ const collision: Dnd.CollisionDetection = (args) => {
   return over;
 };
 
+const IDLE_HINT: string = 'Drag a card to start it, approve it, or reorder its column.';
+
 const NOT_FOUND: number = -1;
 
 const isFound = (index: number): boolean => index !== NOT_FOUND;
@@ -486,14 +488,9 @@ export function Component() {
             </div>
           </div>
           {/* NOTE: always in the page, so a screen reader hears the hint when a drag fills it. */}
-          <p
-            role="status"
-            className={cx(
-              'border-line text-muted border-b px-3.5 py-2 text-[13px]',
-              !active && 'sr-only',
-            )}
-          >
-            {active && Board.moveHint(active)}
+          <p role="status" className="border-line text-muted border-b px-3.5 py-2 text-[13px]">
+            {/* NOTE: always shown, so picking up a card does not shift the columns under the pointer. */}
+            {active ? Board.moveHint(active) : IDLE_HINT}
           </p>
           <Dnd.DndContext
             {...dnd}

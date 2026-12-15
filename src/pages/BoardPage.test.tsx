@@ -107,15 +107,17 @@ it('opens a ticket from its card, by click or Enter', async () => {
 it('says where a ticket can go when it is picked up with the keyboard', async () => {
   const user = userEvent.setup();
   renderBoard();
-  const hint = await screen.findByText('', { selector: 'p[role="status"]' });
-  expect(hint).toBeEmptyDOMElement();
+  const hint = await screen.findByText(
+    'Drag a card to start it, approve it, or reorder its column.',
+    { selector: 'p[role="status"]' },
+  );
   (await column('Build')).getByRole('button', { name: /Warm workers/ }).focus();
   await user.keyboard(' ');
   expect(hint).toHaveTextContent(
     'GM-003 can only be reordered in its column: forge moves it on when its agent finishes.',
   );
   await user.keyboard('{Escape}');
-  expect(hint).toBeEmptyDOMElement();
+  expect(hint).toHaveTextContent('Drag a card to start it, approve it, or reorder its column.');
 
   (await column('Backlog')).getByRole('button', { name: /Dark theme/ }).focus();
   await user.keyboard(' ');
