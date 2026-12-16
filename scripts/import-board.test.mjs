@@ -11,7 +11,8 @@ import {
 
 const NOW = 1_800_000_000_000;
 let n = 0;
-const options = { number: 7, now: NOW, uuid: () => `id-${++n}` };
+const PIPELINE = { version: 1, config: 'sha', briefs: { work: "Do the ticket's work" } };
+const options = { number: 7, now: NOW, pipeline: PIPELINE, uuid: () => `id-${++n}` };
 const PLAN = `## Repos
 [example/api](https://github.com/example/api)
 
@@ -52,7 +53,7 @@ describe('mapTicket', () => {
       priority: 'high',
       risk_level: null,
       auto_approve: false,
-      config_version: 1,
+      pipeline: PIPELINE,
       created: 1000,
       modified: 2000,
     });
@@ -256,7 +257,9 @@ describe('mapBoard and toSql', () => {
   });
 
   it('replaces earlier imports of its keys in one transaction and moves the key sequence past them', () => {
-    const sql = toSql(mapBoard([ticket({ title: "It's done", col: 'review' })], { now: NOW }));
+    const sql = toSql(
+      mapBoard([ticket({ title: "It's done", col: 'review' })], { now: NOW, pipeline: PIPELINE }),
+    );
     const lines = sql.split('\n');
     expect(lines.slice(0, 4)).toEqual([
       'BEGIN;',
@@ -270,6 +273,9 @@ describe('mapBoard and toSql', () => {
     expect(lines.at(-2)).toContain('(SELECT last_value FROM tickets_key_seq), 1));');
     expect(sql).toContain("'It''s done'");
     expect(sql).toContain("ARRAY['forge-backend']::text[]");
+    expect(sql).toContain(
+      `'{"version":1,"config":"sha","briefs":{"work":"Do the ticket''s work"}}'::jsonb`,
+    );
     expect(lines.filter((l) => l.startsWith('INSERT INTO stations'))).toHaveLength(2);
     expect(lines.filter((l) => l.startsWith('INSERT INTO gates'))).toHaveLength(1);
   });

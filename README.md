@@ -57,7 +57,7 @@ All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new U
 
 ## Importing a board
 
-`pnpm import:board` writes tickets, runs and gates straight into forge's Postgres through `docker exec`, in one transaction. It is for a local forge only.
+`pnpm import:board` writes tickets, runs and gates straight into forge's Postgres through `docker exec`, in one transaction. It is for a local forge only, newer than 1.2.0 (it writes the board order, `rank`), and forge must be running: each ticket gets a copy of forge's pipeline (`GET /v1/pipeline`), as a ticket made in forge does.
 
 - It reads `src/seed/board.local.json` (an export of a Grey Mother board, **gitignored**) or, when that is missing, the invented `src/seed/demo.json`.
 - The board's designs become artifacts of type `design`. A link forge already has is left as it is.
@@ -65,7 +65,7 @@ All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new U
 - **Mind a forge with a real GitHub App key.** The imported pull requests are the board's real ones: approving an imported review ticket merges the real pull request, and cancelling one closes it. Import only into a forge whose GitHub key is fake, or don't approve or cancel imported review tickets.
 - Run it again at any time: it first deletes what it imported before (`origin = 'import'` and a key it writes again, or that key zero-padded as the earlier script wrote it, `GM-007` for `GM-7`). Tickets created in forge are left alone, unless a client created one with `origin = 'import'` and one of those keys. A ticket dropped from the board since the last import stays in forge: delete it yourself. It never moves the key sequence back.
 - `pnpm import:board --dry-run` prints the SQL instead.
-- Env: `FORGE_PG_CONTAINER` (`postgres`), `FORGE_PG_USER` (`postgres`), `FORGE_PG_DB` (`forge`), `TICKET_KEY_PREFIX` (`GM`).
+- Env: `FORGE_PG_CONTAINER` (`postgres`), `FORGE_PG_USER` (`postgres`), `FORGE_PG_DB` (`forge`), `FORGE_API_URL` (`http://localhost:4500`, the forge on that database), `TICKET_KEY_PREFIX` (`GM`).
 
 Imported runs have no agent behind them. Forge's run timeout treats them like any other: a run left `requested` or `running` is failed and retried, and the ticket ends up waiting for a person.
 
