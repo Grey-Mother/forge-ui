@@ -3,6 +3,14 @@ server {
   listen 8080;
   root /usr/share/nginx/html;
   index index.html;
+  client_max_body_size 10m; # forge's own limit; nginx's default is 1m
+
+  # For the pod's probes. It does not ask forge: a forge outage must not restart the UI.
+  location = /health {
+    access_log off;
+    default_type text/plain;
+    return 200 "ok\n";
+  }
 
   # The app shell must never be cached; hashed assets can be cached forever.
   location = /index.html { add_header Cache-Control "no-store"; }
@@ -10,6 +18,7 @@ server {
 
   # The browser calls /api on this origin, so forge needs no CORS. The trailing slash drops /api.
   location /api/ {
+    proxy_connect_timeout 5s; # say soon that forge is gone, not after 60 s
     proxy_pass ${FORGE_API_URL}/;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     # Above GITHUB_WRITE_TIMEOUT_MS (120 s, src/api/index.ts), so the browser gives up before nginx.

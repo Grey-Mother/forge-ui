@@ -4,6 +4,7 @@ coverage
 *.tsbuildinfo
 .DS_Store
 .env
+.devstack
 .env.*
 !.env.example
 npm-cache

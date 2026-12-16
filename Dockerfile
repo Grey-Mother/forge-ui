@@ -8,8 +8,10 @@ COPY . .
 RUN pnpm build
 
 FROM nginxinc/nginx-unprivileged:1.29-alpine
-# Where nginx sends /api. Set it to forge's address when you run the container.
-ENV FORGE_API_URL=http://forge:4500
+# Where nginx sends /api. The default is forge's Service in the Grey-Mother chart.
+ENV FORGE_API_URL=http://forge:3000
+# Not "auto": that starts a worker per CPU of the node, whatever the pod's limits are.
+RUN sed -i 's/^worker_processes .*/worker_processes 2;/' /etc/nginx/nginx.conf
 COPY docker/default.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build --chown=nginx:nginx /app/dist /usr/share/nginx/html
 EXPOSE 8080
