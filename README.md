@@ -133,46 +133,76 @@ kubectl -n grey-mother port-forward service/forge-ui 8080   # http://localhost:8
 
 The settings you are most likely to change. All of them, with their defaults, are in [chart/forge-ui/values.yaml](chart/forge-ui/values.yaml).
 
-| Value                                                     | Default                | What it sets                                                                      |
-| --------------------------------------------------------- | ---------------------- | --------------------------------------------------------------------------------- |
-| `forgeApi.url`                                            | none, required         | Forge's address, such as `http://forge:3000`. A slash at the end is dropped.      |
-| `image.tag`                                               | the chart's version    | The image to run. Chart `1.2.3` runs `tags:1.2.3`.                                |
-| `fullnameOverride`                                        | `<release>-forge-ui`   | The name of the Deployment and the Service.                                       |
-| `replicaCount`                                            | `1`                    | The UI stores nothing, so every replica answers every request.                    |
-| `ingress.enabled`, `ingress.host`                         | off                    | An Ingress for the whole UI on that host. See below before you turn it on.        |
-| `ingress.className`, `ingress.annotations`, `ingress.tls` | none                   | The ingress class, the controller's annotations and the TLS entries.              |
-| `shutdown.delaySeconds`, `shutdown.timeoutSeconds`        | `5`, `30`              | How long a stopping pod keeps serving, then how long open requests get to finish. |
-| `service.port`                                            | `8080`                 | The Service's port.                                                               |
-| `resources`                                               | 25m CPU, 32Mi to 128Mi | The container's requests and limits.                                              |
+| Value                                                     | Default                | What it sets                                                                                                              |
+| --------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `forgeApi.url`                                            | none, required         | Forge's address, such as `http://forge:3000`. Slashes at the end are dropped.                                             |
+| `image.tag`                                               | the chart's version    | The image to run. Chart `1.2.3` runs `tags:1.2.3`.                                                                        |
+| `fullnameOverride`                                        | `<release>-forge-ui`   | The name of the Deployment and the Service.                                                                               |
+| `replicaCount`                                            | `1`                    | The UI stores nothing, so every replica answers every request.                                                            |
+| `ingress.enabled`, `ingress.host`                         | off                    | An Ingress for the whole UI on that host. Read [Opening the UI with the Ingress](#opening-the-ui-with-the-ingress) first. |
+| `ingress.className`, `ingress.annotations`, `ingress.tls` | none                   | The ingress class, the controller's annotations and the TLS entries.                                                      |
+| `shutdown.delaySeconds`, `shutdown.timeoutSeconds`        | `5`, `130`             | How long a stopping pod keeps serving, then how long open requests get to finish.                                         |
+| `service.port`                                            | `8080`                 | The Service's port.                                                                                                       |
+| `resources`                                               | 25m CPU, 32Mi to 128Mi | The container's requests and limits.                                                                                      |
 
 ### How the chart runs the image
 
 The image is nginx serving the static build. It sends `/api/` to `FORGE_API_URL` and every other unknown path to `index.html`.
 
-| What             | Value                                                                                                                                                                    |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Image            | `ghcr.io/grey-mother/forge-ui/tags:<version>`, for amd64 and arm64                                                                                                       |
-| Port             | 8080                                                                                                                                                                     |
-| Setting          | `FORGE_API_URL`, forge's address with no slash at the end, from `forgeApi.url`. The image's own default is `http://forge:3000`, forge's Service in the Grey-Mother chart |
-| Probes           | `GET /health`, for liveness and readiness. It does not ask forge, so a forge outage does not restart the UI                                                              |
-| User             | 101, not root, with no capabilities and no Kubernetes API token                                                                                                          |
-| Read-only root   | With an `emptyDir` at `/tmp` and one at `/etc/nginx/conf.d`                                                                                                              |
-| Stopping         | The pod keeps serving for `shutdown.delaySeconds`, then nginx finishes the open requests and exits                                                                       |
-| forge's firewall | Forge's `networkPolicy.ui` must match the pod's labels: `app.kubernetes.io/name: forge-ui`                                                                               |
+| What             | Value                                                                                                                                                                                                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Image            | `ghcr.io/grey-mother/forge-ui/tags:<version>`, for amd64 and arm64                                                                                                                                                                                                                         |
+| Port             | 8080                                                                                                                                                                                                                                                                                       |
+| Setting          | `FORGE_API_URL`, forge's address with no slash at the end, from `forgeApi.url`. The image's own default is `http://forge:3000`, forge's Service in the Grey-Mother chart                                                                                                                   |
+| Probes           | `GET /health`, for liveness and readiness. It does not ask forge, so a forge outage does not restart the UI                                                                                                                                                                                |
+| User             | 101, not root, with no capabilities and no Kubernetes API token                                                                                                                                                                                                                            |
+| Read-only root   | With an `emptyDir` at `/tmp` and one at `/etc/nginx/conf.d`                                                                                                                                                                                                                                |
+| Stopping         | The pod keeps serving for `shutdown.delaySeconds`. Then nginx takes no new requests, finishes the open ones and exits; after `shutdown.timeoutSeconds` it is killed. The default is the 130 seconds nginx itself waits for forge, so a rollout does not cut off an approve that is merging |
+| forge's firewall | Forge's `networkPolicy.ui` must match the pod's labels: `app.kubernetes.io/name: forge-ui`                                                                                                                                                                                                 |
 
 - **Keep `/etc/nginx/conf.d` writable.** nginx's config is written there at startup. With a read-only root and no `emptyDir` there, the container exits with "can't create /etc/nginx/conf.d/default.conf".
 - **Forge's name must resolve when nginx starts**, or the container exits and Kubernetes starts it again. After that nginx keeps the address, so point it at a Service, not at a pod.
-- **Put a sign-in in front.** Forge trusts `X-User-Id`, and the UI passes on all of forge's API: whoever reaches the UI can act as anyone. The chart's Ingress is off by default for that reason, and adds no sign-in of its own: give it one through `ingress.annotations`, such as ingress-nginx's `auth-url` and `auth-signin` with oauth2-proxy.
-- **An Ingress has its own limits.** ingress-nginx refuses bodies over 1 MB and waits 60 seconds for an answer; the UI takes 10 MB, and an approve that merges can take 120 seconds:
+- **Put a sign-in in front.** Forge trusts `X-User-Id`, and the UI passes on all of forge's API: whoever reaches the UI can act as anyone. The chart adds no sign-in, and its Ingress is off by default for that reason.
 
-  ```sh
-  helm upgrade forge-ui oci://ghcr.io/grey-mother/charts/forge-ui --namespace grey-mother --reset-then-reuse-values \
-    --set ingress.enabled=true --set ingress.host=forge.example.com --set ingress.className=nginx \
-    --set-string 'ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size=10m' \
-    --set-string 'ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-read-timeout=130'
-  ```
+### Opening the UI with the Ingress
 
-**When you add a `${VARIABLE}` to `docker/default.conf.template`, set it in `chart/forge-ui/templates/deployment.yaml` in the same pull request.** CI checks this (`chart:lint`). It also checks that the pod runs the image as the devstack's `ui` service does, which is what the integration tests test: the same port, a read-only root and the same writable directories. Change one and you change the other.
+`ingress.enabled` routes the whole host to the UI. The ingress controller that serves it must do four things. The chart only sets TLS; the others are settings of your controller, which most take as annotations (`ingress.annotations`):
+
+| What                            | Why                                                                            |
+| ------------------------------- | ------------------------------------------------------------------------------ |
+| Ask for a sign-in on every path | Whoever reaches the UI can act as anyone                                       |
+| TLS, `ingress.tls`              | The sign-in's cookie goes over this host                                       |
+| Take request bodies up to 10 MB | Forge's own limit; many controllers stop at 1 MB                               |
+| Wait 130 seconds for an answer  | An approve that merges can take 120 seconds; many controllers give up after 60 |
+
+For example, with ingress-nginx and [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/). oauth2-proxy runs on its own and serves `/oauth2` on the same host through an Ingress of its own, and the TLS Secret exists or cert-manager makes it:
+
+```yaml
+# ingress-values.yaml
+ingress:
+  enabled: true
+  host: forge.example.com
+  className: nginx
+  tls:
+    - hosts: [forge.example.com]
+      secretName: forge-ui-tls
+  annotations:
+    nginx.ingress.kubernetes.io/auth-url: 'https://$host/oauth2/auth'
+    nginx.ingress.kubernetes.io/auth-signin: 'https://$host/oauth2/start?rd=$escaped_request_uri'
+    nginx.ingress.kubernetes.io/proxy-body-size: 10m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '130'
+```
+
+```sh
+helm upgrade forge-ui oci://ghcr.io/grey-mother/charts/forge-ui --namespace grey-mother \
+  --reset-then-reuse-values -f ingress-values.yaml
+```
+
+Then check it from outside: without a session, `curl -i https://forge.example.com/api/health` must answer with the sign-in's redirect or a `401`, not with forge's health.
+
+**ingress-nginx is retired.** Kubernetes [stopped maintaining it in March 2026](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/), so it gets no security fixes, and here it would hold the sign-in. The example uses it because many clusters still run it. On a new cluster use a controller that is maintained and set the same four things its way: the chart passes `ingress.annotations` and `ingress.className` on as they are.
+
+**When you add a `${VARIABLE}` to `docker/default.conf.template`, set it in `chart/forge-ui/templates/deployment.yaml` in the same pull request.** CI checks this (`chart:lint`). It also checks that the pod runs the image as the devstack's `ui` service does, which is what the integration tests test: the same port, a read-only root and the same writable directories. Change one and you change the other. And it checks that `shutdown.timeoutSeconds` is not under nginx's `proxy_read_timeout`.
 
 A release publishes the chart with the release's version, next to the image with the same version as its tag: chart `1.2.3` runs image `tags:1.2.3` unless you set `image.tag`.
 

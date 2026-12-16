@@ -49,11 +49,13 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
-Forge's address as nginx reads it: without the slash at the end, because the nginx config adds
-its own. Refused when it is not one http(s) address, since nginx would not start with it.
+Forge's address as nginx reads it: without any slash at the end, because the nginx config adds
+its own, and with two forge would get paths that start with "//". Refused when it is not one
+http(s) address, since nginx would not start with it.
 */}}
 {{- define "forge-ui.forgeApiUrl" -}}
-{{- $url := required "forgeApi.url is required: forge's address as seen from the release's namespace, for example http://forge:3000. Forge is a prerequisite; this chart does not install it" .Values.forgeApi.url | toString | trimSuffix "/" }}
+{{- $given := required "forgeApi.url is required: forge's address as seen from the release's namespace, for example http://forge:3000. Forge is a prerequisite; this chart does not install it" .Values.forgeApi.url | toString }}
+{{- $url := regexReplaceAll "/+$" $given "" }}
 {{- if not (regexMatch "^https?://[^/\\s;]+[^\\s;]*$" $url) }}
 {{- fail (printf "forgeApi.url must be one http:// or https:// address, such as http://forge:3000, got: %s" $url) }}
 {{- end }}

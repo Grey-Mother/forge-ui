@@ -105,11 +105,26 @@ jobs:
             fi
           done
           exit $missing
-      - name: Passes forge's address to nginx without the slash at the end
+      - name: Passes forge's address to nginx without a slash at the end
         run: |
-          helm template forge-ui chart/forge-ui --set forgeApi.url=http://forge:3000/ > rendered.yaml
-          if ! grep -q 'name: FORGE_API_URL, value: "http://forge:3000" }' rendered.yaml; then
-            echo "::error::forgeApi.url=http://forge:3000/ must reach nginx as http://forge:3000: its config adds the slash."
+          for given in http://forge:3000/ http://forge:3000//; do
+            helm template forge-ui chart/forge-ui --set "forgeApi.url=$given" > rendered.yaml
+            if ! grep -q 'name: FORGE_API_URL, value: "http://forge:3000" }' rendered.yaml; then
+              echo "::error::forgeApi.url=$given must reach nginx as http://forge:3000: its config adds the slash."
+              exit 1
+            fi
+          done
+      # nginx waits that long for forge's answer to one request (an approve that merges can take
+      # 120 seconds). A pod killed sooner cuts off a request forge may still finish.
+      - name: A stopping pod gets at least nginx's longest wait to finish its requests
+        run: |
+          helm template forge-ui chart/forge-ui --set forgeApi.url=http://forge:3000 \
+            --show-only templates/deployment.yaml > deployment.yaml
+          wait=$(grep -oE 'proxy_read_timeout [0-9]+s;' docker/default.conf.template | grep -oE '[0-9]+')
+          grace=$(grep -oE 'terminationGracePeriodSeconds: [0-9]+' deployment.yaml | grep -oE '[0-9]+')
+          delay=$(grep -oE 'command: \[sleep, "[0-9]+"\]' deployment.yaml | grep -oE '[0-9]+')
+          if [ -z "$wait" ] || [ -z "$grace" ] || [ -z "$delay" ] || [ $((grace - delay)) -lt "$wait" ]; then
+            echo "::error::nginx waits '$wait' s for forge (docker/default.conf.template), but a stopping pod is killed after '$grace' s, '$delay' of them the delay before nginx is told. Raise shutdown.timeoutSeconds to at least nginx's wait."
             exit 1
           fi
       # The integration tests run the image as the ui service of the devstack: on that port, with
