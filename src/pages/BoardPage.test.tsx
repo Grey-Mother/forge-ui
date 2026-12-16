@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
@@ -69,10 +69,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function renderBoard() {
+function renderBoard(url = '/') {
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[url]}>
         <ToastProbe />
         <Suspense fallback="loading">
           <Routes>
@@ -128,19 +128,87 @@ it('says where a ticket can go when it is picked up with the keyboard', async ()
   expect(hint).toHaveTextContent('Drop GM-001 on Plan to start it, or reorder it in its column.');
 });
 
+it('switches to the pipeline view, which lists the same tickets by station', async () => {
+  const user = userEvent.setup();
+  renderBoard();
+  await column('Build');
+  await user.click(screen.getByRole('button', { name: 'Pipeline' }));
+  const table = within(screen.getByRole('region', { name: 'All tickets by station' }));
+  expect(table.getByText('Warm workers')).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Build' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Board' }));
+  expect(await column('Build')).toBeTruthy();
+});
+
 it('hides closed tickets until asked', async () => {
   const user = userEvent.setup();
   renderBoard();
   await column('Plan');
   expect(screen.queryByText('Old idea')).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '1 closed' }));
+  await user.click(screen.getByRole('button', { name: /Filter/ }));
+  await user.click(screen.getByRole('checkbox', { name: /Show 1 closed/ }));
   expect((await column('Plan')).getByText('Old idea')).toBeInTheDocument();
+});
+
+it('shows only active tickets, and filters by owner from the filter menu', async () => {
+  const user = userEvent.setup();
+  renderBoard();
+  await column('Backlog');
+  await user.click(screen.getByRole('button', { name: 'Active' }));
+  expect((await column('Backlog')).queryByText('Dark theme')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'All' }));
+  expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /Filter/ }));
+  const owner = within(screen.getByRole('group', { name: 'owner' }));
+  await user.click(owner.getByRole('button', { name: /jonas/ }));
+  expect(screen.getByText('Retry webhooks')).toBeInTheDocument();
+  expect(screen.queryByText('Warm workers')).not.toBeInTheDocument();
+  // A second owner adds to the first.
+  await user.click(owner.getByRole('button', { name: /maya/ }));
+  expect(screen.getByText('Warm workers')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Remove the owner filter maya' }));
+  await user.click(screen.getByRole('button', { name: 'Remove the owner filter jonas' }));
+  expect(screen.queryByRole('button', { name: /Remove the owner filter/ })).not.toBeInTheDocument();
+});
+
+it('keeps both of two filters picked before the first one shows', async () => {
+  renderBoard();
+  await column('Plan');
+  fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+  const owner = within(screen.getByRole('group', { name: 'owner' }));
+  const jonas = owner.getByRole('button', { name: /jonas/ });
+  const maya = owner.getByRole('button', { name: /maya/ });
+  act(() => {
+    jonas.click();
+    maya.click();
+  });
+  expect(await screen.findByRole('button', { name: /owner filter jonas/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /owner filter maya/ })).toBeInTheDocument();
+});
+
+it('keeps the filter when V switches the view', async () => {
+  const user = userEvent.setup();
+  renderBoard('/?user=jonas');
+  expect((await column('Plan')).getByText('Retry webhooks')).toBeInTheDocument();
+  await user.keyboard('v');
+  const rows = within(await screen.findByRole('region', { name: 'All tickets by station' }));
+  expect(rows.getByText('Retry webhooks')).toBeInTheDocument();
+  expect(rows.queryByText('Dark theme')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Remove the owner filter jonas' })).toBeInTheDocument();
+});
+
+it('offers a way out when nothing matches', async () => {
+  const user = userEvent.setup();
+  renderBoard('/?q=nothing-like-it&user=jonas');
+  await user.click(await screen.findByRole('button', { name: 'Show all tickets' }));
+  expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
+  expect(screen.getByRole('searchbox', { name: 'Search the board' })).toHaveValue('');
 });
 
 it('filters by search text', async () => {
   const user = userEvent.setup();
   renderBoard();
-  await user.type(await screen.findByRole('searchbox', { name: 'Search tickets' }), 'webhook');
+  await user.type(await screen.findByRole('searchbox', { name: 'Search the board' }), 'webhook');
   expect(screen.getByText('Retry webhooks')).toBeInTheDocument();
   expect(screen.queryByText('Dark theme')).not.toBeInTheDocument();
   expect((await column('Review')).getByText('Nothing matches the filter')).toBeInTheDocument();
@@ -168,20 +236,38 @@ it('checks a new ticket against the contract before it is sent', () => {
     risk: { level: 'R1', reason: 'small' },
   });
   expect(toCreateTicket({ ...form, status: 'ready' })).toMatchObject({ status: 'ready' });
-  expect(toCreateTicket({ ...form, title: ' ' })).toBe('Give the ticket a title.');
-  expect(toCreateTicket({ ...form, repositories: 'not a repo' })).toMatch(/owner\/name/);
-  expect(toCreateTicket({ ...form, dod: '' })).toBe('Add at least one done criterion.');
+  expect(toCreateTicket({ ...form, title: ' ' })).toEqual({
+    problems: { title: 'Give the ticket a title.' },
+  });
+  expect(toCreateTicket({ ...form, repositories: 'not a repo' })).toMatchObject({
+    problems: { repositories: expect.stringMatching(/owner\/name/) },
+  });
+  expect(toCreateTicket({ ...form, title: '', dod: '' })).toEqual({
+    problems: { title: 'Give the ticket a title.', dod: 'Add at least one done criterion.' },
+  });
 });
 
 it('says what is missing instead of sending a bad ticket', async () => {
   const user = userEvent.setup();
+  setPref('me', 'maya');
   renderBoard();
   await user.click(await screen.findByRole('button', { name: /New ticket/ }));
   await user.click(await screen.findByRole('button', { name: 'Start now' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('Give the ticket a title.');
-  await user.type(screen.getByRole('textbox', { name: 'Title' }), 'T');
+  // Every missing field says so under itself, and the first one takes the focus.
+  const title = screen.getByRole('textbox', { name: 'Title' });
+  expect(title).toHaveAttribute('aria-invalid', 'true');
+  expect(title).toHaveAccessibleDescription('Give the ticket a title.');
+  expect(title).toHaveFocus();
+  expect(screen.getByRole('textbox', { name: /Done when/ })).toHaveAccessibleDescription(
+    'Add at least one done criterion.',
+  );
+  await user.type(title, 'T');
+  expect(title).not.toHaveAttribute('aria-invalid');
+  expect(screen.queryByText('Give the ticket a title.')).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('Describe what to build.');
+  expect(screen.getByRole('textbox', { name: /Description/ })).toHaveAccessibleDescription(
+    'Describe what to build.',
+  );
 });
 
 it.each([
@@ -219,6 +305,34 @@ it.each([
     status,
   });
   await waitFor(() => expect(toastText()).toBe(said));
+});
+
+it("asks who you are in the dialog, and shows forge's refusal there", async () => {
+  const user = userEvent.setup();
+  setPref('me', '');
+  renderBoard();
+  await user.click(await screen.findByRole('button', { name: /New ticket/ }));
+  const dialog = within(screen.getByRole('dialog', { name: 'New ticket' }));
+  await user.type(dialog.getByRole('textbox', { name: 'Title' }), 'T');
+  await user.type(dialog.getByRole('textbox', { name: /Description/ }), 'D');
+  await user.type(dialog.getByRole('textbox', { name: /Repositories/ }), 'example/api');
+  await user.type(dialog.getByRole('textbox', { name: /Done when/ }), 'one');
+  await user.click(dialog.getByRole('button', { name: 'Save to backlog' }));
+  const name = dialog.getByRole('textbox', { name: /Your name/ });
+  expect(name).toHaveAccessibleDescription(/Say who you are/);
+  expect(name).toHaveFocus();
+
+  vi.mocked(fetch).mockImplementation(() =>
+    Promise.resolve(
+      new Response(JSON.stringify({ description: 'No such repository' }), { status: 400 }),
+    ),
+  );
+  await user.type(name, 'Maya');
+  await user.click(dialog.getByRole('button', { name: 'Save to backlog' }));
+  await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('No such repository'));
+  expect(dialog.getByRole('textbox', { name: 'Title' })).toHaveValue('T');
+  const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'POST');
+  expect(post?.[1]?.headers).toMatchObject({ 'X-User-Id': 'maya' });
 });
 
 it('keeps cards lean: a cue only for what needs attention, and no station track', async () => {

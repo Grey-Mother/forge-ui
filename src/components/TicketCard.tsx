@@ -1,17 +1,27 @@
 import type { TicketSummary } from '../api/types';
 import { isClosed, isWaiting } from '../lib/board';
-import { ago } from '../lib/format';
-import { Avatar, PriorityTag, RiskBadge, StatusBadge, Tag } from './ui';
+import { ago, cx } from '../lib/format';
+import { NeedsPerson } from './GateDialog';
+import { Avatar, PrChip, PriorityTag, RiskBadge, StatusBadge, StatusIcon, Tag } from './ui';
+
+interface CardProps {
+  ticket: TicketSummary;
+  onDecide?: (ticket: TicketSummary) => void;
+}
 
 function CardTop({ ticket }: { ticket: TicketSummary }) {
+  const [tag, ...more] = ticket.tags;
   return (
-    <div className="flex items-center gap-2">
-      <span className="shrink-0 font-mono text-[11px] font-medium whitespace-nowrap">
+    <div className="@container flex items-center gap-2">
+      <span className="shrink-0 font-mono text-micro font-semibold whitespace-nowrap">
         {ticket.key}
       </span>
-      {ticket.tags.slice(0, 2).map((tag) => (
-        <Tag key={tag} name={tag} />
-      ))}
+      {tag && <Tag name={tag} />}
+      {more.length > 0 && (
+        <span className="label shrink-0" title={more.join(', ')}>
+          +{more.length}
+        </span>
+      )}
       <span className="ml-auto flex shrink-0 items-center gap-2">
         <PriorityTag prio={ticket.priority} />
         {ticket.risk && <RiskBadge risk={ticket.risk} />}
@@ -20,43 +30,61 @@ function CardTop({ ticket }: { ticket: TicketSummary }) {
   );
 }
 
-function CardFoot({ ticket }: { ticket: TicketSummary }) {
+/** What the ticket needs: its gate's decision, its status, or nothing but when it changed. */
+function CardCue({ ticket, onDecide }: CardProps) {
+  if (ticket.gate && onDecide)
+    return <NeedsPerson kind={ticket.gate.kind} onDecide={() => onDecide(ticket)} />;
   // NOTE: where a ticket is shows in its column; only what needs attention gets a cue.
-  const cue: boolean = isWaiting(ticket) || isClosed(ticket);
+  if (isWaiting(ticket) || isClosed(ticket)) return <StatusBadge status={ticket.status} />;
+  return (
+    <time
+      dateTime={ticket.modified}
+      className="text-soft shrink-0 font-mono text-micro whitespace-nowrap"
+    >
+      {ago(ticket.modified)}
+    </time>
+  );
+}
+
+function CardFoot({ ticket, onDecide }: CardProps) {
   return (
     <div className="border-line mt-2.5 flex items-center justify-between gap-2 border-t pt-2">
-      <span className="text-muted flex min-w-0 items-center gap-1.5 text-[12.5px]">
+      <span className="text-muted flex min-w-0 items-center gap-1.5 text-caption">
         <Avatar name={ticket.user_id} />
         <span className="truncate">{ticket.user_id}</span>
       </span>
-      {cue ? (
-        <StatusBadge status={ticket.status} />
-      ) : (
-        <time
-          dateTime={ticket.modified}
-          className="text-soft shrink-0 font-mono text-[11px] whitespace-nowrap"
-        >
-          {ago(ticket.modified)}
-        </time>
-      )}
+      <CardCue ticket={ticket} onDecide={onDecide} />
     </div>
   );
 }
 
-/** The card's content. The board wraps it in a sortable element that opens the ticket. */
-export function TicketCard({ ticket }: { ticket: TicketSummary }) {
+/**
+ * The card's content. The board wraps it in a sortable element that opens the ticket; with
+ * `onDecide`, its "needs a person" opens the gate's decision.
+ */
+export function TicketCard({ ticket, onDecide }: CardProps) {
   return (
     <>
       <CardTop ticket={ticket} />
-      <h3 className="mt-1.5 text-sm leading-snug font-medium [overflow-wrap:anywhere]">
-        {ticket.title}
+      <h3 className="mt-2 flex items-start gap-2 text-subtitle leading-snug font-semibold [overflow-wrap:anywhere]">
+        <span className="mt-[3px] flex">
+          <StatusIcon status={ticket.status} />
+        </span>
+        <span className={cx(ticket.status === 'done' && 'text-muted')}>{ticket.title}</span>
       </h3>
       {ticket.description !== ticket.title && (
-        <p className="text-muted mt-0.5 line-clamp-2 text-[13px] leading-normal [overflow-wrap:anywhere]">
+        <p className="text-muted mt-0.5 line-clamp-2 pl-[22px] text-body leading-normal [overflow-wrap:anywhere]">
           {ticket.description}
         </p>
       )}
-      <CardFoot ticket={ticket} />
+      {!!ticket.pull_requests?.length && (
+        <div className="mt-2 flex flex-wrap gap-1.5 pl-[22px]">
+          {ticket.pull_requests.slice(0, 3).map((pr) => (
+            <PrChip key={pr.url} pr={pr} />
+          ))}
+        </div>
+      )}
+      <CardFoot ticket={ticket} onDecide={onDecide} />
     </>
   );
 }

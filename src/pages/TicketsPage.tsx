@@ -28,7 +28,7 @@ export function Component() {
     (t) =>
       (!status || t.status === status) &&
       (!station || t.station === station) &&
-      matchesFilter(t, { q, tag, user }),
+      matchesFilter(t, { q, tag: tag ? [tag] : [], user: user ? [user] : [] }),
   );
 
   return (
@@ -119,11 +119,11 @@ export function Component() {
               <tbody>
                 {rows.map((t) => (
                   <tr key={t.id} className="hover:bg-panel2/60 [&:last-child>td]:border-b-0">
-                    <td className="td font-mono text-[11px] font-medium whitespace-nowrap">
+                    <td className="td font-mono text-micro font-semibold whitespace-nowrap">
                       {t.key}
                     </td>
                     <td className="td w-[34%] max-w-0">
-                      <Link to={`/tickets/${t.id}`} className="block truncate font-medium">
+                      <Link to={`/tickets/${t.id}`} className="block truncate font-semibold">
                         {t.title}
                       </Link>
                     </td>
@@ -135,12 +135,12 @@ export function Component() {
                       </span>
                     </td>
                     <td className="td">
-                      <span className="text-muted flex items-center gap-1.5 text-[12.5px]">
+                      <span className="text-muted flex items-center gap-1.5 text-caption">
                         <Avatar name={t.user_id} size={20} />
                         {t.user_id}
                       </span>
                     </td>
-                    <td className="td text-[12.5px]">{STATION_LABEL[t.station]}</td>
+                    <td className="td text-caption">{STATION_LABEL[t.station]}</td>
                     <td className="td">
                       <StatusBadge status={t.status} />
                     </td>

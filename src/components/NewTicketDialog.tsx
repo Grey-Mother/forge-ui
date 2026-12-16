@@ -1,9 +1,12 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import type { FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { useCreateTicket } from '../api/queries';
 import type { CreateTicket, Priority, RiskLevel, Ticket, TicketType } from '../api/types';
 import { PRIORITIES, RISK_LEVELS, TICKET_TYPES } from '../api/types';
+import { nudge } from '../lib/nudge';
+import { getPref, setPref, toUserId, usePref } from '../lib/prefs';
 import { toast } from '../lib/toast';
+import { Field, invalidIf, isInvalid, useProblems, type Invalid, type Problems } from './Field';
 import { Dialog } from './Dialog';
 
 /** The longest risk reason forge's contract takes. One of only spaces counts as none. */
@@ -50,22 +53,26 @@ function textOf(form: Record<string, string>): TicketText {
   return text;
 }
 
-/** What is wrong with the title or the description, or nothing. */
-function wordsProblem({ title, description }: TicketText): string | undefined {
-  if (!title) return 'Give the ticket a title.';
-  if (title.length > TITLE_MAX) return `The title can be at most ${TITLE_MAX} characters.`;
-  if (!description) return 'Describe what to build.';
-  return undefined;
-}
+/** What is wrong with the title and the description. */
+const wordsProblems = ({ title, description }: TicketText): Problems => ({
+  ...(!title && { title: 'Give the ticket a title.' }),
+  ...(title.length > TITLE_MAX && {
+    title: `The title can be at most ${TITLE_MAX} characters.`,
+  }),
+  ...(!description && { description: 'Describe what to build.' }),
+});
 
-/** What is wrong with the repositories, the done criteria or the tags, or nothing. */
-function listsProblem({ repositories, dod, tags }: TicketText): string | undefined {
-  if (!repositories.length) return 'Name at least one repository, as owner/name.';
+/** What is wrong with the repositories, the done criteria and the tags. */
+function listsProblems({ repositories, dod, tags }: TicketText): Problems {
   const bad: string | undefined = repositories.find((r) => !isRepository(r));
-  if (bad) return `"${bad}" is not a repository name. Write it as owner/name.`;
-  if (!dod.length) return 'Add at least one done criterion.';
-  if (tags.some(isTagTooLong)) return `A tag can be at most ${TAG_MAX} characters.`;
-  return undefined;
+  const problems: Problems = {
+    ...(!repositories.length && { repositories: 'Name at least one repository, as owner/name.' }),
+    ...(bad && { repositories: `"${bad}" is not a repository name. Write it as owner/name.` }),
+    ...(!dod.length && { dod: 'Add at least one done criterion.' }),
+    ...(tags.some(isTagTooLong) && { tags: `A tag can be at most ${TAG_MAX} characters.` }),
+  };
+
+  return problems;
 }
 
 type Choices = Pick<CreateTicket, 'type' | 'priority' | 'risk' | 'status'>;
@@ -84,14 +91,17 @@ function choicesOf(form: Record<string, string>): Choices {
 }
 
 /** The form's text as the body of POST /v1/tickets, or what is wrong with it. */
-export function toCreateTicket(form: Record<string, string>): CreateTicket | string {
+export function toCreateTicket(form: Record<string, string>): CreateTicket | Invalid {
   const text: TicketText = textOf(form);
-  const tooLong: string | undefined = isTooLong(form.reason)
-    ? `The risk reason can be at most ${REASON_MAX} characters.`
-    : undefined;
+  const invalid: Invalid | undefined = invalidIf({
+    ...wordsProblems(text),
+    ...listsProblems(text),
+    ...(isTooLong(form.reason) && {
+      reason: `The risk reason can be at most ${REASON_MAX} characters.`,
+    }),
+  });
 
-  const problem: string | undefined = wordsProblem(text) ?? listsProblem(text) ?? tooLong;
-  if (problem) return problem;
+  if (invalid) return invalid;
   const { title, description, repositories, dod, tags } = text;
   const ticket: CreateTicket = {
     title,
@@ -120,167 +130,124 @@ function statusOf(event: Event): string {
 }
 
 const isBacklog = (t: Pick<Ticket, 'status'>): boolean => t.status === BACKLOG;
-const LABEL = 'label mb-1 block';
-const NOT_SET: string = 'not set';
-const NEW_TYPE: string = 'triage (default)';
 
 type Defaults = Record<string, string> | undefined;
 
-const isTriage = (type: TicketType): boolean => type === 'triage';
-const blankFor = (value?: string): string | undefined => (value ? undefined : NOT_SET);
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label>
-      <span className={LABEL}>{label}</span>
-      {children}
-    </label>
-  );
-}
-
-/** The ticket's title and description. */
-function AboutFields({ defaults }: { defaults: Defaults }) {
+/** The ticket's text: title, description, repositories, tags and done criteria. */
+function TextFields({ defaults, problems }: { defaults: Defaults; problems: Problems }) {
   return (
     <>
-      <Field label="Title">
-        <input
-          name="title"
-          defaultValue={defaults?.title}
-          maxLength={TITLE_MAX}
-          autoFocus
-          autoComplete="off"
-          className="field w-full"
-        />
+      <Field name="title" label="Title" problems={problems}>
+        {(props) => (
+          <input
+            {...props}
+            defaultValue={defaults?.title}
+            maxLength={TITLE_MAX}
+            required
+            autoFocus
+            autoComplete="off"
+            className="field w-full"
+          />
+        )}
       </Field>
-      <Field label="Description (Markdown)">
-        <textarea
-          name="description"
-          rows={5}
-          defaultValue={defaults?.description}
-          className="field w-full resize-y"
-        />
+      <Field name="description" label="Description (Markdown)" problems={problems}>
+        {(props) => (
+          <textarea
+            {...props}
+            rows={5}
+            required
+            defaultValue={defaults?.description}
+            className="field w-full resize-y"
+          />
+        )}
+      </Field>
+      <div className="grid gap-3.5 sm:grid-cols-2">
+        <Field name="repositories" label="Repositories, one per line" problems={problems}>
+          {(props) => (
+            <textarea
+              {...props}
+              defaultValue={defaults?.repositories}
+              rows={2}
+              required
+              placeholder="owner/name"
+              spellCheck={false}
+              className="field text-body w-full resize-y font-mono"
+            />
+          )}
+        </Field>
+        <Field name="tags" label="Tags, comma separated" problems={problems}>
+          {(props) => (
+            <textarea
+              {...props}
+              defaultValue={defaults?.tags}
+              rows={2}
+              spellCheck={false}
+              className="field text-body w-full resize-y font-mono"
+            />
+          )}
+        </Field>
+      </div>
+      <Field name="dod" label="Done when, one criterion per line" problems={problems}>
+        {(props) => (
+          <textarea
+            {...props}
+            rows={3}
+            required
+            defaultValue={defaults?.dod}
+            className="field w-full resize-y"
+          />
+        )}
       </Field>
     </>
-  );
-}
-
-/** The ticket's repositories and tags. */
-function ListFields({ defaults }: { defaults: Defaults }) {
-  return (
-    <div className="grid gap-3.5 sm:grid-cols-2">
-      <Field label="Repositories, one per line">
-        <textarea
-          name="repositories"
-          defaultValue={defaults?.repositories}
-          rows={2}
-          placeholder="owner/name"
-          spellCheck={false}
-          className="field w-full resize-y font-mono text-[13px]"
-        />
-      </Field>
-      <Field label="Tags, comma separated">
-        <textarea
-          name="tags"
-          defaultValue={defaults?.tags}
-          rows={2}
-          spellCheck={false}
-          className="field w-full resize-y font-mono text-[13px]"
-        />
-      </Field>
-    </div>
-  );
-}
-
-/** A select of `options`, with an empty first option labelled `blank` when there is one. */
-function Choice({
-  name,
-  label,
-  options,
-  value = '',
-  blank,
-}: {
-  name: string;
-  label: string;
-  options: readonly string[];
-  value?: string;
-  blank?: string;
-}) {
-  return (
-    <Field label={label}>
-      <select name={name} defaultValue={value} className="field w-full">
-        {blank && <option value="">{blank}</option>}
-        {options.map((option) => (
-          <option key={option}>{option}</option>
-        ))}
-      </select>
-    </Field>
-  );
-}
-
-/** A new ticket leaves its type to forge, which makes it triage; an edit picks one of all four. */
-function TypeChoice({ defaults }: { defaults: Defaults }) {
-  const options: readonly TicketType[] = defaults
-    ? TICKET_TYPES
-    : TICKET_TYPES.filter((t) => !isTriage(t));
-
-  const blank: string | undefined = defaults ? undefined : NEW_TYPE;
-
-  return <Choice name="type" label="Type" options={options} value={defaults?.type} blank={blank} />;
-}
-
-function ReasonField({ editing }: { editing: boolean }) {
-  const label: string = editing
-    ? 'Why this risk level (needed to lower it)'
-    : 'Why this risk level (optional)';
-
-  return (
-    <Field label={label}>
-      <input name="reason" maxLength={REASON_MAX} autoComplete="off" className="field w-full" />
-    </Field>
   );
 }
 
 /** The ticket's choices: type, priority, and risk with its reason. */
-function ChoiceFields({ defaults }: { defaults: Defaults }) {
-  const priority: string | undefined = defaults?.priority;
-  const risk: string | undefined = defaults?.risk;
+function ChoiceFields({ defaults, problems }: { defaults: Defaults; problems: Problems }) {
   return (
     <>
       <div className="grid gap-3.5 sm:grid-cols-3">
-        <TypeChoice defaults={defaults} />
-        <Choice
-          name="priority"
-          label="Priority"
-          options={PRIORITIES}
-          value={priority}
-          blank={blankFor(priority)}
-        />
-        <Choice
-          name="risk"
-          label="Risk"
-          options={RISK_LEVELS}
-          value={risk}
-          blank={blankFor(risk)}
-        />
+        <Field name="type" label="Type" problems={problems}>
+          {(props) => (
+            <select {...props} defaultValue={defaults?.type ?? ''} className="field w-full">
+              {!defaults && <option value="">triage (default)</option>}
+              {TICKET_TYPES.filter((t) => defaults || t !== 'triage').map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field name="priority" label="Priority" problems={problems}>
+          {(props) => (
+            <select {...props} defaultValue={defaults?.priority ?? ''} className="field w-full">
+              {!defaults?.priority && <option value="">not set</option>}
+              {PRIORITIES.map((p) => (
+                <option key={p}>{p}</option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field name="risk" label="Risk" problems={problems}>
+          {(props) => (
+            <select {...props} defaultValue={defaults?.risk ?? ''} className="field w-full">
+              {!defaults?.risk && <option value="">not set</option>}
+              {RISK_LEVELS.map((r) => (
+                <option key={r}>{r}</option>
+              ))}
+            </select>
+          )}
+        </Field>
       </div>
-      <ReasonField editing={!!defaults} />
-    </>
-  );
-}
-
-/** The ticket's text: title, description, repositories, tags and done criteria. */
-function TextFields({ defaults }: { defaults: Defaults }) {
-  return (
-    <>
-      <AboutFields defaults={defaults} />
-      <ListFields defaults={defaults} />
-      <Field label="Done when, one criterion per line">
-        <textarea
-          name="dod"
-          rows={3}
-          defaultValue={defaults?.dod}
-          className="field w-full resize-y"
-        />
+      <Field
+        name="reason"
+        label={
+          defaults ? 'Why this risk level (needed to lower it)' : 'Why this risk level (optional)'
+        }
+        problems={problems}
+      >
+        {(props) => (
+          <input {...props} maxLength={REASON_MAX} autoComplete="off" className="field w-full" />
+        )}
       </Field>
     </>
   );
@@ -288,13 +255,20 @@ function TextFields({ defaults }: { defaults: Defaults }) {
 
 /**
  * The fields of a ticket form. Without `defaults` it is a new ticket; with them, an edit, where
- * forge can change a type, a priority or a risk but not take one away.
+ * forge can change a type, a priority or a risk but not take one away. Each field's problem shows
+ * under it.
  */
-export function TicketFields({ defaults }: { defaults?: Record<string, string> }) {
+export function TicketFields({
+  defaults,
+  problems,
+}: {
+  defaults?: Record<string, string>;
+  problems: Problems;
+}) {
   return (
     <>
-      <TextFields defaults={defaults} />
-      <ChoiceFields defaults={defaults} />
+      <TextFields defaults={defaults} problems={problems} />
+      <ChoiceFields defaults={defaults} problems={problems} />
     </>
   );
 }
@@ -302,9 +276,6 @@ export function TicketFields({ defaults }: { defaults?: Record<string, string> }
 const isText = (value: FormDataEntryValue): value is string => typeof value === 'string';
 const isTextEntry = (entry: [string, FormDataEntryValue]): entry is [string, string] =>
   isText(entry[1]);
-
-/** What is wrong with a form, where a body would otherwise be. */
-export const isProblem = (body: unknown): body is string => typeof body === 'string';
 
 /** A form's text fields by name; FormData can also hold files, which these forms never have. */
 export function textFieldsOf(form: HTMLFormElement): Record<string, string> {
@@ -323,22 +294,30 @@ function createdText(ticket: Ticket): string {
   return said;
 }
 
-/** Creating a ticket: what is wrong with the form shows as `error`; forge's refusal is a toast. */
+/** Creating a ticket: what is wrong with each field, or forge's refusal as the form's problem. */
 function useCreateSubmit(onClose: () => void) {
   const create = useCreateTicket();
   const navigate = useNavigate();
-  const [error, setError] = useState('');
+  const { problems, setProblems, onInput } = useProblems();
+
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fields: Record<string, string> = textFieldsOf(e.currentTarget);
     const form: Record<string, string> = { ...fields, status: statusOf(e.nativeEvent) };
-    const body: CreateTicket | string = toCreateTicket(form);
-    if (isProblem(body)) {
-      setError(body);
+    const body: CreateTicket | Invalid = toCreateTicket(form);
+    const me: string = getPref('me') || toUserId(fields.me ?? '');
+    if (isInvalid(body) || !me) {
+      const wrong: Problems = {
+        ...(!me && { me: 'Say who you are, so forge knows whose ticket it is.' }),
+        ...(isInvalid(body) && body.problems),
+      };
+      setProblems(wrong);
+      nudge(e.currentTarget, wrong);
       return;
     }
 
-    setError('');
+    setPref('me', me);
+    setProblems({});
     create.mutate(body, {
       onSuccess: (ticket) => {
         const said: string = createdText(ticket);
@@ -346,10 +325,11 @@ function useCreateSubmit(onClose: () => void) {
         onClose();
         void navigate(`/tickets/${ticket.id}`);
       },
+      onError: (refusal: Error) => setProblems({ form: refusal.message }),
     });
   };
 
-  return { error, submit, pending: create.isPending };
+  return { problems, onInput, submit, pending: create.isPending };
 }
 
 function NewTicketButtons({
@@ -357,13 +337,13 @@ function NewTicketButtons({
   pending,
   onClose,
 }: {
-  error: string;
+  error?: string;
   pending: boolean;
   onClose: () => void;
 }) {
   return (
     <div className="border-line flex items-center gap-2 border-t px-4 py-3">
-      <p role="alert" className="text-bad mr-auto text-[13px]">
+      <p role="alert" className="text-bad text-body mr-auto">
         {error}
       </p>
       <button type="button" className="btn" onClick={onClose}>
@@ -386,19 +366,34 @@ function NewTicketButtons({
 }
 
 export function NewTicketDialog({ onClose }: { onClose: () => void }) {
-  const { error, submit, pending } = useCreateSubmit(onClose);
+  const { problems, onInput, submit, pending } = useCreateSubmit(onClose);
+  const me = usePref('me');
   return (
     <Dialog title="New ticket" onClose={onClose}>
-      <form onSubmit={submit} noValidate className="flex min-h-0 flex-col">
+      <form onSubmit={submit} onInput={onInput} noValidate className="flex min-h-0 flex-col">
         <div className="grid gap-3.5 overflow-y-auto p-4">
-          <p className="border-human/40 bg-human/8 rounded-lg border px-3 py-2 text-[13px]">
+          <p className="border-human/40 bg-human/8 rounded-lg border px-3 py-2 text-body">
             Start now starts the real pipeline: forge requests a plan run at once (a build run for
             R0), and agents work on the repositories you name. Save to backlog keeps the ticket at
             intake until someone moves it to Plan.
           </p>
-          <TicketFields />
+          {!me && (
+            <Field name="me" label="Your name, kept in this browser" problems={problems}>
+              {(props) => (
+                <input
+                  {...props}
+                  required
+                  maxLength={100}
+                  autoComplete="username"
+                  spellCheck={false}
+                  className="field w-full"
+                />
+              )}
+            </Field>
+          )}
+          <TicketFields problems={problems} />
         </div>
-        <NewTicketButtons error={error} pending={pending} onClose={onClose} />
+        <NewTicketButtons error={problems.form} pending={pending} onClose={onClose} />
       </form>
     </Dialog>
   );

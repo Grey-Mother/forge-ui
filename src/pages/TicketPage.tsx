@@ -1,17 +1,18 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
+import { STATIONS } from '../api/types';
 import type { PullRequest, Station, Ticket } from '../api/types';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
 import { Dialog } from '../components/Dialog';
 import { EditTicketDialog } from '../components/EditTicketDialog';
+import { GateDialog, NeedsPerson } from '../components/GateDialog';
 import { Markdown } from '../components/Markdown';
-import { STEP_COLOR, StationTrack } from '../components/StationTrack';
+import { PipelineFlow } from '../components/PipelineFlow';
 import { Avatar, PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
 import { openable } from '../lib/artifacts';
 import { columnName, isSettled, mergesOnMove, moveOf, type Move } from '../lib/board';
 import { ago, cx } from '../lib/format';
-import { STATION_LABEL } from '../lib/pipeline';
 import { toast } from '../lib/toast';
 
 const date = (iso: string) => new Date(iso).toLocaleString();
@@ -42,35 +43,6 @@ function Folded<T>({ items, render }: { items: T[]; render: (item: T, i: number)
         </details>
       )}
     </>
-  );
-}
-
-function Runs({ ticket, station }: { ticket: Ticket; station: Station }) {
-  const runs = ticket.stations.filter((r) => r.name === station);
-  const agentless = station === 'intake' || station === 'deploy';
-  return (
-    <div className="border-line border-t px-4 py-3">
-      <h3 className="label mb-2">{STATION_LABEL[station]} runs</h3>
-      {runs.length ? (
-        <ul className="grid gap-1.5">
-          {runs.map((run) => (
-            <li key={run.id} className="flex flex-wrap items-baseline gap-x-3 text-[13px]">
-              <span className="tabular-nums">Attempt {run.attempt}</span>
-              <span
-                className="inline-flex items-center gap-1.5 font-mono text-[12px]"
-                style={{ color: STEP_COLOR[run.status] }}
-              >
-                <i className="size-1.5 rounded-full bg-current" />
-                {run.status}
-              </span>
-              <span className="label ml-auto [overflow-wrap:anywhere]">{run.id}</span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-soft text-[13px]">{agentless ? 'No agent runs here.' : 'No runs.'}</p>
-      )}
-    </div>
   );
 }
 
@@ -108,7 +80,9 @@ function Description({ text }: { text: string }) {
 const isEdit = (dialog?: TicketDialog): boolean => dialog === 'edit';
 const isCancel = (dialog?: TicketDialog): boolean => dialog === 'cancel';
 const isMerge = (dialog?: TicketDialog): boolean => dialog === 'merge';
-const ITEM = 'hover:bg-panel2 rounded-md px-2.5 py-1.5 text-left text-[13px] whitespace-nowrap';
+
+const ITEM =
+  'hover:bg-panel2 flex h-9 items-center rounded-md px-2.5 text-left text-body whitespace-nowrap';
 
 /** Cancelling the ticket in forge; the dialog closes once forge has answered. */
 function useCancel(ticket: Ticket, onClose: () => void) {
@@ -125,7 +99,7 @@ function useCancel(ticket: Ticket, onClose: () => void) {
 /** What forge does on a cancel, said before it is sent: it cannot be taken back. */
 function CancelText() {
   return (
-    <div className="grid gap-2 p-4 text-[13.5px]">
+    <div className="grid gap-2 p-4 text-body">
       <p>Cancelling stops the ticket for good. Forge then:</p>
       <ul className="text-muted grid list-disc gap-1 pl-5">
         <li>ends the open run as failed,</li>
@@ -236,7 +210,7 @@ function TicketMenuItems({
   );
 }
 
-const DELETE_ITEM = 'rounded-md px-2.5 py-1.5 text-left text-[13px] whitespace-nowrap';
+const DELETE_ITEM = 'rounded-md px-2.5 py-1.5 text-left text-body whitespace-nowrap';
 
 /** Deleting the ticket in forge, then going back to the board. */
 function useDeleteAndLeave(ticket: Ticket) {
@@ -325,7 +299,7 @@ function Actions({ ticket }: { ticket: Ticket }) {
             •••
           </span>
         </summary>
-        <div className="bg-panel shadow-lift absolute right-0 z-10 mt-1.5 grid min-w-44 rounded-lg p-1">
+        <div className="bg-panel absolute right-0 z-10 mt-1.5 grid min-w-44 rounded-xl p-[5px] [box-shadow:var(--shadow-card),var(--shadow-lift-lg)]">
           <TicketMenuItems ticket={ticket} move={move} busy={busy} onPick={pick} onMove={onMove} />
           <DeleteItem ticket={ticket} armed={armed} onArm={() => setArmed(true)} />
         </div>
@@ -344,14 +318,14 @@ function PullLink({ pull }: { pull: PullRequest }) {
   const name: string = `${pull.repo}#${pull.number}`;
   // NOTE: the url is agent output, so only an http(s) one becomes a link.
   if (!openable(pull.url))
-    return <span className="font-mono text-[12px] [overflow-wrap:anywhere]">{name}</span>;
+    return <span className="font-mono text-caption [overflow-wrap:anywhere]">{name}</span>;
 
   return (
     <a
       href={pull.url}
       target="_blank"
       rel="noopener noreferrer"
-      className="font-mono text-[12px] underline-offset-2 [overflow-wrap:anywhere] hover:underline"
+      className="font-mono text-caption underline-offset-2 [overflow-wrap:anywhere] hover:underline"
     >
       {name}
     </a>
@@ -367,7 +341,7 @@ function PullRequests({ ticket }: { ticket: Ticket }) {
       <h2 className={PANEL_TITLE}>pull requests · {pulls.length}</h2>
       <ul className="grid gap-1.5 px-4 py-3">
         {pulls.map((pull) => (
-          <li key={pull.url} className="text-[12.5px]">
+          <li key={pull.url} className="text-caption">
             <PullLink pull={pull} />
             {pull.merged && <span className="text-ok ml-2">merged</span>}
             {pull.merge_error && (
@@ -384,7 +358,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[84px_minmax(0,1fr)] items-baseline gap-2">
       <dt className="label">{label}</dt>
-      <dd className="min-w-0 text-[12.5px] [overflow-wrap:anywhere]">{children}</dd>
+      <dd className="min-w-0 text-caption [overflow-wrap:anywhere]">{children}</dd>
     </div>
   );
 }
@@ -392,10 +366,13 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 export function Component() {
   const { id = '' } = useParams();
   const ticket = useTicket(id);
-  // Follows the ticket as forge moves it, until you pick a station yourself.
-  const [picked, setPicked] = useState<Station>();
-  const station = picked ?? ticket.station;
-  const move: Move | undefined = moveOf(ticket);
+  // Follows the ticket as forge moves it, until a station is picked here or in a link (?station=).
+  const [params, setParams] = useSearchParams();
+  const picked = STATIONS.find((s) => s === params.get('station'));
+  const station: Station = picked ?? ticket.station;
+  const pick = (s: Station) => setParams({ station: s }, { replace: true });
+  const [deciding, setDeciding] = useState(false);
+  const decide = () => setDeciding(true);
 
   return (
     <div className="grid gap-4 px-6 pt-6 pb-10">
@@ -404,16 +381,20 @@ export function Component() {
           <Link to="/tickets" className="hover:text-ink">
             Tickets
           </Link>{' '}
-          / <span className="text-ink font-medium">{ticket.key}</span>
+          / <span className="text-ink font-semibold">{ticket.key}</span>
         </nav>
-        <h1 className="text-[22px] leading-tight font-medium tracking-tight text-balance">
-          {ticket.title}
-        </h1>
+        <h1 className="text-display font-bold text-balance">{ticket.title}</h1>
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
-          <span className="bg-panel2 rounded-full px-2.5 py-1">
-            <StatusBadge status={ticket.status} />
-          </span>
-          <span className="text-muted flex items-center gap-1.5 text-[12.5px]">
+          {ticket.gate ? (
+            <span className="bg-human/8 rounded-full px-2.5 py-1">
+              <NeedsPerson kind={ticket.gate.kind} onDecide={decide} />
+            </span>
+          ) : (
+            <span className="bg-panel2 rounded-full px-2.5 py-1">
+              <StatusBadge status={ticket.status} />
+            </span>
+          )}
+          <span className="text-muted flex items-center gap-1.5 text-caption">
             <Avatar name={ticket.user_id} size={18} />
             {ticket.user_id}
           </span>
@@ -429,23 +410,27 @@ export function Component() {
         </div>
       </header>
 
-      <section aria-label="Pipeline" className="panel">
-        <div className="@container px-2 py-3">
-          <StationTrack ticket={ticket} selected={station} onSelect={setPicked} />
-        </div>
-        <Runs ticket={ticket} station={station} />
-        {ticket.status === 'waiting' && (
-          <p className="border-line text-human border-t px-4 py-2.5 text-[13px]">
-            Needs a person
-            {move && (
-              <span className="text-muted">
-                {' '}
-                · to {move.does}, choose Move to {columnName(move.to)} in the ••• menu
-              </span>
-            )}
-          </p>
-        )}
-      </section>
+      <PipelineFlow
+        ticket={ticket}
+        selected={station}
+        onSelect={pick}
+        onDecide={decide}
+        footer={
+          ticket.gate && (
+            <div className="border-line bg-human/5 flex flex-wrap items-center gap-3 border-t px-5 py-2.5">
+              <p className="text-body mr-auto">
+                {ticket.gate.kind === 'plan_approval'
+                  ? 'The plan is waiting for your approval.'
+                  : 'The code is waiting for your review.'}
+              </p>
+              <button type="button" className="btn btn-pri" onClick={decide}>
+                Decide
+              </button>
+            </div>
+          )
+        }
+      />
+      {deciding && <GateDialog ticket={ticket} onClose={() => setDeciding(false)} />}
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
         <Description text={ticket.description} />
@@ -453,7 +438,7 @@ export function Component() {
         <div className="grid gap-4">
           <section aria-label="Done when" className="panel">
             <h2 className={PANEL_TITLE}>done when · {ticket.dod.length}</h2>
-            <div className="px-4 py-3 text-[13px]">
+            <div className="px-4 py-3 text-body">
               <Folded
                 items={ticket.dod}
                 render={(item, i) => (
@@ -479,7 +464,7 @@ export function Component() {
                       href={`https://github.com/${repo}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="font-mono text-[12px] underline-offset-2 [overflow-wrap:anywhere] hover:underline"
+                      className="font-mono text-caption underline-offset-2 [overflow-wrap:anywhere] hover:underline"
                     >
                       {repo}
                     </a>
@@ -506,7 +491,7 @@ export function Component() {
 
           <details className="border-line rounded-xl border border-dashed">
             <summary className={SUMMARY}>coming with forge</summary>
-            <ul className="border-line grid gap-1.5 border-t border-dashed px-4 py-3 text-[12.5px]">
+            <ul className="border-line grid gap-1.5 border-t border-dashed px-4 py-3 text-caption">
               {COMING.map(([what, when]) => (
                 <li key={what} className="flex justify-between gap-3">
                   <span className="text-muted">{what}</span>

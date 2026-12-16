@@ -4,14 +4,15 @@ The web UI of Forge (Grey Mother), a software factory: tickets go in, agents pla
 
 The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API serves, and stores nothing of its own.
 
-- **Board**: Backlog, Plan, Build, Review and Done. A ticket's column comes from its station and status in forge. Filter by owner, tag or text. Dragging a ticket does only what forge can really do:
+- **Board**: Backlog, Plan, Build, Review and Done. A ticket's column comes from its station and status in forge. Dragging a ticket does only what forge can really do:
   - Backlog → Plan starts it (Build for an `R0` ticket).
   - Plan → Build approves its open `plan_approval` gate.
   - Review → Done approves its open `code_review` gate, which merges, so it asks first. After an approve the UI reads the ticket again: it says "moved" only when the ticket got there, and otherwise gives GitHub's merge error or says forge is still merging.
   - Inside a column it sets the ticket's `rank`, the order everyone sees.
   - Every other column is no drop target, and a hint says why when a drag starts. When forge refuses (a stale move is a `409`) the ticket goes back and a toast gives forge's reason.
   - By keyboard: Space picks a card up, the arrows move it, Space drops it. Or use "Move to…" in the ticket's `•••` menu.
-- **Pipeline**: the factory floor. Every ticket by station (`intake → plan → build → review → deploy`).
+  - The switch on the right (`V`) shows the same tickets as a pipeline: one row each, by station (`intake → plan → build → review → deploy`).
+  - Show all, active, waiting for a person or your own tickets, filter by any number of owners, tags, priorities and risks (`F`), and search (`/`). Both views share the filter, and it is in the URL, so a link or Back keeps it. `N` opens a new ticket.
 - **Tickets**: a filterable list, and a page per ticket with its description, done criteria, pull requests, repositories, risk and runs. Its `•••` menu edits it (lowering the risk needs a reason), moves it, cancels it behind a confirm, or deletes it. A done or cancelled ticket can only be reordered and deleted.
 - **New ticket**: "Start now" submits to forge, which starts the real pipeline at once. "Save to backlog" keeps it at intake until someone moves it to Plan.
 - **Artifacts**: references to plans, designs, data sets and links, from forge's `/v1/artifacts`. Filter by type, sort, add and delete. Designs are the artifacts of type `design`.

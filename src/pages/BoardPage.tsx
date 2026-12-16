@@ -9,19 +9,26 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import {
   useEffect,
+  useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useTicketAction, useTickets, type TicketChange } from '../api/queries';
 import type { TicketSummary } from '../api/types';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
+import { BoardToolbar, type EditFilter } from '../components/BoardToolbar';
+import { GateDialog } from '../components/GateDialog';
 import { NewTicketDialog } from '../components/NewTicketDialog';
+import { PipelineTable } from '../components/PipelineTable';
 import { TicketCard } from '../components/TicketCard';
-import { Avatar, ColumnIcon, Empty, Icon, PageHeader, Tag } from '../components/ui';
+import { ColumnIcon, Empty, Icon, PageHeader } from '../components/ui';
 import * as Board from '../lib/board';
-import { cx } from '../lib/format';
+import { cx, ticketTransition } from '../lib/format';
+import { useHighlight } from '../lib/highlight';
+import { usePref } from '../lib/prefs';
+import { useShortcut } from '../lib/shortcut';
 import { toast } from '../lib/toast';
 
 const CARD = 'bg-panel shadow-card rounded-[10px] px-3 pt-3 pb-2.5';
@@ -51,7 +58,13 @@ function keyHandler(
   return onKeyDown;
 }
 
-function SortableCard({ ticket }: { ticket: TicketSummary }) {
+function SortableCard({
+  ticket,
+  onDecide,
+}: {
+  ticket: TicketSummary;
+  onDecide: (ticket: TicketSummary) => void;
+}) {
   const navigate = useNavigate();
   const context: Dnd.DndContextDescriptor = Dnd.useDndContext();
   const dragging: boolean = isDragging(context);
@@ -61,9 +74,14 @@ function SortableCard({ ticket }: { ticket: TicketSummary }) {
   return (
     <div
       ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
+      style={{
+        transform: CSS.Translate.toString(transform),
+        transition,
+        viewTransitionName: sortable.isDragging ? undefined : ticketTransition(ticket.id),
+      }}
       {...attributes}
       {...listeners}
+      data-ticket
       role="button"
       tabIndex={0}
       aria-label={`${ticket.key} ${ticket.title}. Enter opens it, Space picks it up to move.`}
@@ -71,12 +89,12 @@ function SortableCard({ ticket }: { ticket: TicketSummary }) {
       onKeyDown={keyHandler(open, dragging, listeners)}
       className={cx(
         CARD,
-        'hover:shadow-lift animate-pop cursor-grab touch-none transition-shadow duration-300',
+        'animate-pop cursor-grab touch-none [view-transition-class:ticket] transition-[box-shadow,translate] duration-160 hover:-translate-y-[1.5px] hover:[box-shadow:var(--shadow-card),var(--shadow-lift)]',
         Board.isWaiting(ticket) && 'ring-human/50 ring-1',
         sortable.isDragging && 'opacity-30',
       )}
     >
-      <TicketCard ticket={ticket} />
+      <TicketCard ticket={ticket} onDecide={onDecide} />
     </div>
   );
 }
@@ -118,7 +136,7 @@ function Column({
       ref={setNodeRef}
       aria-label={column.name}
       className={cx(
-        'border-line flex w-[290px] shrink-0 flex-col gap-2.5 border-r p-2.5 transition-[opacity,background-color] last:border-r-0 @[1180px]:w-auto',
+        'border-line flex min-h-0 w-[290px] shrink-0 flex-col gap-2.5 border-r p-3.5 transition-[opacity,background-color] last:border-r-0 @[1180px]:w-auto',
         DROP_CLASS[drop],
       )}
       style={
@@ -129,7 +147,10 @@ function Column({
     >
       {header}
       <SortableContext id={column.id} items={ids} strategy={verticalListSortingStrategy}>
-        <div className="flex min-h-24 flex-1 flex-col gap-2.5">{children}</div>
+        {/* NOTE: the padding keeps hover lift and rings from being clipped by the scroll box. */}
+        <div className="-mx-2 -mb-3.5 flex min-h-24 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain px-2 pt-0.5 pb-3.5 [scrollbar-gutter:stable] [scrollbar-width:thin]">
+          {children}
+        </div>
       </SortableContext>
     </section>
   );
@@ -364,7 +385,7 @@ function dropStateOf(column: Board.ColumnId, active?: TicketSummary): DropState 
 function DragHint({ active }: { active?: TicketSummary }) {
   return (
     // NOTE: always shown, so a pickup does not shift the columns; only a drag's hint is announced.
-    <p className="border-line text-muted border-b px-3.5 py-2 text-[13px]">
+    <p className="border-line text-muted border-b text-body px-3.5 py-2">
       <span role="status">{active && Board.moveHint(active)}</span>
       {!active && <span aria-hidden="true">{IDLE_HINT}</span>}
     </p>
@@ -393,27 +414,65 @@ function announcementsOf(byId: ById): Dnd.Announcements {
 const isOne = (count: number): boolean => count === 1;
 const isAny = (count: number): boolean => count > 0;
 
+function WaitingLine({ waiting }: { waiting: number }) {
+  return (
+    <p className="text-human flex items-center gap-1.5 font-mono text-micro">
+      <i className="bg-human animate-breathe size-1.5 rounded-full" />
+      {waiting} {isOne(waiting) ? 'needs' : 'need'} a person
+    </p>
+  );
+}
+
 function ColumnHeader({
   column,
   shown,
   waiting,
+  onNew,
 }: {
   column: (typeof Board.COLUMNS)[number];
   /** How many cards show, or "shown/total" while a filter hides some. */
   shown: string | number;
   waiting: number;
+  /** Adds a ticket; only the backlog has it. */
+  onNew?: () => void;
 }) {
   return (
-    <header className="flex h-8 items-center gap-2 px-1.5">
-      <ColumnIcon id={column.id} color={column.color} />
-      <h2 className="text-sm font-medium">{column.name}</h2>
-      <span className="label tabular-nums">{shown}</span>
-      {isAny(waiting) && (
-        <span className="text-human font-mono text-[11px]">
-          {waiting} {isOne(waiting) ? 'needs' : 'need'} a person
-        </span>
-      )}
+    <header className="border-line -mx-3.5 -mt-3.5 mb-1 grid gap-1 border-b px-5 pt-3.5 pb-3">
+      <div className="flex h-7 items-center gap-2">
+        <ColumnIcon id={column.id} color={column.color} />
+        <h2 className="text-subtitle font-semibold">{column.name}</h2>
+        <span className="label tabular-nums">{shown}</span>
+        {onNew && (
+          <button
+            type="button"
+            aria-label="Add a ticket to the backlog"
+            title="Add a ticket"
+            onClick={onNew}
+            className="text-soft hover:text-ink hover:shadow-card ml-auto grid size-7 place-items-center rounded-lg transition-[color,box-shadow] [&_svg]:transition-transform [&_svg]:duration-160 hover:[&_svg]:rotate-90"
+          >
+            <Icon name="plus" />
+          </button>
+        )}
+      </div>
+      <p className="text-muted flex items-center gap-1.5 text-caption">
+        <Icon name="corner" size={12} className="text-soft shrink-0" />
+        <span className="truncate">{column.does}</span>
+      </p>
+      {isAny(waiting) && <WaitingLine waiting={waiting} />}
     </header>
+  );
+}
+
+function CreateCard({ onNew }: { onNew: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onNew}
+      className="border-dim text-muted hover:text-ink hover:border-muted hover:bg-panel2 group grid min-h-24 place-content-center justify-items-center gap-1 rounded-[10px] border border-dashed text-body transition-colors duration-80"
+    >
+      <Icon name="plus" className="transition-transform duration-160 group-hover:rotate-90" />
+      Create ticket
+    </button>
   );
 }
 
@@ -423,8 +482,10 @@ interface ColumnsView {
   board: BoardDrag;
   /** Whether a filter hides some cards. */
   filtered: boolean;
-  /** How many tickets a column holds, filter aside. */
-  count: (id: string) => number;
+  /** How many tickets each column holds, filter aside. */
+  counts: Record<Board.ColumnId, number>;
+  onDecide: (ticket: TicketSummary) => void;
+  onNew: () => void;
 }
 
 /** One column of the board: its header, its cards, or why it has none. */
@@ -432,30 +493,37 @@ function DragColumn({
   column,
   board,
   filtered,
-  count,
+  counts,
+  onDecide,
+  onNew,
 }: ColumnsView & { column: (typeof Board.COLUMNS)[number] }) {
   const { byId, columns, active } = board;
   const ids: string[] = columns[column.id];
-  const total: number = count(column.id);
+  const total: number = counts[column.id];
   const waiting: number = ids.filter((id) => Board.isWaiting(byId.get(id))).length;
   const shown: string | number = filtered ? `${ids.length}/${total}` : ids.length;
   const hidden: boolean = filtered && isAny(total);
   const empty: string = hidden ? 'Nothing matches the filter' : 'No tickets here';
-  const header: ReactNode = <ColumnHeader column={column} shown={shown} waiting={waiting} />;
+  const add: (() => void) | undefined = column.id === 'backlog' ? onNew : undefined;
+  const header: ReactNode = (
+    <ColumnHeader column={column} shown={shown} waiting={waiting} onNew={add} />
+  );
 
   return (
     <Column column={column} ids={ids} drop={dropStateOf(column.id, active)} header={header}>
       {ids.map((id) => {
         const ticket: TicketSummary | undefined = byId.get(id);
-        return ticket && <SortableCard key={id} ticket={ticket} />;
+        return ticket && <SortableCard key={id} ticket={ticket} onDecide={onDecide} />;
       })}
-      {!ids.length && <Empty>{empty}</Empty>}
+      {!ids.length && (hidden || !add) && <Empty>{empty}</Empty>}
+      {add && !filtered && <CreateCard onNew={add} />}
     </Column>
   );
 }
 
 /** The columns, with dragging: the drop targets, the announcements and the card under the pointer. */
-function DragColumns({ board, filtered, count }: ColumnsView) {
+function DragColumns(view: ColumnsView) {
+  const { board } = view;
   const announcements: Dnd.Announcements = announcementsOf(board.byId);
   return (
     <Dnd.DndContext
@@ -463,14 +531,19 @@ function DragColumns({ board, filtered, count }: ColumnsView) {
       collisionDetection={collision}
       accessibility={{ screenReaderInstructions: DRAG_HOW, announcements }}
     >
-      <div className="flex overflow-x-auto @[1180px]:grid @[1180px]:grid-cols-5">
+      <div className="flex min-h-0 flex-1 overflow-x-auto @[1180px]:grid @[1180px]:grid-cols-5">
         {Board.COLUMNS.map((c) => (
-          <DragColumn key={c.id} column={c} board={board} filtered={filtered} count={count} />
+          <DragColumn key={c.id} column={c} {...view} />
         ))}
       </div>
       <Dnd.DragOverlay>
         {board.active && (
-          <div className={cx(CARD, 'shadow-lift rotate-1 cursor-grabbing')}>
+          <div
+            className={cx(
+              CARD,
+              'rotate-1 cursor-grabbing [box-shadow:var(--shadow-card),var(--shadow-lift-lg)]',
+            )}
+          >
             <TicketCard ticket={board.active} />
           </div>
         )}
@@ -479,35 +552,103 @@ function DragColumns({ board, filtered, count }: ColumnsView) {
   );
 }
 
+/** What the board shows and how, kept in the URL: a view can be shared, and Back brings it back. */
+function useBoardView() {
+  const [params, setParams] = useSearchParams();
+  // NOTE: a view transition renders a change late, so a quick second one builds on this, not on params.
+  const latest = useRef(params);
+  useEffect(() => {
+    latest.current = params;
+  }, [params]);
+
+  /** `kind` is how the change animates: see data-vt in index.css. Without one it is instant. */
+  const change = (next: URLSearchParams, kind?: 'filter' | 'view') => {
+    latest.current = next;
+    if (kind) document.documentElement.dataset.vt = kind;
+    setParams(next, { replace: true, viewTransition: !!kind });
+  };
+
+  const setFilter: EditFilter = (edit) => {
+    const was: Board.TicketFilter = Board.readFilter(latest.current);
+    const next: Board.TicketFilter = edit(was);
+    // NOTE: cards glide to their new places, but not while typing: a transition per key would lag.
+    change(Board.writeFilter(latest.current, next), next.q === was.q ? 'filter' : undefined);
+  };
+
+  // NOTE: each card flies into its pipeline row and back.
+  const setPipeline = (on: boolean) => {
+    const next: URLSearchParams = new URLSearchParams(latest.current);
+    if (on) next.set('view', 'pipeline');
+    else next.delete('view');
+    change(next, 'view');
+  };
+
+  const filter: Board.TicketFilter = Board.readFilter(params);
+
+  return { filter, setFilter, pipeline: params.get('view') === 'pipeline', setPipeline };
+}
+
+/** The New ticket dialog's state: the command bar opens it from any page with ?new. */
+function useNewTicket() {
+  const [creating, setCreating] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const open = () => setCreating(true);
+  const close = () => {
+    setCreating(false);
+    if (!params.has('new')) return;
+    const rest: URLSearchParams = new URLSearchParams(params);
+    rest.delete('new');
+    setParams(rest, { replace: true });
+  };
+
+  return { creating: creating || params.has('new'), open, close };
+}
+
+/** Nothing on the board matches: say so once, with the way out. */
+function NoMatches({ onClear }: { onClear: () => void }) {
+  return (
+    <div className="animate-pop m-auto grid justify-items-center gap-3 p-8 text-center">
+      <Icon name="search" size={20} className="text-soft" />
+      <p className="text-muted">No tickets match this search and filter.</p>
+      <button type="button" className="btn btn-sm" onClick={onClear}>
+        Show all tickets
+      </button>
+    </div>
+  );
+}
+
 export function Component() {
   const tickets = useTickets();
-  const [filter, setFilter] = useState<Board.TicketFilter>({});
-  const [showClosed, setShowClosed] = useState(false);
-  const [creating, setCreating] = useState(false);
+  const me: string = usePref('me');
+  const { filter, setFilter, pipeline, setPipeline } = useBoardView();
+  const newTicket = useNewTicket();
+  // NOTE: the ticket as it was when its gate was clicked; a poll must not swap the gate under you.
+  const [deciding, setDeciding] = useState<TicketSummary>();
 
-  // N starts a new ticket, unless you are typing or a dialog is open.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== 'n' || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (document.querySelector('dialog[open]')) return;
-      if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '')) return;
-      e.preventDefault();
-      setCreating(true);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, []);
-
-  const closed = tickets.filter(Board.isClosed).length;
-  const onBoard = tickets.filter((t) => showClosed || !Board.isClosed(t));
-  const shown = onBoard.filter((t) => Board.matchesFilter(t, filter));
+  const onBoard = tickets.filter((t) => filter.closed || !Board.isClosed(t));
+  const shown = onBoard.filter(
+    (t) => Board.inScope(t, filter.scope, me) && Board.matchesFilter(t, filter),
+  );
   const filtered = shown.length !== onBoard.length;
-  const count = (id: string) => onBoard.filter((t) => Board.columnOf(t) === id).length;
-  const done = count('done');
+  const all = Board.toColumns(onBoard);
+  const counts: Record<Board.ColumnId, number> = {
+    backlog: all.backlog.length,
+    plan: all.plan.length,
+    build: all.build.length,
+    review: all.review.length,
+    done: all.done.length,
+  };
   const { merge, confirmMerge, cancelMerge, ...board } = useBoardDrag(tickets, shown);
 
+  const body = useRef<HTMLDivElement>(null);
+  useHighlight(body, filter.q);
+  useShortcut('n', newTicket.open);
+  // NOTE: switching the view unmounts the columns, so it waits for a drag to end.
+  useShortcut('v', () => !board.active && setPipeline(!pipeline));
+
   return (
-    <>
+    // NOTE: the board fits the screen under the nav; only the columns scroll.
+    <div className="flex h-[calc(100dvh-54px-1.5rem)] min-h-[480px] flex-col">
       <PageHeader
         title="Who's building"
         accent="what."
@@ -515,121 +656,54 @@ export function Component() {
       >
         <span className="label tabular-nums">
           {onBoard.length
-            ? `${done}/${onBoard.length} done · ${Math.round((done / onBoard.length) * 100)}%`
+            ? `${counts.done}/${onBoard.length} done · ${Math.round((counts.done / onBoard.length) * 100)}%`
             : 'no tickets yet · press N'}
         </span>
       </PageHeader>
-      <div className="px-6 pb-8">
-        <section aria-label="Ticket board" className="panel @container">
-          <div className="border-line flex flex-wrap items-center gap-x-3.5 gap-y-2.5 border-b px-3.5 py-3">
-            <button type="button" className="btn btn-pri" onClick={() => setCreating(true)}>
-              <Icon name="plus" />
-              New ticket
-              <kbd className="border-bg/30 text-bg/70 rounded border px-1 font-mono text-[10px]">
-                N
-              </kbd>
-            </button>
-            <label className="field flex h-9 items-center gap-2 py-0">
-              <Icon name="search" className="text-soft" />
-              <input
-                value={filter.q ?? ''}
-                onChange={(e) => setFilter({ ...filter, q: e.target.value })}
-                type="search"
-                placeholder="Search tickets"
-                aria-label="Search tickets"
-                className="placeholder:text-soft w-36 bg-transparent outline-none"
-              />
-            </label>
-            <div role="group" aria-label="Filter by owner" className="flex gap-1.5">
-              {Board.countBy(tickets, (t) => [t.user_id]).map(([user]) => {
-                const open = tickets.filter(
-                  (t) => t.user_id === user && t.status !== 'done' && !Board.isClosed(t),
-                ).length;
-                const on = filter.user === user;
-                return (
-                  <button
-                    key={user}
-                    type="button"
-                    aria-pressed={on}
-                    title={user}
-                    aria-label={`Show ${user}'s tickets, ${open} open`}
-                    onClick={() => setFilter({ ...filter, user: on ? undefined : user })}
-                    className={cx(
-                      'relative rounded-full transition-shadow',
-                      on && 'ring-ink ring-2 ring-offset-2 ring-offset-(--color-panel)',
-                    )}
-                  >
-                    <Avatar name={user} size={28} />
-                    {open > 0 && (
-                      <span className="bg-panel text-muted shadow-card absolute -top-1.5 -right-1.5 grid h-[15px] min-w-[15px] place-items-center rounded-full px-0.5 font-mono text-[9.5px]">
-                        {open}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-            <span className="bg-line h-5 w-px" />
-            <div role="group" aria-label="Filter by tag" className="flex flex-wrap gap-1.5">
-              {Board.countBy(tickets, (t) => t.tags)
-                .slice(0, 8)
-                .map(([tag]) => {
-                  const on = filter.tag === tag;
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      className="chip"
-                      aria-pressed={on}
-                      onClick={() => setFilter({ ...filter, tag: on ? undefined : tag })}
-                    >
-                      <Tag name={tag} />
-                    </button>
-                  );
-                })}
-            </div>
-            {closed > 0 && (
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={showClosed}
-                title="Cancelled, failed and rolled back tickets"
-                onClick={() => setShowClosed(!showClosed)}
-              >
-                {closed} closed
-              </button>
+      <div className="min-h-0 flex-1 px-6">
+        <section
+          aria-label="Ticket board"
+          className="stage animate-pop @container flex h-full flex-col overflow-hidden"
+        >
+          <BoardToolbar
+            tickets={tickets}
+            shown={shown.length}
+            filter={filter}
+            onFilter={setFilter}
+            me={me}
+            pipeline={pipeline}
+            onPipeline={setPipeline}
+            onNew={newTicket.open}
+            counts={counts}
+          />
+          {/* NOTE: only this part animates when the view changes; the rest of the page holds still. */}
+          <div ref={body} className="board-body flex min-h-0 flex-1 flex-col">
+            {filtered && !shown.length ? (
+              <NoMatches onClear={() => setFilter(() => Board.NO_FILTER)} />
+            ) : pipeline ? (
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <PipelineTable tickets={shown} onDecide={setDeciding} />
+              </div>
+            ) : (
+              <>
+                <DragHint active={board.active} />
+                <DragColumns
+                  board={board}
+                  filtered={filtered}
+                  counts={counts}
+                  onDecide={setDeciding}
+                  onNew={newTicket.open}
+                />
+              </>
             )}
-            <div className="ml-auto grid min-w-52 gap-1.5 max-xl:ml-0 max-xl:basis-full">
-              <div className="bg-panel2 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
-                {Board.COLUMNS.map((c) => (
-                  <span
-                    key={c.id}
-                    style={{ flex: count(c.id), background: c.color }}
-                    className="transition-[flex] duration-500"
-                  />
-                ))}
-              </div>
-              <div className="label flex flex-wrap gap-x-3.5 gap-y-1">
-                {Board.COLUMNS.map((c) => (
-                  <span key={c.id}>
-                    <i
-                      className="mr-1.5 inline-block size-2 rounded-full"
-                      style={{ background: c.color }}
-                    />
-                    {count(c.id)} {c.name.toLowerCase()}
-                  </span>
-                ))}
-              </div>
-            </div>
           </div>
-          <DragHint active={board.active} />
-          <DragColumns board={board} filtered={filtered} count={count} />
         </section>
       </div>
       {merge && (
         <ConfirmMergeDialog ticket={merge.ticket} onConfirm={confirmMerge} onClose={cancelMerge} />
       )}
-      {creating && <NewTicketDialog onClose={() => setCreating(false)} />}
-    </>
+      {newTicket.creating && <NewTicketDialog onClose={newTicket.close} />}
+      {deciding && <GateDialog ticket={deciding} onClose={() => setDeciding(undefined)} />}
+    </div>
   );
 }

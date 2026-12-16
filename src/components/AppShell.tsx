@@ -1,27 +1,27 @@
-import { Suspense } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, isRouteErrorResponse, useRouteError } from 'react-router';
 import { useTicketsQuietly } from '../api/queries';
 import { cx } from '../lib/format';
 import { setPref, usePref } from '../lib/prefs';
 import { useToast } from '../lib/toast';
+import { CommandBar } from './CommandBar';
 import { Avatar, Icon } from './ui';
 
 const NAV = [
-  { to: '/', label: 'Board', icon: 'board' },
-  { to: '/pipeline', label: 'Pipeline', icon: 'pipeline' },
-  { to: '/tickets', label: 'Tickets', icon: 'list' },
-  { to: '/artifacts', label: 'Artifacts', icon: 'artifact' },
-  { to: '/agents', label: 'Agents', icon: 'agent' },
-  { to: '/settings', label: 'Settings', icon: 'settings' },
+  { to: '/', label: 'Board' },
+  { to: '/tickets', label: 'Tickets' },
+  { to: '/artifacts', label: 'Artifacts' },
+  { to: '/agents', label: 'Agents' },
+  { to: '/settings', label: 'Settings' },
 ] as const;
 
-/** Tickets waiting for a person, shown on the Pipeline link. */
+/** Tickets waiting for a person, shown on the Board link. */
 function NeedsYou() {
   const waiting = useTicketsQuietly().filter((t) => t.status === 'waiting').length;
   if (!waiting) return null;
   return (
     <span
-      className="bg-human/15 text-human ml-auto rounded-full px-1.5 font-mono text-[10.5px]"
+      className="bg-human/15 text-human rounded-full px-1.5 font-mono text-micro"
       title={`${waiting} waiting for a person`}
     >
       {waiting}
@@ -33,25 +33,35 @@ function NeedsYou() {
 function Me() {
   const me = usePref('me');
   return (
-    <Link to="/settings" className="hover:bg-panel2 flex items-center gap-2 rounded-lg px-2 py-1.5">
+    <Link
+      to="/settings"
+      title="Who forge sees you as"
+      className="hover:bg-panel2 flex items-center gap-2 rounded-full py-0.5 pr-2.5 pl-0.5 transition-colors"
+    >
       <Avatar name={me} />
-      <span className={cx('truncate text-[13px]', me ? 'text-muted' : 'text-human')}>
+      <span className={cx('truncate text-caption max-xl:hidden', me ? 'text-muted' : 'text-human')}>
         {me || 'Who are you?'}
       </span>
     </Link>
   );
 }
 
+/** The board's round theme button: a moon in light mode, a sun in dark. */
 function ThemeToggle() {
-  const light = usePref('theme') === 'light';
+  const dark = usePref('theme') === 'dark';
   return (
     <button
       type="button"
-      onClick={() => setPref('theme', light ? 'dark' : 'light')}
-      className="btn-ghost w-full justify-start"
+      aria-pressed={dark}
+      aria-label="Dark mode"
+      title="Dark mode"
+      onClick={() => setPref('theme', dark ? 'light' : 'dark')}
+      className="btn group w-9 px-0"
     >
-      <Icon name={light ? 'moon' : 'sun'} />
-      {light ? 'Dark theme' : 'Light theme'}
+      <Icon
+        name={dark ? 'sun' : 'moon'}
+        className="text-muted group-hover:text-ink transition-transform duration-240 group-hover:-rotate-20"
+      />
     </button>
   );
 }
@@ -62,7 +72,7 @@ function Toaster() {
     <div
       role="status"
       className={cx(
-        'bg-ink text-bg fixed bottom-5 left-1/2 z-50 max-w-[min(520px,92vw)] -translate-x-1/2 rounded-lg px-3 py-2 text-[13px] shadow-lg',
+        'bg-ink text-bg fixed bottom-5 left-1/2 z-50 max-w-[min(520px,92vw)] -translate-x-1/2 rounded-lg px-3 py-2 text-body shadow-lg',
         !message && 'hidden',
       )}
     >
@@ -75,53 +85,80 @@ function PageLoading() {
   return <div className="label animate-breathe p-6">loading…</div>;
 }
 
-export function AppShell() {
+/** The search box in the nav: it opens the command bar, as ⌘K does from anywhere. */
+function SearchTrigger({ onOpen }: { onOpen: () => void }) {
+  const mac: boolean = /Mac|iPhone|iPad/.test(navigator.userAgent);
   return (
-    <div className="grid h-dvh grid-cols-[208px_minmax(0,1fr)]">
-      <aside className="bg-rail border-line flex flex-col gap-1 border-r p-3">
-        <Link to="/" className="mb-3 flex items-center gap-2.5 rounded-lg px-1.5 py-1">
+    <button
+      type="button"
+      onClick={onOpen}
+      className="bg-panel2 text-soft hover:text-muted hover:bg-bg flex h-9 w-56 items-center gap-2 rounded-[9px] px-2.5 text-body transition-[background-color,box-shadow,color] [box-shadow:inset_0_0_0_1px_var(--color-line)] hover:[box-shadow:inset_0_0_0_1px_var(--color-dim),var(--shadow-card)] max-xl:w-8 max-xl:justify-center max-xl:px-0"
+      aria-label="Search forge"
+    >
+      <Icon name="search" className="shrink-0" />
+      <span className="flex-1 text-left max-xl:hidden">Search forge…</span>
+      <kbd className="border-line rounded border px-1 font-mono text-micro max-xl:hidden">
+        {mac ? '⌘' : 'Ctrl '}K
+      </kbd>
+    </button>
+  );
+}
+
+export function AppShell() {
+  const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey)) return;
+      e.preventDefault();
+      setSearching((on) => !on);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
+  return (
+    <div className="min-h-dvh">
+      <header className="bg-bg/80 sticky top-0 z-10 flex h-[54px] items-center gap-4 px-[clamp(12px,1.6vw,28px)] backdrop-blur-md">
+        <Link to="/" className="flex shrink-0 items-center gap-2.5">
           <img
             src="/logo.png"
             width="34"
             height="34"
             alt=""
-            className="rounded-full [image-rendering:pixelated]"
+            className="shadow-card rounded-full [image-rendering:pixelated]"
           />
-          <span className="leading-tight">
-            <span className="block text-[15px] font-medium">Grey Mother</span>
-            <span className="text-soft font-mono text-[12px] tracking-tight">_forge</span>
+          <span className="text-subtitle font-semibold">
+            Grey Mother
+            <span className="text-muted text-subtitle font-mono font-normal">_forge</span>
           </span>
         </Link>
-        <nav aria-label="Main" className="grid gap-0.5">
+        <nav aria-label="Main" className="views min-w-0 overflow-x-auto [scrollbar-width:none]">
           {NAV.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               end={item.to === '/'}
-              className={({ isActive }) =>
-                cx(
-                  'flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] transition-colors',
-                  isActive ? 'bg-panel2 text-ink' : 'text-muted hover:bg-panel hover:text-ink',
-                )
-              }
+              className="flex items-center gap-1.5 text-micro! tracking-[0.06em] uppercase"
             >
-              <Icon name={item.icon} size={15} />
               {item.label}
-              {item.to === '/pipeline' && <NeedsYou />}
+              {item.to === '/' && <NeedsYou />}
             </NavLink>
           ))}
         </nav>
-        <div className="border-line mt-auto grid gap-0.5 border-t pt-2">
+        <div className="ml-auto flex shrink-0 items-center gap-3">
+          <SearchTrigger onOpen={() => setSearching(true)} />
           <Me />
           <ThemeToggle />
         </div>
-      </aside>
-      <main className="overflow-auto">
+      </header>
+      <main className="pb-6">
         <Suspense fallback={<PageLoading />}>
           <Outlet />
         </Suspense>
       </main>
       <Toaster />
+      {searching && <CommandBar open onClose={() => setSearching(false)} />}
     </div>
   );
 }
@@ -131,8 +168,8 @@ export function PageError() {
   const error = useRouteError();
   return (
     <div className="grid max-w-[60ch] gap-3 p-6">
-      <h1 className="text-xl font-medium">This page could not load</h1>
-      <p className="text-muted text-[13px]">
+      <h1 className="text-display font-bold">This page could not load</h1>
+      <p className="text-muted text-body">
         {error instanceof Error ? error.message : 'An unexpected error.'}
       </p>
       <button type="button" className="btn w-fit" onClick={() => window.location.reload()}>
@@ -147,8 +184,8 @@ export function RouteError() {
   const notFound = !error || (isRouteErrorResponse(error) && error.status === 404);
   return (
     <div className="grid h-dvh place-content-center gap-3 p-6 text-center">
-      <h1 className="text-xl font-medium">{notFound ? 'Nothing here' : 'Something broke'}</h1>
-      <p className="text-muted max-w-[60ch] text-[13px]">
+      <h1 className="text-display font-bold">{notFound ? 'Nothing here' : 'Something broke'}</h1>
+      <p className="text-muted max-w-[60ch] text-body">
         {notFound
           ? 'That page does not exist.'
           : error instanceof Error
