@@ -1,0 +1,23 @@
+forge-ui runs as Deployment "{{ include "forge-ui.fullname" . }}" in namespace {{ .Release.Namespace }}.
+Image: {{ include "forge-ui.image" . }}
+Forge: {{ include "forge-ui.forgeApiUrl" . }}
+
+Check that it started. nginx does not start when forge's name does not resolve:
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "forge-ui.fullname" . }}
+  kubectl -n {{ .Release.Namespace }} logs deployment/{{ include "forge-ui.fullname" . }}
+{{- if .Values.ingress.enabled }}
+
+The UI is at http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}
+Forge trusts X-User-Id, so whoever reaches that host can act as anyone: keep a sign-in in front of it.
+{{- else }}
+
+Inside the cluster the UI is at http://{{ include "forge-ui.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}
+{{- end }}
+From your machine:
+  kubectl -n {{ .Release.Namespace }} port-forward service/{{ include "forge-ui.fullname" . }} {{ .Values.service.port }}
+  curl http://localhost:{{ .Values.service.port }}/health       # nginx itself
+  curl http://localhost:{{ .Values.service.port }}/api/health   # forge, through the UI
+Then open http://localhost:{{ .Values.service.port }}
+
+If /api/health does not answer and forge's NetworkPolicy is on, its networkPolicy.ui must match
+these pods: app.kubernetes.io/name: {{ include "forge-ui.name" . }}

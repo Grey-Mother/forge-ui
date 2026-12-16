@@ -75,6 +75,97 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
 
+  chart:
+    name: chart:lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+      - run: helm lint chart/forge-ui --strict --set forgeApi.url=http://forge:3000
+      - name: Renders with the required values, as its own release and inside another one
+        run: |
+          helm template forge-ui chart/forge-ui --set forgeApi.url=http://forge:3000 > /dev/null
+          helm template grey-mother chart/forge-ui --set forgeApi.url=http://forge:3000 > /dev/null
+      # The chart sets every variable nginx fills its config in from, so its values are what runs,
+      # not the defaults in the Dockerfile.
+      - name: Sets every variable of the nginx config
+        run: |
+          helm template forge-ui chart/forge-ui --set forgeApi.url=http://forge:3000 > rendered.yaml
+          names=$(grep -oE '\$\{[A-Z][A-Z0-9_]*\}' docker/default.conf.template | tr -d '${}' | sort -u)
+          if [ -z "$names" ]; then
+            echo "::error::Found no \${VARIABLE} in docker/default.conf.template; this check reads them from there."
+            exit 1
+          fi
+          missing=0
+          for name in $names; do
+            if ! grep -Eq "name: $name(,|$)" rendered.yaml; then
+              echo "::error::$name is in docker/default.conf.template, but chart/forge-ui does not set it."
+              missing=1
+            fi
+          done
+          exit $missing
+      - name: Passes forge's address to nginx without the slash at the end
+        run: |
+          helm template forge-ui chart/forge-ui --set forgeApi.url=http://forge:3000/ > rendered.yaml
+          if ! grep -q 'name: FORGE_API_URL, value: "http://forge:3000" }' rendered.yaml; then
+            echo "::error::forgeApi.url=http://forge:3000/ must reach nginx as http://forge:3000: its config adds the slash."
+            exit 1
+          fi
+      # The integration tests run the image as the ui service of the devstack: on that port, with
+      # a read-only root and those writable directories. The pod must be the same, or it runs untested.
+      - name: The pod runs the image as the integration tests do
+        run: |
+          helm template forge-ui chart/forge-ui --set forgeApi.url=http://forge:3000 \
+            --show-only templates/deployment.yaml > deployment.yaml
+          compose=scripts/dependencies/docker-compose.yaml
+          listen=$(grep -oE '^ +listen [0-9]+;' docker/default.conf.template | grep -oE '[0-9]+')
+          port=$(grep -oE 'containerPort: [0-9]+' deployment.yaml | grep -oE '[0-9]+')
+          if [ -z "$listen" ] || [ "$port" != "$listen" ]; then
+            echo "::error::nginx listens on '$listen' (docker/default.conf.template), the chart's containerPort is '$port'."
+            exit 1
+          fi
+          if ! grep -q 'readOnlyRootFilesystem: true' deployment.yaml || ! grep -q '^ *read_only: true' "$compose"; then
+            echo "::error::The pod and the devstack's ui service must both run the image with a read-only root."
+            exit 1
+          fi
+          tested=$(grep -E '^ +tmpfs:' "$compose" | grep -oE "'/[^:']+" | tr -d "'" | sort | tr '\n' ' ')
+          mounted=$(grep -oE 'mountPath: [^ ,}]+' deployment.yaml | cut -d' ' -f2 | sort | tr '\n' ' ')
+          if [ -z "$tested" ] || [ "$mounted" != "$tested" ]; then
+            echo "::error::The pod's writable directories are '$mounted', the devstack's ui service has '$tested'."
+            exit 1
+          fi
+      - name: Exposes the UI only when enabled, and then all of it on one host
+        run: |
+          helm template forge-ui chart/forge-ui --set forgeApi.url=http://forge:3000 > rendered.yaml
+          if grep -q '^kind: Ingress' rendered.yaml; then
+            echo "::error::The Ingress must be off by default."
+            exit 1
+          fi
+          helm template forge-ui chart/forge-ui --set forgeApi.url=http://forge:3000 --set ingress.enabled=true \
+            --set ingress.host=forge.example.com --show-only templates/ingress.yaml > ingress.yaml
+          paths=$(grep -E '^ +(- )?(host|path(Type)?):' ingress.yaml | tr '\n' ' ' | tr -s ' ')
+          if [ "$paths" != ' - host: "forge.example.com" - path: / pathType: Prefix ' ]; then
+            echo "::error::The Ingress must route / of the one host, got: $paths"
+            exit 1
+          fi
+          if ! helm template forge-ui chart/forge-ui --set forgeApi.url=http://forge:3000 --set ingress.enabled=true \
+            2>&1 > /dev/null | grep -q 'ingress.host is required'; then
+            echo "::error::With ingress.enabled and no ingress.host, the chart must fail to render, naming why."
+            exit 1
+          fi
+      - name: Refuses to render without forge's address, or with one nginx cannot use
+        run: |
+          if ! helm template forge-ui chart/forge-ui 2>&1 > /dev/null | grep -q 'forgeApi.url is required'; then
+            echo "::error::The chart rendered without forgeApi.url; it must fail, naming why."
+            exit 1
+          fi
+          if ! helm template forge-ui chart/forge-ui --set forgeApi.url=forge:3000 2>&1 > /dev/null \
+            | grep -q 'forgeApi.url must be one http:// or https:// address'; then
+            echo "::error::The chart rendered with forgeApi.url=forge:3000; it must fail, naming why."
+            exit 1
+          fi
+
   # Image names follow the reusable backend CI: <repo>/main:main, <repo>/branches:<branch-slug>.
   # tags.yaml adds <repo>/tags:<version>.
   # Each architecture builds on its own native runner and pushes by digest (no tag);

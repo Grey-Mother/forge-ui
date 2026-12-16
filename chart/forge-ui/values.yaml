@@ -1,0 +1,78 @@
+# Values for the forge-ui chart.
+#
+# Prerequisite. The chart does not install it:
+#   - Forge, reachable from the release's namespace. Set forgeApi.url; the chart refuses to
+#     install without it.
+
+image:
+  repository: ghcr.io/grey-mother/forge-ui/tags
+  # Default: the chart's appVersion, which is the tag of the image released with this chart.
+  tag: ''
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Resources are named <release>-forge-ui, or just <release> when the release name already
+# contains "forge-ui". fullnameOverride sets the name outright.
+nameOverride: ''
+fullnameOverride: ''
+
+# The UI stores nothing, so every replica answers every request.
+replicaCount: 1
+
+# Forge, which nginx passes every /api request to.
+forgeApi:
+  # Required: forge's Service as seen from the release's namespace, for example
+  # http://forge:3000, or http://forge.<namespace>.svc:3000 for another namespace. A slash at
+  # the end is dropped. No default, so a wrong guess cannot send the UI to another forge.
+  # The name must resolve when the pod starts: nginx exits when it does not, and Kubernetes
+  # starts it again. nginx then keeps the address, so name a Service, not a pod.
+  # When forge's NetworkPolicy is on, its networkPolicy.ui must match this chart's pods:
+  #   podSelector: { matchLabels: { app.kubernetes.io/name: forge-ui } }
+  url: ''
+
+# Opens the UI to browsers outside the cluster. Without it the UI is reached inside the cluster,
+# or with kubectl port-forward.
+# Put a sign-in in front of it: forge trusts X-User-Id and the UI passes on all of forge's API,
+# so whoever reaches this host can act as anyone. With ingress-nginx and oauth2-proxy, for
+# example, that is the auth-url and auth-signin annotations.
+ingress:
+  enabled: false
+  # Required when enabled: the host people open.
+  host: ''
+  className: ''
+  # ingress-nginx refuses bodies over 1 MB and waits 60 seconds for an answer by default. The UI
+  # takes up to 10 MB, and an approve that merges can take 120 seconds:
+  #   nginx.ingress.kubernetes.io/proxy-body-size: 10m
+  #   nginx.ingress.kubernetes.io/proxy-read-timeout: '130'
+  annotations: {}
+  # Kubernetes Ingress tls entries, e.g. [{ hosts: [forge.example.com], secretName: forge-ui-tls }].
+  tls: []
+
+# What happens when the pod is asked to stop.
+shutdown:
+  # Keep serving this long first, so the cluster can stop sending requests to the pod.
+  delaySeconds: 5
+  # Then nginx takes no new requests and gets this long to finish the open ones before it is
+  # stopped anyway.
+  timeoutSeconds: 30
+
+service:
+  # The UI, its /api and /health are served here.
+  port: 8080
+
+serviceAccount:
+  # false: use the existing ServiceAccount named below.
+  create: true
+  # Default: the name of the release's resources.
+  name: ''
+  annotations: {}
+
+resources:
+  requests: { cpu: 25m, memory: 32Mi }
+  limits: { memory: 128Mi }
+
+podLabels: {}
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

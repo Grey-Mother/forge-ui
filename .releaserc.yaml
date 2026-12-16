@@ -1,6 +1,6 @@
 # semantic-release, run by .github/workflows/tags.yaml. One version per release, written to the
 # git tag (v<version>), the GitHub release, and, set by the workflow from this run's version, the
-# image tag.
+# image tag and the Helm chart.
 # It commits nothing to main, whose rules only take pull requests: package.json keeps its version.
 branches: [main]
 plugins:

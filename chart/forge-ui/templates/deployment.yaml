@@ -1,0 +1,90 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "forge-ui.fullname" . }}
+  labels:
+    {{- include "forge-ui.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "forge-ui.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "forge-ui.selectorLabels" . | nindent 8 }}
+        {{- /* Without the selector's own keys: a second value for one would no longer match the selector. */}}
+        {{- with omit .Values.podLabels "app.kubernetes.io/name" "app.kubernetes.io/instance" }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "forge-ui.serviceAccountName" . }}
+      # The UI does not call the Kubernetes API, so it gets no token for it.
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ include "forge-ui.terminationGracePeriodSeconds" . }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101 # the "nginx" user of the image
+        runAsGroup: 101
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: forge-ui
+          image: {{ include "forge-ui.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          ports:
+            - { name: http, containerPort: {{ include "forge-ui.containerPort" . }} }
+          # Every variable of docker/default.conf.template, so the chart's value, not the
+          # image's default, is what runs.
+          env:
+            - { name: FORGE_API_URL, value: {{ include "forge-ui.forgeApiUrl" . | quote }} }
+          # nginx stops listening the moment it is told to stop, while the cluster still sends
+          # the pod requests for a moment. So it is told only after the delay.
+          lifecycle:
+            preStop:
+              exec:
+                command: [sleep, {{ int64 .Values.shutdown.delaySeconds | quote }}]
+          # /health is answered by nginx itself and does not ask forge: a forge outage must
+          # neither restart the UI nor take it out of the Service.
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          # The only two places the image writes to; the root file system is read-only.
+          volumeMounts:
+            # nginx's pid file and its buffers of large request and response bodies.
+            - { name: tmp, mountPath: /tmp }
+            # nginx's config, written here at startup from the template and FORGE_API_URL.
+            - { name: nginx-conf, mountPath: /etc/nginx/conf.d }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        - { name: nginx-conf, emptyDir: {} }
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
