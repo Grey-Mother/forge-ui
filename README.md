@@ -88,7 +88,7 @@ The UI names these where they would appear, and shows no stand-in data.
 
 ## Devstack
 
-`pnpm devstack` runs a released forge with its own Postgres and Kafka in Docker, so the UI needs no clone of forge. It shares no port or name with forge's own devstack, except forge's 4500.
+`pnpm devstack` runs the latest released forge with its own Postgres and Kafka in Docker, so the UI needs no clone of forge. It shares no port or name with forge's own devstack, except forge's 4500.
 
 ```sh
 pnpm devstack                         # forge on http://localhost:4500, for `pnpm dev`
@@ -100,7 +100,7 @@ pnpm integration-tests                # against that image
 pnpm devstack down                    # stop it and delete its data
 ```
 
-- `FORGE_VERSION` picks the forge release (its default is in `scripts/devstack.sh`; raise it when the UI starts to need a newer forge), `FORGE_PORT` and `UI_PORT` the ports.
+- It looks up forge's latest release each time it starts, in CI too. `FORGE_VERSION=1.3.0 pnpm devstack` picks one instead. `FORGE_PORT` and `UI_PORT` pick the ports.
 - The UI container runs as a locked-down pod would: read-only root, no capabilities, not root.
 - No agent runs and GitHub is fake, so a started ticket waits for a run that never reports, and an approved merge fails.
 - `UI_URL=http://... pnpm integration-tests` tests a UI that runs somewhere else, such as a pod behind `kubectl port-forward`. It creates a ticket and deletes it.

@@ -1,24 +1,27 @@
 #!/bin/bash
-# Starts a released forge with its Postgres and Kafka, for `pnpm dev` and the integration tests.
+# Starts the latest released forge with its Postgres and Kafka, for `pnpm dev` and the integration tests.
 #
 #   pnpm devstack                      # forge on http://localhost:4500
 #   pnpm devstack --app-image <image>  # and that UI image on http://localhost:8090
 #   pnpm devstack down                 # stop it all and delete its data
 #
-# Overrides: FORGE_VERSION (a release of Grey-Mother/forge), FORGE_PORT, UI_PORT.
+# Overrides: FORGE_VERSION (a release of Grey-Mother/forge, such as 1.3.0), FORGE_PORT, UI_PORT.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 CACHE_DIR="$PWD/.devstack"
-
-export FORGE_VERSION="${FORGE_VERSION:-1.3.0}"
-export PIPELINE_FILE="$CACHE_DIR/pipeline-$FORGE_VERSION.yaml"
 KEY_FILE="$CACHE_DIR/github-app.pem"
+
+compose() { docker compose -f scripts/dependencies/docker-compose.yaml "$@"; }
 
 profile=()
 case "${1:-}" in
   '') ;;
-  down) action=down ;;
+  down)
+    # The compose file wants these set, but stopping uses none of them.
+    FORGE_VERSION=- PIPELINE_FILE=/dev/null GITHUB_APP_PRIVATE_KEY=- compose --profile ui down --volumes
+    exit
+    ;;
   --app-image)
     export UI_IMAGE="${2:?--app-image needs an image}"
     profile=(--profile ui)
@@ -28,6 +31,18 @@ case "${1:-}" in
     exit 1
     ;;
 esac
+
+if [ -z "${FORGE_VERSION:-}" ]; then
+  # GitHub redirects this to the latest release's page, .../releases/tag/v<version>.
+  latest="$(curl -fsSL --retry 3 -o /dev/null -w '%{url_effective}' \
+    https://github.com/Grey-Mother/forge/releases/latest)" || {
+    echo "Could not look up forge's latest release. Set FORGE_VERSION to pick one." >&2
+    exit 1
+  }
+  FORGE_VERSION="${latest##*/v}"
+fi
+export FORGE_VERSION
+export PIPELINE_FILE="$CACHE_DIR/pipeline-$FORGE_VERSION.yaml"
 
 mkdir -p "$CACHE_DIR"
 # Forge's image holds no pipeline file, so take the one of the same release.
@@ -40,13 +55,6 @@ fi
 [ -s "$KEY_FILE" ] || openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$KEY_FILE" 2>/dev/null
 GITHUB_APP_PRIVATE_KEY="$(base64 < "$KEY_FILE" | tr -d '\n')"
 export GITHUB_APP_PRIVATE_KEY
-
-compose() { docker compose -f scripts/dependencies/docker-compose.yaml "$@"; }
-
-if [ "${action:-up}" = down ]; then
-  compose --profile ui down --volumes
-  exit
-fi
 
 # "${profile[@]+...}": macOS's bash 3.2 calls an empty array unbound.
 compose "${profile[@]+"${profile[@]}"}" up -d --wait
