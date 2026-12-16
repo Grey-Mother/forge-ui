@@ -2,3 +2,5 @@ dist
 coverage
 pnpm-lock.yaml
 src/seed/board.local.json
+# Helm templates are Go templates, not YAML
+chart/*/templates
