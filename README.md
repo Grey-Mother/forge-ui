@@ -139,9 +139,9 @@ The same workflows as forge's. Everything runs on GitHub's runners with the buil
 | `main`  | `ghcr.io/grey-mother/forge-ui/main:main`              |
 | release | `ghcr.io/grey-mother/forge-ui/tags:<version>`         |
 
-The slug is the branch name plus a hash; `.github/scripts/slug.sh <branch>` prints it. A release needs a `feat:` or `fix:` commit since the last one, so PR titles follow [Conventional Commits](https://www.conventionalcommits.org). Never edit the `version` in `package.json` by hand.
+The slug is the branch name plus a hash; `.github/scripts/slug.sh <branch>` prints it. A release needs a `feat:` or `fix:` commit since the last one, so PR titles follow [Conventional Commits](https://www.conventionalcommits.org). A release commits nothing to `main`: the git tag is the version, and the `version` in `package.json` is not updated.
 
-In the repository's settings: turn on "Automatically delete head branches", and make the `forge-ui/tags` package public after the first release, or the cluster needs a pull secret. A rule on `main` that requires pull requests blocks the release's version commit unless the workflow can bypass it.
+In the repository's settings: turn on "Automatically delete head branches", and make the `forge-ui/tags` package public after the first release, or the cluster needs a pull secret.
 
 ## Stack
 
