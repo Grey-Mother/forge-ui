@@ -4,9 +4,16 @@
 //   pnpm import:board             write to Postgres through `docker exec`
 //   pnpm import:board --dry-run   print the SQL instead
 //
+// Forge must be running: every ticket keeps a copy of the pipeline it was made under, and forge
+// answers the one to copy.
+//
 // Env: FORGE_PG_CONTAINER (postgres), FORGE_PG_USER (postgres), FORGE_PG_DB (forge),
-// TICKET_KEY_PREFIX (GM).
-// Run it again at any time: it first deletes the tickets it imported before (origin = 'import').
+// FORGE_API_URL (http://localhost:4500), TICKET_KEY_PREFIX (GM).
+// Run it again at any time: it first deletes the tickets it imported before, that is those with
+// origin = 'import' and a key it writes again, or that key zero-padded as the earlier script wrote
+// it (GM-007 for GM-7). A ticket a forge client created with origin 'import' and one of those keys
+// goes too, with its runs, gates and pull requests. A ticket dropped from the board since the last
+// import is not deleted: it stays in forge.
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -14,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 
 const FALLBACK_REPO = 'Grey-Mother/forge';
 const FALLBACK_DOD = 'Imported from the Grey Mother board';
+const MS_PER_SECOND = 1000;
 const PRIORITIES = ['low', 'medium', 'high', 'critical'];
 
 const slug = (s) =>
@@ -71,9 +79,10 @@ const pullRequest = (url) => {
 
 /**
  * One board ticket as forge rows: the ticket, its runs (`stations`) and its gates.
- * `number` is the key's number; `now` is when the import runs.
+ * `number` is the key's number; `now` is when the import runs;
+ * `pipeline` is forge's own, which its gates, skips and retries follow.
  */
-export function mapTicket(ticket, { number, now, prefix = 'GM', uuid = randomUUID }) {
+export function mapTicket(ticket, { number, now, pipeline, prefix = 'GM', uuid = randomUUID }) {
   const id = uuid();
   const who = (ticket.who ?? '').trim();
   const created = ticket.createdAt ?? now;
@@ -134,8 +143,28 @@ export function mapTicket(ticket, { number, now, prefix = 'GM', uuid = randomUUI
       missing: [],
     });
 
+  // The row forge keeps per pull request of a build run; without it an approve merges nothing.
+  const pullRequests = (build) =>
+    pr
+      ? [
+          {
+            id: uuid(),
+            ticket_id: id,
+            run_id: build.id,
+            repo: pr.repo.toLowerCase(),
+            number: pr.number,
+            url: pr.url,
+            merged: ticket.col === 'done' ? modified : null,
+            merge_error: null,
+            created: modified,
+            modified,
+          },
+        ]
+      : [];
+
   let station = 'intake';
   let status = 'ready';
+  let build;
   const stations = [];
   const gates = [];
   switch (ticket.col) {
@@ -162,14 +191,16 @@ export function mapTicket(ticket, { number, now, prefix = 'GM', uuid = randomUUI
       station = 'review';
       status = 'waiting';
       if (hasPlan) stations.push(planRun());
-      stations.push(buildRun(), reviewRun());
+      build = buildRun();
+      stations.push(build, reviewRun());
       gates.push(gate('code_review', 'open'));
       break;
     case 'done':
       station = 'deploy';
       status = 'done';
       if (hasPlan) stations.push(planRun());
-      stations.push(buildRun(), reviewRun());
+      build = buildRun();
+      stations.push(build, reviewRun());
       gates.push(gate('plan_approval', 'approved'), gate('code_review', 'approved'));
       break;
   }
@@ -177,7 +208,8 @@ export function mapTicket(ticket, { number, now, prefix = 'GM', uuid = randomUUI
   return {
     ticket: {
       id,
-      key: `${prefix}-${String(number).padStart(3, '0')}`,
+      // Written as forge writes keys, so tickets_key_unique refuses one forge already gave out.
+      key: `${prefix}-${number}`,
       title: ticket.title.slice(0, 300),
       description: ticket.desc?.trim() ? ticket.desc : ticket.title,
       // The values forge's own create sets (tickets.model.ts).
@@ -195,12 +227,16 @@ export function mapTicket(ticket, { number, now, prefix = 'GM', uuid = randomUUI
       user_id: who.toLowerCase() || 'unassigned',
       station,
       auto_approve: false,
-      config_version: 1,
+      pipeline,
+      // The board's own order where it has one, in forge's scale: the board counts seconds and
+      // forge ranks by -ms. Otherwise forge's default, newest on top.
+      rank: Number.isFinite(ticket.order) ? ticket.order * MS_PER_SECOND : -created,
       created,
       modified,
     },
     stations,
     gates,
+    pull_requests: build ? pullRequests(build) : [],
   };
 }
 
@@ -236,61 +272,75 @@ export function mapBoard(tickets, options) {
 // ---- SQL ----
 
 const text = (v) => `'${String(v).replaceAll('\0', '').replaceAll("'", "''")}'`;
+// jsonb refuses an escaped NUL and a lone surrogate, which JSON.stringify writes as escapes.
+const storable = (_key, v) => (typeof v === 'string' ? v.replaceAll('\0', '').toWellFormed() : v);
 const literal = (v) => {
   if (v === null || v === undefined) return 'NULL';
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
   if (Array.isArray(v)) return `ARRAY[${v.map(text).join(', ')}]::text[]`;
-  if (typeof v === 'object') return `${text(JSON.stringify(v))}::jsonb`;
+  if (typeof v === 'object') return `${text(JSON.stringify(v, storable))}::jsonb`;
   return text(v);
 };
-const insert = (table, row) =>
-  `INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.values(row).map(literal).join(', ')});`;
+// NaN or Infinity would reach Postgres as a bare word, and fail without saying which value it was.
+const value = ([column, v]) => {
+  if (typeof v === 'number' && !Number.isFinite(v))
+    throw new Error(`${column} is ${v}, not a number`);
+  return literal(v);
+};
+const insert = (table, row, onConflict = '') =>
+  `INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.entries(row).map(value).join(', ')})${onConflict};`;
 
-export function toSql(mapped, artifacts = []) {
-  const max = Math.max(0, ...mapped.map((m) => Number(m.ticket.key.split('-')[1])));
-  return [
-    'BEGIN;',
-    // Runs and gates go with their ticket (ON DELETE CASCADE).
-    "DELETE FROM tickets WHERE origin = 'import';",
-    ...mapped.flatMap((m) => [
+/** One mapped ticket's inserts. A value Postgres would refuse names the ticket it came from. */
+function ticketSql(m) {
+  try {
+    return [
       insert('tickets', m.ticket),
       ...m.stations.map((r) => insert('stations', { reason: null, ...r })),
       ...m.gates.map((g) => insert('gates', g)),
-    ]),
-    // Artifacts have no origin to delete by, so a re-run relies on the unique url. The block is
-    // skipped on a forge from before the artifacts table.
-    ...(artifacts.length
-      ? [
-          'DO $import$ BEGIN',
-          "IF to_regclass('artifacts') IS NOT NULL THEN",
-          ...artifacts.map((a) =>
-            insert('artifacts', a).replace(/;$/, ' ON CONFLICT (url) DO NOTHING;'),
-          ),
-          'END IF;',
-          'END $import$;',
-        ]
-      : []),
-    // New tickets continue after the highest key, imported or not.
-    `SELECT setval('tickets_key_seq', GREATEST(${max}, (SELECT COALESCE(MAX(split_part(key, '-', 2)::int), 0) FROM tickets), 1));`,
+      // A pull request forge already has belongs to a ticket made in forge; it stays there.
+      ...(m.pull_requests ?? []).map((p) =>
+        insert('pull_requests', p, ' ON CONFLICT (repo, number) DO NOTHING'),
+      ),
+    ];
+  } catch (error) {
+    throw new Error(`${m.ticket.key}: ${error.message}`, { cause: error });
+  }
+}
+
+const keysOf = (mapped) => mapped.map((m) => m.ticket.key);
+
+// The earlier script padded the number to three digits; their tickets are replaced too.
+const padded = (key) => key.replace(/\d+$/, (n) => n.padStart(3, '0'));
+
+export function toSql(mapped, artifacts = []) {
+  // The key's number is its trailing digits, whatever dashes the prefix has.
+  const max = Math.max(0, ...mapped.map((m) => Number(m.ticket.key.match(/\d+$/)?.[0] ?? 0)));
+  const keys = keysOf(mapped);
+  const replaced = [...new Set([...keys, ...keys.map(padded)])];
+  return [
+    'BEGIN;',
+    // A literal escapes only its quotes, which is safe only with standard strings.
+    'SET standard_conforming_strings = on;',
+    "SET client_encoding = 'UTF8';",
+    // Runs and gates go with their ticket (ON DELETE CASCADE).
+    `DELETE FROM tickets WHERE origin = 'import' AND key = ANY(${literal(replaced)});`,
+    ...mapped.flatMap(ticketSql),
+    // Artifacts have no origin to delete by, so a re-run relies on the unique url.
+    ...artifacts.map((a) => insert('artifacts', a, ' ON CONFLICT (url) DO NOTHING')),
+    // New tickets continue after the highest key, imported or not; the sequence never goes back.
+    `SELECT setval('tickets_key_seq', GREATEST(${max}, (SELECT COALESCE(MAX(substring(key from '[0-9]+$')::int), 0) FROM tickets), (SELECT last_value FROM tickets_key_seq), 1));`,
     'COMMIT;',
   ].join('\n');
 }
 
+/** How many of this import's pull requests forge kept; one it already had for another ticket is skipped. */
+export const keptPullsSql = (mapped) =>
+  `SELECT count(*) FROM pull_requests WHERE ticket_id IN (SELECT id FROM tickets WHERE origin = 'import' AND key = ANY(${literal(keysOf(mapped))}));`;
+
 // ---- command line ----
 
-function main() {
-  const seed = (name) => fileURLToPath(new URL(`../src/seed/${name}`, import.meta.url));
-  const file = [seed('board.local.json'), seed('demo.json')].find(existsSync);
-  const { tickets, designs = [] } = JSON.parse(readFileSync(file, 'utf8'));
-  const now = Date.now();
-  const artifacts = designs.map((d) => mapDesign(d, { now })).filter(Boolean);
-  const mapped = mapBoard(tickets, {
-    now,
-    prefix: process.env.TICKET_KEY_PREFIX || 'GM',
-  });
-  const sql = toSql(mapped, artifacts);
-  if (process.argv.includes('--dry-run')) return void process.stdout.write(`${sql}\n`);
-
+/** Runs the SQL through psql in forge's Postgres container, and answers psql's output. */
+function runPsql(sql, keptSql) {
   const {
     FORGE_PG_CONTAINER = 'postgres',
     FORGE_PG_USER = 'postgres',
@@ -301,7 +351,7 @@ function main() {
     '-i',
     FORGE_PG_CONTAINER,
     'psql',
-    '-q',
+    '-qAt',
     '-U',
     FORGE_PG_USER,
     '-d',
@@ -309,11 +359,20 @@ function main() {
     '-v',
     'ON_ERROR_STOP=1',
   ];
-  const done = spawnSync('docker', psql, { input: sql, stdio: ['pipe', 'ignore', 'inherit'] });
+  const done = spawnSync('docker', psql, {
+    input: `${sql}\n${keptSql}\n`,
+    stdio: ['pipe', 'pipe', 'inherit'],
+    encoding: 'utf8',
+  });
   if (done.error || done.status !== 0) {
     console.error(done.error?.message ?? `psql exited with ${done.status}; nothing was imported.`);
     process.exit(1);
   }
+  return done.stdout;
+}
+
+/** What was imported, by station and status, and how many pull requests forge kept. */
+function printSummary(mapped, artifacts, file, stdout) {
   const count = (key) =>
     Object.entries(Object.groupBy(mapped, (m) => m.ticket[key]))
       .map(([k, v]) => `${k} ${v.length}`)
@@ -321,9 +380,51 @@ function main() {
   console.log(`Imported ${mapped.length} tickets from ${file}`);
   console.log(`  station: ${count('station')}`);
   console.log(`  status:  ${count('status')}`);
+  const pulls = mapped.flatMap((m) => m.pull_requests).length;
+  const kept = Number(stdout.trim().split('\n').at(-1));
+  console.log(
+    `  pull requests: ${kept} of ${pulls} (${pulls - kept} skipped: already linked to another ticket)`,
+  );
   console.log(
     `  designs: ${artifacts.length} sent as design artifacts (a url forge already has is left as it is)`,
   );
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
+/** The pipeline forge stamps on a new ticket, in the form it stores. */
+async function fetchPipeline(forge) {
+  const response = await fetch(`${forge}/v1/pipeline`, {
+    headers: { 'X-Request-Id': randomUUID(), 'X-User-Id': 'import' },
+  });
+  if (!response.ok) throw new Error(`it answered ${response.status}`);
+  return response.json();
+}
+
+async function main() {
+  const seed = (name) => fileURLToPath(new URL(`../src/seed/${name}`, import.meta.url));
+  const file = [seed('board.local.json'), seed('demo.json')].find(existsSync);
+  const { tickets, designs = [] } = JSON.parse(readFileSync(file, 'utf8'));
+  const { FORGE_API_URL = 'http://localhost:4500' } = process.env;
+  let pipeline;
+  try {
+    pipeline = await fetchPipeline(FORGE_API_URL);
+  } catch (error) {
+    console.error(
+      `No pipeline from forge at ${FORGE_API_URL}: ${error.cause?.code ?? error.message}. ` +
+        'Is a forge newer than 1.2.0 running there? Nothing was imported.',
+    );
+    process.exit(1);
+  }
+  const now = Date.now();
+  const artifacts = designs.map((d) => mapDesign(d, { now })).filter(Boolean);
+  const mapped = mapBoard(tickets, {
+    now,
+    pipeline,
+    prefix: process.env.TICKET_KEY_PREFIX || 'GM',
+  });
+  const sql = toSql(mapped, artifacts);
+  if (process.argv.includes('--dry-run')) return void process.stdout.write(`${sql}\n`);
+  const stdout = runPsql(sql, keptPullsSql(mapped));
+  printSummary(mapped, artifacts, file, stdout);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

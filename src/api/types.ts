@@ -20,6 +20,31 @@ export type TicketType = (typeof TICKET_TYPES)[number];
 export const PRIORITIES = ['critical', 'high', 'medium', 'low'] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
+export type GateKind = 'plan_approval' | 'code_review';
+
+/** The gate a ticket waits at. Decide it with PATCH /v1/gates/{id}. */
+export interface OpenGate {
+  id: string;
+  kind: GateKind;
+  created: string;
+}
+
+/** The body of PATCH /v1/gates/{id}. The UI only approves: a move is an approval. */
+export interface DecideGate {
+  status: 'approved';
+}
+
+/** A pull request of the ticket's latest succeeded build run. */
+export interface PullRequest {
+  repo: string;
+  number: number;
+  url: string;
+  /** When forge saw it merged; left out until then. */
+  merged?: string;
+  /** GitHub's answer to the last failed merge; left out when there is none. */
+  merge_error?: string;
+}
+
 export interface Risk {
   level: RiskLevel;
   reason?: string;
@@ -53,6 +78,11 @@ export interface TicketSummary {
   /** The ticket owner */
   user_id: string;
   station: Station;
+  /** Present only while the ticket waits at an open gate. */
+  gate?: OpenGate;
+  pull_requests?: PullRequest[];
+  /** The ticket's place in its board column, lowest first. */
+  rank: number;
   auto_approve: boolean;
   config_version: number | null;
   /** ISO date-time */
@@ -75,6 +105,24 @@ export interface CreateTicket {
   tags?: string[];
   priority?: Priority;
   dod: string[];
+  /** `ready` saves it to the backlog; `in_progress` (forge's default) starts the pipeline. */
+  status?: 'ready' | 'in_progress';
+}
+
+/** The body of PATCH /v1/tickets/{id}: at least one field. A refused change saves nothing. */
+export interface UpdateTicket {
+  title?: string;
+  description?: string;
+  type?: TicketType;
+  /** Lowering the level needs a reason. */
+  risk?: Risk;
+  repositories?: string[];
+  tags?: string[];
+  priority?: Priority;
+  dod?: string[];
+  rank?: number;
+  /** `in_progress` starts a backlog ticket; `cancelled` cancels a ticket. */
+  status?: 'in_progress' | 'cancelled';
 }
 
 export interface Health {

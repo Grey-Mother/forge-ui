@@ -1,21 +1,487 @@
-import { useEffect, useState } from 'react';
-import { useTickets } from '../api/queries';
+import * as Dnd from '@dnd-kit/core';
+import {
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+  hasSortableData,
+  SortableContext,
+  useSortable,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import {
+  useEffect,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { useNavigate } from 'react-router';
+import { useTicketAction, useTickets, type TicketChange } from '../api/queries';
+import type { TicketSummary } from '../api/types';
+import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
 import { NewTicketDialog } from '../components/NewTicketDialog';
 import { TicketCard } from '../components/TicketCard';
 import { Avatar, ColumnIcon, Empty, Icon, PageHeader, Tag } from '../components/ui';
-import {
-  COLUMNS,
-  columnOf,
-  countBy,
-  isClosed,
-  matchesFilter,
-  type TicketFilter,
-} from '../lib/board';
+import * as Board from '../lib/board';
 import { cx } from '../lib/format';
+import { toast } from '../lib/toast';
+
+const CARD = 'bg-panel shadow-card rounded-[10px] px-3 pt-3 pb-2.5';
+/** How far the pointer travels before a press becomes a drag, so a click still opens the card. */
+const DRAG_DISTANCE_PX = 6;
+const isEnter = (e: ReactKeyboardEvent): boolean => e.key === 'Enter';
+
+/** Whether any card is being dragged, by pointer or keyboard. */
+const isDragging = ({ active }: Pick<Dnd.DndContextDescriptor, 'active'>): boolean =>
+  active !== null;
+
+type CardKeyHandler = (e: ReactKeyboardEvent<HTMLDivElement>) => void;
+
+/** Enter on the card itself opens it; any other key goes to the drag. */
+function keyHandler(
+  open: () => void,
+  dragging: boolean,
+  listeners: Dnd.DraggableSyntheticListeners,
+): CardKeyHandler {
+  // NOTE: during a drag the card that was picked up keeps the focus, and Enter must not open it.
+  const onKeyDown: CardKeyHandler = (e) => {
+    const opens: boolean = isEnter(e) && e.target === e.currentTarget && !dragging;
+    if (opens) open();
+    else listeners?.onKeyDown?.(e);
+  };
+
+  return onKeyDown;
+}
+
+function SortableCard({ ticket }: { ticket: TicketSummary }) {
+  const navigate = useNavigate();
+  const context: Dnd.DndContextDescriptor = Dnd.useDndContext();
+  const dragging: boolean = isDragging(context);
+  const sortable: ReturnType<typeof useSortable> = useSortable({ id: ticket.id });
+  const { attributes, listeners, setNodeRef, transform, transition } = sortable;
+  const open = () => void navigate(`/tickets/${ticket.id}`);
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      {...attributes}
+      {...listeners}
+      role="button"
+      tabIndex={0}
+      aria-label={`${ticket.key} ${ticket.title}. Enter opens it, Space picks it up to move.`}
+      onClick={open}
+      onKeyDown={keyHandler(open, dragging, listeners)}
+      className={cx(
+        CARD,
+        'hover:shadow-lift animate-pop cursor-grab touch-none transition-shadow duration-300',
+        Board.isWaiting(ticket) && 'ring-human/50 ring-1',
+        sortable.isDragging && 'opacity-30',
+      )}
+    >
+      <TicketCard ticket={ticket} />
+    </div>
+  );
+}
+
+/** How a column looks while a ticket is dragged: where it can go, and where it cannot. */
+type DropState = 'idle' | 'target' | 'home' | 'refused';
+
+const DROP_CLASS: Record<DropState, string> = {
+  idle: '',
+  target: 'outline-human/60 outline-2 -outline-offset-2 outline-dashed',
+  home: '',
+  refused: 'opacity-45',
+};
+
+const DROP_TINT: Record<DropState, boolean> = {
+  idle: false,
+  target: true,
+  home: true,
+  refused: false,
+};
+
+function Column({
+  column,
+  ids,
+  drop,
+  header,
+  children,
+}: {
+  column: (typeof Board.COLUMNS)[number];
+  ids: string[];
+  drop: DropState;
+  header: ReactNode;
+  children: ReactNode;
+}) {
+  const { setNodeRef } = Dnd.useDroppable({ id: column.id });
+  return (
+    // NOTE: the whole column is the drop target, header included, as its outline shows.
+    <section
+      ref={setNodeRef}
+      aria-label={column.name}
+      className={cx(
+        'border-line flex w-[290px] shrink-0 flex-col gap-2.5 border-r p-2.5 transition-[opacity,background-color] last:border-r-0 @[1180px]:w-auto',
+        DROP_CLASS[drop],
+      )}
+      style={
+        DROP_TINT[drop]
+          ? { background: `color-mix(in srgb, ${column.color} 7%, transparent)` }
+          : undefined
+      }
+    >
+      {header}
+      <SortableContext id={column.id} items={ids} strategy={verticalListSortingStrategy}>
+        <div className="flex min-h-24 flex-1 flex-col gap-2.5">{children}</div>
+      </SortableContext>
+    </section>
+  );
+}
+
+/** What the drag is over: what is under the pointer, or for a keyboard drag the closest corners. */
+const collision: Dnd.CollisionDetection = (args) => {
+  // NOTE: by pointer, closestCorners lets a short card next door beat the empty column under it.
+  const over: ReturnType<Dnd.CollisionDetection> = args.pointerCoordinates
+    ? Dnd.pointerWithin(args)
+    : Dnd.closestCorners(args);
+
+  return over;
+};
+
+const IDLE_HINT: string = 'Drag a card to start it, approve it, or reorder its column.';
+const NOT_FOUND: number = -1;
+const isFound = (index: number): boolean => index !== NOT_FOUND;
+
+/** Whether hovering `to` moves the ticket there in the preview: another column that can hold it. */
+function canPreview(ticket: TicketSummary, from?: Board.ColumnId, to?: Board.ColumnId): boolean {
+  const crosses: boolean = !!from && !!to && from !== to;
+  const allowed: boolean = crosses && !!to && Board.canHold(ticket, to);
+
+  return allowed;
+}
+
+/** Where in `ids` the dragged card goes: at the card it is over, below it past its middle, else last. */
+function indexOver(ids: string[], { active, over }: Dnd.DragOverEvent): number {
+  const overId: string = String(over?.id ?? '');
+  const overIndex: number = ids.indexOf(overId);
+  if (!over || !isFound(overIndex)) return ids.length;
+  const top: number = active.rect.current.translated?.top ?? 0;
+  const pastMiddle: boolean = top > over.rect.top + over.rect.height / 2;
+  const index: number = pastMiddle ? overIndex + 1 : overIndex;
+
+  return index;
+}
+
+/** The columns while the dragged ticket hovers over another column that can hold it. */
+function previewOver(
+  map: Board.ColumnMap,
+  ticket: TicketSummary,
+  event: Dnd.DragOverEvent,
+): Board.ColumnMap {
+  const overId: string = String(event.over?.id ?? '');
+  const from: Board.ColumnId | undefined = Board.columnIn(map, ticket.id);
+  const to: Board.ColumnId | undefined = Board.columnAt(map, overId);
+  // NOTE: within a column the sortable list shows the gap itself; only a change of column needs us.
+  if (!to || !canPreview(ticket, from, to)) return map;
+  const index: number = indexOver(map[to], event);
+  const next: Board.ColumnMap = Board.moveInColumns(map, ticket.id, to, index);
+
+  return next;
+}
+
+/** The columns once the ticket is let go on `overId`: at that card's place in its own column. */
+function settleOn(map: Board.ColumnMap, id: string, overId: string): Board.ColumnMap {
+  const column: Board.ColumnId | undefined = Board.columnIn(map, id);
+  const overIndex: number = column ? map[column].indexOf(overId) : NOT_FOUND;
+  if (!column || !isFound(overIndex)) return map;
+  const settled: Board.ColumnMap = Board.moveInColumns(map, id, column, overIndex);
+
+  return settled;
+}
+
+/** Why a drop on `overId` is refused, or nothing when the ticket may land there. */
+function refusalOf(
+  map: Board.ColumnMap,
+  ticket: TicketSummary,
+  overId: string,
+): string | undefined {
+  const column: Board.ColumnId | undefined = Board.columnAt(map, overId);
+  if (!column || Board.canHold(ticket, column)) return undefined;
+  const hint: string = Board.moveHint(ticket);
+  const refusal: string = `${ticket.key} cannot go to ${Board.columnName(column)}. ${hint}`;
+
+  return refusal;
+}
+
+type DndHandlers = Pick<
+  Dnd.DndContextProps,
+  'sensors' | 'onDragStart' | 'onDragOver' | 'onDragEnd' | 'onDragCancel'
+>;
+
+interface DragBoard {
+  tickets: TicketSummary[];
+  /** The columns as forge has them. */
+  base: Board.ColumnMap;
+  /** The columns as the drag left them. */
+  map: Board.ColumnMap;
+}
+
+/** What a drop asks forge, or the reason it is refused; nothing when the ticket stayed put. */
+function changeOf(
+  { tickets, base, map }: DragBoard,
+  ticket: TicketSummary,
+  overId: string,
+): TicketChange | string | undefined {
+  const refusal: string | undefined = refusalOf(map, ticket, overId);
+  if (refusal) return refusal;
+  const settled: Board.ColumnMap = settleOn(map, ticket.id, overId);
+  const drop: Board.Drop | undefined = Board.dropOf(tickets, base, settled, ticket.id);
+  const change: TicketChange | undefined = drop && { ticket, ...drop };
+
+  return change;
+}
+
+const mergesOn = ({ to }: TicketChange): boolean => !!to && Board.mergesOnMove({ to });
+
+function useDragSensors(): Dnd.SensorDescriptor<Dnd.SensorOptions>[] {
+  const sensors: Dnd.SensorDescriptor<Dnd.SensorOptions>[] = Dnd.useSensors(
+    Dnd.useSensor(Dnd.PointerSensor, { activationConstraint: { distance: DRAG_DISTANCE_PX } }),
+    // NOTE: Enter opens a card, so only Space picks one up and only Space drops it.
+    Dnd.useSensor(Dnd.KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+      keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space'] },
+    }),
+  );
+
+  return sensors;
+}
+
+/** A change that merges waits here until the person confirms it; any other goes straight to forge. */
+function useConfirmedAction() {
+  const act = useTicketAction();
+  const [merge, setMerge] = useState<TicketChange>();
+  const send = (change: TicketChange) => (mergesOn(change) ? setMerge(change) : act.mutate(change));
+  const confirmMerge = () => {
+    // NOTE: the change the dialog was opened for, whatever a poll made of the ticket since.
+    if (merge) act.mutate(merge);
+    setMerge(undefined);
+  };
+
+  return { send, merge, confirmMerge, cancelMerge: () => setMerge(undefined) };
+}
+
+const isRefusal = (change?: TicketChange | string): change is string => typeof change === 'string';
+
+type ById = Map<string, TicketSummary>;
+
+/** The ticket a drag names by its id. */
+function ticketIn(byId: ById, id: Dnd.UniqueIdentifier): TicketSummary | undefined {
+  const key: string = String(id);
+  const ticket: TicketSummary | undefined = byId.get(key);
+
+  return ticket;
+}
+
+/** The drag in progress: which ticket, and the columns as they look while it hovers. */
+function useDragPreview(byId: ById, base: Board.ColumnMap) {
+  const [preview, setPreview] = useState<Board.ColumnMap | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const ticketOf = (id: Dnd.UniqueIdentifier): TicketSummary | undefined => ticketIn(byId, id);
+  const endDrag = () => {
+    setPreview(null);
+    setActiveId(null);
+  };
+
+  const onDragOver = (event: Dnd.DragOverEvent) => {
+    const ticket: TicketSummary | undefined = ticketOf(event.active.id);
+    if (ticket) setPreview((prev) => previewOver(prev ?? base, ticket, event));
+  };
+
+  const onDragStart = ({ active: dragged }: Dnd.DragStartEvent) => {
+    const id: string = String(dragged.id);
+    setActiveId(id);
+  };
+
+  const active: TicketSummary | undefined = activeId ? byId.get(activeId) : undefined;
+  const columns: Board.ColumnMap = preview ?? base;
+
+  return { columns, active, ticketOf, endDrag, onDragStart, onDragOver };
+}
+
+/** Drag and drop on the board: the preview while dragging, and what a drop asks forge. */
+function useBoardDrag(tickets: TicketSummary[], shown: TicketSummary[]) {
+  const { send, ...confirm } = useConfirmedAction();
+  const sensors: Dnd.SensorDescriptor<Dnd.SensorOptions>[] = useDragSensors();
+  const byId: ById = new Map(tickets.map((t) => [t.id, t]));
+  const base: Board.ColumnMap = Board.toColumns(shown);
+  const { ticketOf, endDrag, ...drag } = useDragPreview(byId, base);
+  const onDragEnd = ({ active: dragged, over }: Dnd.DragEndEvent) => {
+    const ticket: TicketSummary | undefined = ticketOf(dragged.id);
+    endDrag();
+    if (!over || !ticket) return;
+    const board: DragBoard = { tickets, base, map: drag.columns };
+    const overId: string = String(over.id);
+    const change: TicketChange | string | undefined = changeOf(board, ticket, overId);
+    if (isRefusal(change)) toast(change);
+    else if (change) send(change);
+  };
+
+  const dnd: DndHandlers = {
+    sensors,
+    onDragStart: drag.onDragStart,
+    onDragOver: drag.onDragOver,
+    onDragEnd,
+    onDragCancel: endDrag,
+  };
+
+  return { byId, columns: drag.columns, active: drag.active, dnd, ...confirm };
+}
+
+const NO_COLUMN: string = 'no column';
+const nameOf = (id: Dnd.UniqueIdentifier): string => Board.columnNamed(String(id)) ?? NO_COLUMN;
+
+/** Where a drag is, for a screen reader: read from what it is over now, not from the last render. */
+function placeOf(over: Dnd.Over | null): string {
+  if (!over) return NO_COLUMN;
+  const id: Dnd.UniqueIdentifier = hasSortableData(over)
+    ? over.data.current.sortable.containerId
+    : over.id;
+
+  const column: string = nameOf(id);
+  if (!hasSortableData(over)) return column;
+  const { index, items } = over.data.current.sortable;
+  const place: string = `${column}, position ${index + 1} of ${items.length}`;
+
+  return place;
+}
+
+/** How `column` looks while `active` is dragged. */
+function dropStateOf(column: Board.ColumnId, active?: TicketSummary): DropState {
+  if (!active) return 'idle';
+  if (Board.dropsOn(active, column)) return 'target';
+  if (column === Board.columnOf(active)) return 'home';
+  return 'refused';
+}
+
+/** The line under the toolbar: where the picked-up ticket can go, or how to drag one. */
+function DragHint({ active }: { active?: TicketSummary }) {
+  return (
+    // NOTE: always shown, so a pickup does not shift the columns; only a drag's hint is announced.
+    <p className="border-line text-muted border-b px-3.5 py-2 text-[13px]">
+      <span role="status">{active && Board.moveHint(active)}</span>
+      {!active && <span aria-hidden="true">{IDLE_HINT}</span>}
+    </p>
+  );
+}
+
+const DRAG_HOW: Dnd.ScreenReaderInstructions = {
+  draggable:
+    'To move a ticket, press Space, use the arrow keys to move it within its column or to the next one, and press Space again to drop it. Escape cancels.',
+};
+
+/** What a screen reader hears as a ticket is picked up, moved, dropped or put back. */
+function announcementsOf(byId: ById): Dnd.Announcements {
+  const title = (id: Dnd.UniqueIdentifier): string => ticketIn(byId, id)?.title ?? 'ticket';
+  const announcements: Dnd.Announcements = {
+    onDragStart: ({ active: dragged }) => `Picked up ${title(dragged.id)}.`,
+    onDragOver: ({ active: dragged, over }) => `${title(dragged.id)} is over ${placeOf(over)}.`,
+    onDragEnd: ({ active: dragged }) => `Dropped ${title(dragged.id)}.`,
+    onDragCancel: ({ active: dragged }) =>
+      `Move cancelled. ${title(dragged.id)} is back where it was.`,
+  };
+
+  return announcements;
+}
+
+const isOne = (count: number): boolean => count === 1;
+const isAny = (count: number): boolean => count > 0;
+
+function ColumnHeader({
+  column,
+  shown,
+  waiting,
+}: {
+  column: (typeof Board.COLUMNS)[number];
+  /** How many cards show, or "shown/total" while a filter hides some. */
+  shown: string | number;
+  waiting: number;
+}) {
+  return (
+    <header className="flex h-8 items-center gap-2 px-1.5">
+      <ColumnIcon id={column.id} color={column.color} />
+      <h2 className="text-sm font-medium">{column.name}</h2>
+      <span className="label tabular-nums">{shown}</span>
+      {isAny(waiting) && (
+        <span className="text-human font-mono text-[11px]">
+          {waiting} {isOne(waiting) ? 'needs' : 'need'} a person
+        </span>
+      )}
+    </header>
+  );
+}
+
+type BoardDrag = Omit<ReturnType<typeof useBoardDrag>, 'merge' | 'confirmMerge' | 'cancelMerge'>;
+
+interface ColumnsView {
+  board: BoardDrag;
+  /** Whether a filter hides some cards. */
+  filtered: boolean;
+  /** How many tickets a column holds, filter aside. */
+  count: (id: string) => number;
+}
+
+/** One column of the board: its header, its cards, or why it has none. */
+function DragColumn({
+  column,
+  board,
+  filtered,
+  count,
+}: ColumnsView & { column: (typeof Board.COLUMNS)[number] }) {
+  const { byId, columns, active } = board;
+  const ids: string[] = columns[column.id];
+  const total: number = count(column.id);
+  const waiting: number = ids.filter((id) => Board.isWaiting(byId.get(id))).length;
+  const shown: string | number = filtered ? `${ids.length}/${total}` : ids.length;
+  const hidden: boolean = filtered && isAny(total);
+  const empty: string = hidden ? 'Nothing matches the filter' : 'No tickets here';
+  const header: ReactNode = <ColumnHeader column={column} shown={shown} waiting={waiting} />;
+
+  return (
+    <Column column={column} ids={ids} drop={dropStateOf(column.id, active)} header={header}>
+      {ids.map((id) => {
+        const ticket: TicketSummary | undefined = byId.get(id);
+        return ticket && <SortableCard key={id} ticket={ticket} />;
+      })}
+      {!ids.length && <Empty>{empty}</Empty>}
+    </Column>
+  );
+}
+
+/** The columns, with dragging: the drop targets, the announcements and the card under the pointer. */
+function DragColumns({ board, filtered, count }: ColumnsView) {
+  const announcements: Dnd.Announcements = announcementsOf(board.byId);
+  return (
+    <Dnd.DndContext
+      {...board.dnd}
+      collisionDetection={collision}
+      accessibility={{ screenReaderInstructions: DRAG_HOW, announcements }}
+    >
+      <div className="flex overflow-x-auto @[1180px]:grid @[1180px]:grid-cols-5">
+        {Board.COLUMNS.map((c) => (
+          <DragColumn key={c.id} column={c} board={board} filtered={filtered} count={count} />
+        ))}
+      </div>
+      <Dnd.DragOverlay>
+        {board.active && (
+          <div className={cx(CARD, 'shadow-lift rotate-1 cursor-grabbing')}>
+            <TicketCard ticket={board.active} />
+          </div>
+        )}
+      </Dnd.DragOverlay>
+    </Dnd.DndContext>
+  );
+}
 
 export function Component() {
   const tickets = useTickets();
-  const [filter, setFilter] = useState<TicketFilter>({});
+  const [filter, setFilter] = useState<Board.TicketFilter>({});
   const [showClosed, setShowClosed] = useState(false);
   const [creating, setCreating] = useState(false);
 
@@ -32,19 +498,20 @@ export function Component() {
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  const closed = tickets.filter(isClosed).length;
-  const onBoard = tickets.filter((t) => showClosed || !isClosed(t));
-  const shown = onBoard.filter((t) => matchesFilter(t, filter));
+  const closed = tickets.filter(Board.isClosed).length;
+  const onBoard = tickets.filter((t) => showClosed || !Board.isClosed(t));
+  const shown = onBoard.filter((t) => Board.matchesFilter(t, filter));
   const filtered = shown.length !== onBoard.length;
-  const count = (id: string) => onBoard.filter((t) => columnOf(t) === id).length;
+  const count = (id: string) => onBoard.filter((t) => Board.columnOf(t) === id).length;
   const done = count('done');
+  const { merge, confirmMerge, cancelMerge, ...board } = useBoardDrag(tickets, shown);
 
   return (
     <>
       <PageHeader
         title="Who's building"
         accent="what."
-        lede="Forge moves a ticket from column to column as its agents plan, build and review it. A ticket that needs a person waits where it is."
+        lede="Forge moves a ticket from column to column as its agents plan, build and review it. Drag one to start it, to approve its plan or its review, or to order its column."
       >
         <span className="label tabular-nums">
           {onBoard.length
@@ -74,9 +541,9 @@ export function Component() {
               />
             </label>
             <div role="group" aria-label="Filter by owner" className="flex gap-1.5">
-              {countBy(tickets, (t) => [t.user_id]).map(([user]) => {
+              {Board.countBy(tickets, (t) => [t.user_id]).map(([user]) => {
                 const open = tickets.filter(
-                  (t) => t.user_id === user && t.status !== 'done' && !isClosed(t),
+                  (t) => t.user_id === user && t.status !== 'done' && !Board.isClosed(t),
                 ).length;
                 const on = filter.user === user;
                 return (
@@ -104,7 +571,7 @@ export function Component() {
             </div>
             <span className="bg-line h-5 w-px" />
             <div role="group" aria-label="Filter by tag" className="flex flex-wrap gap-1.5">
-              {countBy(tickets, (t) => t.tags)
+              {Board.countBy(tickets, (t) => t.tags)
                 .slice(0, 8)
                 .map(([tag]) => {
                   const on = filter.tag === tag;
@@ -134,7 +601,7 @@ export function Component() {
             )}
             <div className="ml-auto grid min-w-52 gap-1.5 max-xl:ml-0 max-xl:basis-full">
               <div className="bg-panel2 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
-                {COLUMNS.map((c) => (
+                {Board.COLUMNS.map((c) => (
                   <span
                     key={c.id}
                     style={{ flex: count(c.id), background: c.color }}
@@ -143,7 +610,7 @@ export function Component() {
                 ))}
               </div>
               <div className="label flex flex-wrap gap-x-3.5 gap-y-1">
-                {COLUMNS.map((c) => (
+                {Board.COLUMNS.map((c) => (
                   <span key={c.id}>
                     <i
                       className="mr-1.5 inline-block size-2 rounded-full"
@@ -155,42 +622,13 @@ export function Component() {
               </div>
             </div>
           </div>
-          <div className="flex overflow-x-auto @[1180px]:grid @[1180px]:grid-cols-5">
-            {COLUMNS.map((c) => {
-              const cards = shown.filter((t) => columnOf(t) === c.id);
-              const waiting = cards.filter((t) => t.status === 'waiting').length;
-              return (
-                <section
-                  key={c.id}
-                  aria-label={c.name}
-                  className="border-line flex w-[290px] shrink-0 flex-col gap-2.5 border-r p-2.5 last:border-r-0 @[1180px]:w-auto"
-                >
-                  <header className="flex h-8 items-center gap-2 px-1.5">
-                    <ColumnIcon id={c.id} color={c.color} />
-                    <h2 className="text-sm font-medium">{c.name}</h2>
-                    <span className="label tabular-nums">
-                      {filtered ? `${cards.length}/${count(c.id)}` : cards.length}
-                    </span>
-                    {waiting > 0 && (
-                      <span className="text-human font-mono text-[11px]">
-                        {waiting} {waiting === 1 ? 'needs' : 'need'} a person
-                      </span>
-                    )}
-                  </header>
-                  {cards.map((t) => (
-                    <TicketCard key={t.id} ticket={t} />
-                  ))}
-                  {!cards.length && (
-                    <Empty>
-                      {count(c.id) && filtered ? 'Nothing matches the filter' : 'No tickets here'}
-                    </Empty>
-                  )}
-                </section>
-              );
-            })}
-          </div>
+          <DragHint active={board.active} />
+          <DragColumns board={board} filtered={filtered} count={count} />
         </section>
       </div>
+      {merge && (
+        <ConfirmMergeDialog ticket={merge.ticket} onConfirm={confirmMerge} onClose={cancelMerge} />
+      )}
       {creating && <NewTicketDialog onClose={() => setCreating(false)} />}
     </>
   );

@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { dodOf, mapBoard, mapDesign, mapTicket, repositoriesOf, toSql } from './import-board.mjs';
+import {
+  repositoriesOf,
+  keptPullsSql,
+  mapDesign,
+  mapTicket,
+  mapBoard,
+  toSql,
+  dodOf,
+} from './import-board.mjs';
 
 const NOW = 1_800_000_000_000;
 let n = 0;
-const options = { number: 7, now: NOW, uuid: () => `id-${++n}` };
+const PIPELINE = { version: 1, config: 'sha', briefs: { work: "Do the ticket's work" } };
+const options = { number: 7, now: NOW, pipeline: PIPELINE, uuid: () => `id-${++n}` };
 const PLAN = `## Repos
 [example/api](https://github.com/example/api)
 
@@ -32,8 +41,9 @@ const gates = (m) => m.gates.map((g) => `${g.kind} ${g.status}`);
 
 describe('mapTicket', () => {
   it('keeps the key, owner, part and times, and sets what forge sets on create', () => {
+    // Unpadded, as forge writes keys, so tickets_key_unique refuses a key forge already gave out.
     expect(mapTicket(ticket(), options).ticket).toMatchObject({
-      key: 'GM-007',
+      key: 'GM-7',
       title: 'Rate limit the API',
       description: 'Limit every endpoint.',
       type: 'triage',
@@ -43,10 +53,49 @@ describe('mapTicket', () => {
       priority: 'high',
       risk_level: null,
       auto_approve: false,
-      config_version: 1,
+      pipeline: PIPELINE,
       created: 1000,
       modified: 2000,
     });
+  });
+
+  it("ranks a ticket by the board's order, or newest first without one", () => {
+    // The board counts seconds; forge ranks by -ms.
+    expect(mapTicket(ticket({ order: 3.5 }), options).ticket.rank).toBe(3500);
+    expect(mapTicket(ticket({ order: -1797262812 }), options).ticket.rank).toBe(-1797262812000);
+    expect(mapTicket(ticket(), options).ticket.rank).toBe(-1000);
+    expect(mapTicket(ticket({ createdAt: undefined }), options).ticket.rank).toBe(-NOW);
+  });
+
+  it.each([
+    { col: 'review', merged: null },
+    { col: 'done', merged: 2000 },
+  ])('gives a $col ticket its pull request row, on the build run', ({ col, merged }) => {
+    const pr = 'https://github.com/Example/API/pull/41';
+    const m = mapTicket(ticket({ col, pr }), options);
+    const build = m.stations.find((r) => r.name === 'build');
+    expect(m.pull_requests).toEqual([
+      {
+        id: expect.any(String),
+        ticket_id: m.ticket.id,
+        run_id: build.id,
+        repo: 'example/api',
+        number: 41,
+        url: pr,
+        merged,
+        merge_error: null,
+        created: 2000,
+        modified: 2000,
+      },
+    ]);
+  });
+
+  it.each([
+    { name: 'a review ticket without a pull request', over: { col: 'review' } },
+    { name: 'a backlog ticket', over: { col: 'ready', pr: 'https://github.com/a/b/pull/1' } },
+    { name: 'a build ticket', over: { col: 'doing', pr: 'https://github.com/a/b/pull/1' } },
+  ])('gives $name no pull request row', ({ over }) => {
+    expect(mapTicket(ticket(over), options).pull_requests).toEqual([]);
   });
 
   it('fills in what forge requires when the board has nothing', () => {
@@ -201,23 +250,76 @@ describe('mapBoard and toSql', () => {
 
   it('gives tickets without a number the next ones', () => {
     expect(mapBoard(board, { now: NOW }).map((m) => m.ticket.key)).toEqual([
-      'GM-013',
-      'GM-007',
-      'GM-012',
+      'GM-13',
+      'GM-7',
+      'GM-12',
     ]);
   });
 
-  it('replaces earlier imports in one transaction and moves the key sequence past them', () => {
-    const sql = toSql(mapBoard([ticket({ title: "It's done", col: 'review' })], { now: NOW }));
+  it('replaces earlier imports of its keys in one transaction and moves the key sequence past them', () => {
+    const sql = toSql(
+      mapBoard([ticket({ title: "It's done", col: 'review' })], { now: NOW, pipeline: PIPELINE }),
+    );
     const lines = sql.split('\n');
-    expect(lines[0]).toBe('BEGIN;');
-    expect(lines[1]).toBe("DELETE FROM tickets WHERE origin = 'import';");
+    expect(lines.slice(0, 4)).toEqual([
+      'BEGIN;',
+      'SET standard_conforming_strings = on;',
+      "SET client_encoding = 'UTF8';",
+      "DELETE FROM tickets WHERE origin = 'import' AND key = ANY(ARRAY['GM-7', 'GM-007']::text[]);",
+    ]);
     expect(lines.at(-1)).toBe('COMMIT;');
     expect(lines.at(-2)).toContain("setval('tickets_key_seq', GREATEST(7,");
+    // Never back: forge may have handed out numbers past the highest key it kept.
+    expect(lines.at(-2)).toContain('(SELECT last_value FROM tickets_key_seq), 1));');
     expect(sql).toContain("'It''s done'");
     expect(sql).toContain("ARRAY['forge-backend']::text[]");
+    expect(sql).toContain(
+      `'{"version":1,"config":"sha","briefs":{"work":"Do the ticket''s work"}}'::jsonb`,
+    );
     expect(lines.filter((l) => l.startsWith('INSERT INTO stations'))).toHaveLength(2);
     expect(lines.filter((l) => l.startsWith('INSERT INTO gates'))).toHaveLength(1);
+  });
+
+  it('replaces an earlier padded import of each key once, and counts only the pull requests of the keys it wrote', () => {
+    const mapped = mapBoard([ticket(), ticket({ id: 'b3', num: 1234 })], { now: NOW });
+    expect(toSql(mapped).split('\n')[3]).toBe(
+      "DELETE FROM tickets WHERE origin = 'import' AND key = ANY(ARRAY['GM-7', 'GM-1234', 'GM-007']::text[]);",
+    );
+    expect(keptPullsSql(mapped)).toBe(
+      "SELECT count(*) FROM pull_requests WHERE ticket_id IN (SELECT id FROM tickets WHERE origin = 'import' AND key = ANY(ARRAY['GM-7', 'GM-1234']::text[]));",
+    );
+  });
+
+  it('inserts a pull request once, and leaves one forge already has', () => {
+    const pr = 'https://github.com/example/api/pull/41';
+    const sql = toSql(mapBoard([ticket({ col: 'done', pr })], { now: NOW }));
+    const rows = sql.split('\n').filter((l) => l.startsWith('INSERT INTO pull_requests'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain(
+      "'example/api', 41, 'https://github.com/example/api/pull/41', 2000, NULL",
+    );
+    expect(rows[0].endsWith(' ON CONFLICT (repo, number) DO NOTHING;')).toBe(true);
+  });
+
+  it('reads a key number past a prefix with a dash, and drops NUL and a lone surrogate from stored JSON', () => {
+    const mapped = mapBoard([ticket({ col: 'review', review: 'fine\0\ud83d' })], {
+      now: NOW,
+      prefix: 'GM-X',
+    });
+    const sql = toSql(mapped);
+    expect(mapped[0].ticket.key).toBe('GM-X-7');
+    expect(sql).toContain("setval('tickets_key_seq', GREATEST(7,");
+    expect(sql).toContain("substring(key from '[0-9]+$')::int");
+    expect(sql).toContain('"summary":"fine\ufffd"');
+    expect(sql).not.toContain('\\u0000');
+    expect(sql).not.toContain('\\ud83d');
+  });
+
+  it('refuses a time that is not a number, and names the ticket and the column', () => {
+    const mapped = mapBoard([ticket({ createdAt: '2026-12-01T10:00:00Z', updatedAt: undefined })], {
+      now: NOW,
+    });
+    expect(() => toSql(mapped)).toThrow('GM-7: rank is NaN, not a number');
   });
 });
 
@@ -258,10 +360,11 @@ describe('designs', () => {
     expect(mapDesign({ ...design, url: undefined }, { now: NOW })).toBeUndefined();
   });
 
-  it('are inserted once per url, and only where forge has an artifacts table', () => {
-    const sql = toSql([], [mapDesign(design, { now: NOW, uuid })]);
-    expect(sql).toContain("IF to_regclass('artifacts') IS NOT NULL THEN");
-    expect(sql).toContain(
+  it('are inserted once per url, as plain statements a value cannot break out of', () => {
+    const sql = toSql([], [mapDesign({ ...design, name: '$import$; DROP' }, { now: NOW, uuid })]);
+    expect(sql).not.toContain('DO $');
+    expect(sql).toContain("'$import$; DROP'");
+    expect(sql.replace("'$import$; DROP'", "'API reference'")).toContain(
       "INSERT INTO artifacts (id, type, name, url, user_id, created, modified) VALUES ('a1', 'design', 'API reference', 'https://example.com/designs/api', 'import', 1000, 1000) ON CONFLICT (url) DO NOTHING;",
     );
     expect(toSql([])).not.toContain('artifacts');

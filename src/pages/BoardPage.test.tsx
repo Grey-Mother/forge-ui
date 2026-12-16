@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
-import { MemoryRouter } from 'react-router';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TicketSummary } from '../api/types';
+import { setPref } from '../lib/prefs';
+import { ToastProbe, toastText, writes } from '../test/helpers';
 import { toCreateTicket } from '../components/NewTicketDialog';
 import { Component as BoardPage } from './BoardPage';
 
@@ -22,6 +24,7 @@ const ticket = (over: Partial<TicketSummary>): TicketSummary => ({
   pipeline_id: 'p',
   user_id: 'maya',
   station: 'intake',
+  rank: 0,
   auto_approve: false,
   config_version: 1,
   created: '2026-12-08T10:15:00.000Z',
@@ -38,34 +41,44 @@ const TICKETS = [
     user_id: 'jonas',
   }),
   ticket({ key: 'GM-003', title: 'Warm workers', station: 'build', status: 'in_progress' }),
-  ticket({ key: 'GM-004', title: 'Rate limit the API', station: 'review', status: 'waiting' }),
+  ticket({
+    key: 'GM-004',
+    title: 'Rate limit the API',
+    station: 'review',
+    status: 'waiting',
+    gate: { id: 'g4', kind: 'code_review', created: '2026-12-08T10:15:00.000Z' },
+  }),
   ticket({ key: 'GM-005', title: 'API keys', station: 'review', status: 'done' }),
   ticket({ key: 'GM-006', title: 'Old idea', station: 'plan', status: 'cancelled' }),
+  ticket({ key: 'GM-007', title: 'Audit log', rank: 10 }),
+  ticket({ key: 'GM-008', title: 'Export to CSV', rank: 20 }),
 ];
+const LIST = { metadata: { limit: 50, page: 1, total: TICKETS.length }, data: TICKETS };
+/** What forge answers to anything but the list: the ticket a write or a single read returns. */
+let reply: TicketSummary;
+const isList = (url: unknown): boolean => String(url).includes('/v1/tickets?');
 
-beforeEach(() =>
+beforeEach(() => {
+  reply = TICKETS[0]!;
   vi.stubGlobal(
     'fetch',
-    vi.fn(() =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({
-            metadata: { limit: 50, page: 1, total: TICKETS.length },
-            data: TICKETS,
-          }),
-        ),
-      ),
+    vi.fn((url: unknown) =>
+      Promise.resolve(new Response(JSON.stringify(isList(url) ? LIST : reply))),
     ),
-  ),
-);
+  );
+});
 afterEach(() => vi.unstubAllGlobals());
 
 function renderBoard() {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
+        <ToastProbe />
         <Suspense fallback="loading">
-          <BoardPage />
+          <Routes>
+            <Route path="/" element={<BoardPage />} />
+            <Route path="/tickets/:id" element={<p>the ticket page</p>} />
+          </Routes>
         </Suspense>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -82,9 +95,37 @@ it("puts each ticket in the column of forge's station and status", async () => {
   expect((await column('Review')).getByText('Rate limit the API')).toBeInTheDocument();
   // Done wherever forge left the station.
   expect((await column('Done')).getByText('API keys')).toBeInTheDocument();
-  expect(
-    (await column('Review')).getByRole('link', { name: /Rate limit the API/ }),
-  ).toHaveAttribute('href', '/tickets/GM-004');
+});
+
+it('opens a ticket from its card, by click or Enter', async () => {
+  const user = userEvent.setup();
+  renderBoard();
+  await user.click((await column('Review')).getByRole('button', { name: /Rate limit the API/ }));
+  expect(screen.getByText('the ticket page')).toBeInTheDocument();
+});
+
+it('says where a ticket can go when it is picked up with the keyboard', async () => {
+  const IDLE = 'Drag a card to start it, approve it, or reorder its column.';
+  const user = userEvent.setup();
+  renderBoard();
+  // The idle line always shows, but only a drag's hint goes to the live region.
+  const line = (await screen.findByText(IDLE)).closest('p')!;
+  const hint = within(line).getByRole('status');
+  expect(hint).toBeEmptyDOMElement();
+  expect(within(line).getByText(IDLE)).toHaveAttribute('aria-hidden', 'true');
+  (await column('Build')).getByRole('button', { name: /Warm workers/ }).focus();
+  await user.keyboard(' ');
+  expect(hint).toHaveTextContent(
+    'GM-003 can only be reordered in its column: forge moves it on when its agent finishes.',
+  );
+  expect(line).not.toHaveTextContent(IDLE);
+  await user.keyboard('{Escape}');
+  expect(hint).toBeEmptyDOMElement();
+  expect(line).toHaveTextContent(IDLE);
+
+  (await column('Backlog')).getByRole('button', { name: /Dark theme/ }).focus();
+  await user.keyboard(' ');
+  expect(hint).toHaveTextContent('Drop GM-001 on Plan to start it, or reorder it in its column.');
 });
 
 it('hides closed tickets until asked', async () => {
@@ -126,6 +167,7 @@ it('checks a new ticket against the contract before it is sent', () => {
     priority: 'high',
     risk: { level: 'R1', reason: 'small' },
   });
+  expect(toCreateTicket({ ...form, status: 'ready' })).toMatchObject({ status: 'ready' });
   expect(toCreateTicket({ ...form, title: ' ' })).toBe('Give the ticket a title.');
   expect(toCreateTicket({ ...form, repositories: 'not a repo' })).toMatch(/owner\/name/);
   expect(toCreateTicket({ ...form, dod: '' })).toBe('Add at least one done criterion.');
@@ -135,11 +177,48 @@ it('says what is missing instead of sending a bad ticket', async () => {
   const user = userEvent.setup();
   renderBoard();
   await user.click(await screen.findByRole('button', { name: /New ticket/ }));
-  await user.click(await screen.findByRole('button', { name: 'Submit ticket' }));
+  await user.click(await screen.findByRole('button', { name: 'Start now' }));
   expect(screen.getByRole('alert')).toHaveTextContent('Give the ticket a title.');
   await user.type(screen.getByRole('textbox', { name: 'Title' }), 'T');
-  await user.click(screen.getByRole('button', { name: 'Submit ticket' }));
+  await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
   expect(screen.getByRole('alert')).toHaveTextContent('Describe what to build.');
+});
+
+it.each([
+  {
+    button: 'Save to backlog',
+    status: 'ready',
+    answer: {},
+    said: 'GM-001 saved to the backlog.',
+  },
+  {
+    button: 'Start now',
+    status: 'in_progress',
+    answer: { station: 'plan', status: 'in_progress' } as const,
+    said: 'GM-001 started. It is at plan.',
+  },
+])('"$button" submits the ticket with status $status', async ({ button, status, answer, said }) => {
+  const user = userEvent.setup();
+  setPref('me', 'maya');
+  reply = { ...TICKETS[0]!, ...answer };
+  renderBoard();
+  await user.click(await screen.findByRole('button', { name: /New ticket/ }));
+  await user.type(screen.getByRole('textbox', { name: 'Title' }), 'T');
+  await user.type(screen.getByRole('textbox', { name: /Description/ }), 'D');
+  await user.type(screen.getByRole('textbox', { name: /Repositories/ }), 'example/api');
+  await user.type(screen.getByRole('textbox', { name: /Done when/ }), 'one');
+  await user.click(screen.getByRole('button', { name: button }));
+  const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'POST');
+  expect(String(post?.[0])).toBe('/api/v1/tickets');
+  expect(JSON.parse(post?.[1]?.body as string)).toEqual({
+    title: 'T',
+    description: 'D',
+    origin: 'ui',
+    repositories: ['example/api'],
+    dod: ['one'],
+    status,
+  });
+  await waitFor(() => expect(toastText()).toBe(said));
 });
 
 it('keeps cards lean: a cue only for what needs attention, and no station track', async () => {
@@ -147,4 +226,133 @@ it('keeps cards lean: a cue only for what needs attention, and no station track'
   expect((await column('Plan')).getByText('Needs a person')).toBeInTheDocument();
   expect((await column('Build')).queryByText('In progress')).not.toBeInTheDocument();
   expect(screen.queryByRole('img', { name: /Intake:/ })).not.toBeInTheDocument();
+});
+
+describe('dragging by keyboard', () => {
+  const COLUMN_NAMES = ['Backlog', 'Plan', 'Build', 'Review', 'Done'];
+  const COLUMN_WIDTH = 300;
+  const CARD_HEIGHT = 100;
+
+  // NOTE: jsdom lays nothing out, and dnd-kit steers a keyboard drag by where the cards are.
+  function layOut(this: Element): DOMRect {
+    const section = this.closest('section[aria-label]');
+    const x = COLUMN_NAMES.indexOf(section?.getAttribute('aria-label') ?? '') * COLUMN_WIDTH;
+    // The drag overlay sits outside the columns: it starts where the picked-up card is.
+    const picked = document.activeElement?.closest('section[aria-label] [role="button"]');
+    if (!section || x < 0) return picked ? layOut.call(picked) : new DOMRect();
+    const card = [...section.querySelectorAll('[role="button"]')].indexOf(this);
+    return card < 0
+      ? new DOMRect(x, 40, 280, 900)
+      : new DOMRect(x, 50 + card * CARD_HEIGHT, 280, 80);
+  }
+
+  /** Picks a card up with Space, moves it with the arrow keys and drops it with Space. */
+  async function drag(columnName: string, card: RegExp, keys: string) {
+    const user = userEvent.setup();
+    renderBoard();
+    (await column(columnName)).getByRole('button', { name: card }).focus();
+    await user.keyboard(' ');
+    await user.keyboard(keys);
+    await user.keyboard(' ');
+    return user;
+  }
+
+  beforeEach(() => {
+    setPref('me', 'maya');
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(layOut);
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('starts a backlog ticket dropped on Plan, at the place it was dropped', async () => {
+    reply = { ...TICKETS[0]!, station: 'plan', status: 'in_progress' };
+    await drag('Backlog', /Dark theme/, '{ArrowRight}');
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        {
+          url: '/api/v1/tickets/GM-001',
+          method: 'PATCH',
+          // One above the ticket it was dropped on, whose rank is 0.
+          body: { status: 'in_progress', rank: -1 },
+        },
+      ]),
+    );
+    await waitFor(() => expect(toastText()).toBe('GM-001 moved to Plan.'));
+  });
+
+  it('tells a screen reader where the card is now, and does not open it on Enter', async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    (await column('Backlog')).getByRole('button', { name: /Dark theme/ }).focus();
+    await user.keyboard(' ');
+    await user.keyboard('{ArrowRight}');
+    await waitFor(() =>
+      expect(document.querySelector('[aria-live="assertive"]')).toHaveTextContent(
+        'Dark theme is over Plan, position 1 of 2.',
+      ),
+    );
+    await user.keyboard('{Enter}');
+    expect(screen.queryByText('the ticket page')).not.toBeInTheDocument();
+    expect(writes()).toEqual([]);
+    await user.keyboard('{Escape}');
+    expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
+  });
+
+  it('reorders inside a column with the midpoint of the new neighbours', async () => {
+    await drag('Backlog', /Export to CSV/, '{ArrowUp}');
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        { url: '/api/v1/tickets/GM-008', method: 'PATCH', body: { rank: 5 } },
+      ]),
+    );
+    expect(toastText()).toBe('');
+  });
+
+  it('refuses a drop on a column forge has no action for, and says why', async () => {
+    await drag('Build', /Warm workers/, '{ArrowRight}');
+    expect(toastText()).toBe(
+      'GM-003 cannot go to Review. GM-003 can only be reordered in its column: forge moves it on when its agent finishes.',
+    );
+    expect(writes()).toEqual([]);
+    expect((await column('Build')).getByText('Warm workers')).toBeInTheDocument();
+  });
+
+  it('asks before a drop on Done, which merges, and says when the merge failed', async () => {
+    reply = {
+      ...TICKETS[3]!,
+      pull_requests: [
+        { repo: 'example/api', number: 7, url: 'https://github.com/example/api/pull/7' },
+        {
+          repo: 'example/web',
+          number: 9,
+          url: 'https://github.com/example/web/pull/9',
+          merge_error: 'Pull Request is not mergeable',
+        },
+      ],
+    };
+    const user = await drag('Review', /Rate limit the API/, '{ArrowRight}');
+    const dialog = within(screen.getByRole('dialog', { name: 'Approve and merge GM-004?' }));
+    expect(dialog.getByText(/Forge then merges its pull requests/)).toBeInTheDocument();
+    expect(writes()).toEqual([]);
+
+    await user.click(dialog.getByRole('button', { name: 'Approve and merge' }));
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        { url: '/api/v1/gates/g4', method: 'PATCH', body: { status: 'approved' } },
+      ]),
+    );
+    await waitFor(() =>
+      expect(toastText()).toBe(
+        'GM-004 was approved, but its merge failed: Pull Request is not mergeable',
+      ),
+    );
+  });
+
+  it('merges nothing when the confirm is declined', async () => {
+    const user = await drag('Review', /Rate limit the API/, '{ArrowRight}');
+    await user.click(screen.getByRole('button', { name: 'Not yet' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(writes()).toEqual([]);
+    expect((await column('Review')).getByText('Rate limit the API')).toBeInTheDocument();
+  });
 });

@@ -12,6 +12,9 @@ server {
   location /api/ {
     proxy_pass ${FORGE_API_URL}/;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    # Above GITHUB_WRITE_TIMEOUT_MS (120 s, src/api/index.ts), so the browser gives up before nginx.
+    proxy_read_timeout 130s;
+    proxy_send_timeout 130s;
   }
 
   # SPA fallback

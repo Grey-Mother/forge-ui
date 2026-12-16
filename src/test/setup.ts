@@ -1,10 +1,12 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach } from 'vitest';
+import { toast } from '../lib/toast';
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  toast('');
 });
 
 // jsdom has no modal dialogs or popovers.
