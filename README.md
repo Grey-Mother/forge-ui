@@ -51,14 +51,14 @@ All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new U
 
 ## Importing a board
 
-`pnpm import:board` writes tickets, runs and gates straight into forge's Postgres through `docker exec`, in one transaction. It is for a local forge only.
+`pnpm import:board` writes tickets, runs and gates straight into forge's Postgres through `docker exec`, in one transaction. It is for a local forge only, 1.2.0 or newer, and forge must be running: each ticket gets a copy of forge's pipeline (`GET /v1/pipeline`), as a ticket made in forge does.
 
 - It reads `src/seed/board.local.json` (an export of a Grey Mother board, **gitignored**) or, when that is missing, the invented `src/seed/demo.json`.
 - The board's designs become artifacts of type `design`. A link forge already has is left as it is, and a forge without an artifacts table skips them.
 - Each ticket keeps its key (`GM-012`) and its place: Backlog is `intake`/`ready`, Plan is `plan` with an open `plan_approval` gate, Build is `build` with a running run, Review is `review` with an open `code_review` gate, Done is `deploy`/`done`.
 - Run it again at any time: it first deletes what it imported before (`origin = 'import'`). Tickets created in forge are left alone.
 - `pnpm import:board --dry-run` prints the SQL instead.
-- Env: `FORGE_PG_CONTAINER` (`postgres`), `FORGE_PG_USER` (`postgres`), `FORGE_PG_DB` (`forge`), `TICKET_KEY_PREFIX` (`GM`).
+- Env: `FORGE_PG_CONTAINER` (`postgres`), `FORGE_PG_USER` (`postgres`), `FORGE_PG_DB` (`forge`), `FORGE_API_URL` (`http://localhost:4500`, the forge on that database), `TICKET_KEY_PREFIX` (`GM`).
 
 Imported runs have no agent behind them. Forge's run timeout treats them like any other: a run left `requested` or `running` is failed and retried, and the ticket ends up waiting for a person.
 

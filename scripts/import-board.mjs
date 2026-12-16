@@ -4,8 +4,11 @@
 //   pnpm import:board             write to Postgres through `docker exec`
 //   pnpm import:board --dry-run   print the SQL instead
 //
+// Forge must be running: every ticket keeps a copy of the pipeline it was made under, and forge
+// answers the one to copy.
+//
 // Env: FORGE_PG_CONTAINER (postgres), FORGE_PG_USER (postgres), FORGE_PG_DB (forge),
-// TICKET_KEY_PREFIX (GM).
+// FORGE_API_URL (http://localhost:4500), TICKET_KEY_PREFIX (GM).
 // Run it again at any time: it first deletes the tickets it imported before (origin = 'import').
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -71,9 +74,10 @@ const pullRequest = (url) => {
 
 /**
  * One board ticket as forge rows: the ticket, its runs (`stations`) and its gates.
- * `number` is the key's number; `now` is when the import runs.
+ * `number` is the key's number; `now` is when the import runs;
+ * `pipeline` is forge's own, which its gates, skips and retries follow.
  */
-export function mapTicket(ticket, { number, now, prefix = 'GM', uuid = randomUUID }) {
+export function mapTicket(ticket, { number, now, pipeline, prefix = 'GM', uuid = randomUUID }) {
   const id = uuid();
   const who = (ticket.who ?? '').trim();
   const created = ticket.createdAt ?? now;
@@ -195,7 +199,7 @@ export function mapTicket(ticket, { number, now, prefix = 'GM', uuid = randomUUI
       user_id: who.toLowerCase() || 'unassigned',
       station,
       auto_approve: false,
-      config_version: 1,
+      pipeline,
       created,
       modified,
     },
@@ -278,14 +282,35 @@ export function toSql(mapped, artifacts = []) {
 
 // ---- command line ----
 
-function main() {
+/** The pipeline forge stamps on a new ticket, in the form it stores. */
+async function fetchPipeline(forge) {
+  const response = await fetch(`${forge}/v1/pipeline`, {
+    headers: { 'X-Request-Id': randomUUID(), 'X-User-Id': 'import' },
+  });
+  if (!response.ok) throw new Error(`it answered ${response.status}`);
+  return response.json();
+}
+
+async function main() {
   const seed = (name) => fileURLToPath(new URL(`../src/seed/${name}`, import.meta.url));
   const file = [seed('board.local.json'), seed('demo.json')].find(existsSync);
   const { tickets, designs = [] } = JSON.parse(readFileSync(file, 'utf8'));
+  const { FORGE_API_URL = 'http://localhost:4500' } = process.env;
+  let pipeline;
+  try {
+    pipeline = await fetchPipeline(FORGE_API_URL);
+  } catch (error) {
+    console.error(
+      `No pipeline from forge at ${FORGE_API_URL}: ${error.cause?.code ?? error.message}. ` +
+        'Is forge 1.2.0 or newer running there? Nothing was imported.',
+    );
+    process.exit(1);
+  }
   const now = Date.now();
   const artifacts = designs.map((d) => mapDesign(d, { now })).filter(Boolean);
   const mapped = mapBoard(tickets, {
     now,
+    pipeline,
     prefix: process.env.TICKET_KEY_PREFIX || 'GM',
   });
   const sql = toSql(mapped, artifacts);
@@ -326,4 +351,4 @@ function main() {
   );
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
