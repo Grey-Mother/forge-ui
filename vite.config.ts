@@ -20,10 +20,21 @@ export default defineConfig(({ mode }) => {
       },
     },
     test: {
-      environment: 'jsdom',
-      globals: true,
-      setupFiles: ['src/test/setup.ts'],
-      css: false,
+      projects: [
+        {
+          extends: true,
+          test: {
+            name: 'unit',
+            include: ['{src,scripts}/**/*.test.{ts,tsx,mjs}'],
+            environment: 'jsdom',
+            globals: true,
+            setupFiles: ['src/test/setup.ts'],
+            css: false,
+          },
+        },
+        // The built image in front of a real forge: `pnpm devstack --app-image <image>` first.
+        { test: { name: 'integration', include: ['tests/integration/**/*.test.ts'] } },
+      ],
     },
   };
 });

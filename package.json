@@ -11,6 +11,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "devstack": "./scripts/devstack.sh",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "type-check": "tsc -b --noEmit",
@@ -18,9 +19,10 @@
     "lint:fix": "eslint . --fix",
     "prettier:check": "prettier --check .",
     "prettier:write": "prettier --write .",
-    "test": "vitest run",
+    "test": "vitest run --project unit",
+    "integration-tests": "vitest run --project integration",
     "import:board": "node scripts/import-board.mjs",
-    "test:watch": "vitest"
+    "test:watch": "vitest --project unit"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",

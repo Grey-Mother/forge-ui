@@ -1,0 +1,95 @@
+# A released forge with its Postgres and Kafka, and optionally the UI's image. Started by
+# scripts/devstack.sh, which sets the variables. Only forge and the UI publish a port, and no name
+# is shared with forge's own devstack, so both can run at once.
+name: forge-ui-devstack
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: forge
+    healthcheck:
+      # Over TCP: the first start runs a temporary server that listens on the socket only.
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres -d forge']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      KAFKA_NODE_ID: 0
+      KAFKA_PROCESS_ROLES: controller,broker
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 0@localhost:9093
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+    # Forge does not start without its topic, so healthy means the topic is there.
+    healthcheck:
+      test: >-
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists
+        --topic forge.station.requested --partitions 1 --replication-factor 1
+      interval: 5s
+      timeout: 20s
+      retries: 12
+
+  forge:
+    image: ghcr.io/grey-mother/forge/tags:${FORGE_VERSION:?}
+    # In the Helm chart a Job runs the migrations first.
+    entrypoint:
+      ['sh', '-c', 'node dist/integrations/postgres/migrate.js && exec node dist/index.js']
+    depends_on:
+      postgres: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+    ports:
+      - '${FORGE_PORT:-4500}:3000'
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/forge
+      KAFKA_HOST: kafka:9092
+      PIPELINE_CONFIG_PATH: /etc/forge/pipeline.yaml
+      # Fake, so nothing here can reach the real GitHub. An approved merge fails.
+      CLUSTER: local # allows the plain http URL
+      GITHUB_API_URL: http://localhost:1
+      GITHUB_APP_ID: 1
+      GITHUB_ORG: forge-local
+      GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:?}
+    volumes:
+      - ${PIPELINE_FILE:?}:/etc/forge/pipeline.yaml:ro
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://localhost:3000/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Runs under the limits of a locked-down pod, so what breaks there breaks here first.
+  ui:
+    image: ${UI_IMAGE:-forge-ui}
+    profiles: [ui]
+    depends_on:
+      forge: { condition: service_healthy }
+    ports:
+      - '${UI_PORT:-8090}:8080'
+    environment:
+      FORGE_API_URL: http://forge:3000
+    read_only: true
+    tmpfs: ['/tmp:mode=1777', '/etc/nginx/conf.d:mode=1777']
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:8080/health']
+      interval: 2s
+      timeout: 3s
+      retries: 15

@@ -1,6 +1,12 @@
 node_modules
 dist
 .git
+.github
+.devstack
+.env
+.env.*
+*.md
+tests
 .claude
 coverage
 src/seed/board.local.json
