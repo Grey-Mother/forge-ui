@@ -36,7 +36,7 @@ const CHOICES: Record<GateKind, Record<GateDecision, Choice>> = {
     },
     changes_requested: {
       label: 'Request changes',
-      does: 'Your comment is kept. Fix the pull requests by hand and merge them on GitHub.',
+      does: 'The build agent fixes the same pull requests, with your comment in its task. Review then runs again.',
       done: 'changes requested on the code',
     },
     rejected: {
