@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 CACHE_DIR="$PWD/.devstack"
 
-export FORGE_VERSION="${FORGE_VERSION:-1.2.0}"
+export FORGE_VERSION="${FORGE_VERSION:-1.3.0}"
 export PIPELINE_FILE="$CACHE_DIR/pipeline-$FORGE_VERSION.yaml"
 KEY_FILE="$CACHE_DIR/github-app.pem"
 
