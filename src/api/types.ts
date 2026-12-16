@@ -35,7 +35,7 @@ export type GateDecision = (typeof GATE_DECISIONS)[number];
 /** The body of PATCH /v1/gates/{id}. */
 export interface DecideGate {
   status: GateDecision;
-  /** Why. On a plan approval with changes requested, the next plan run's task carries it. */
+  /** Why. With changes requested, the task of the next plan or build run carries it. */
   comment?: string;
 }
 
