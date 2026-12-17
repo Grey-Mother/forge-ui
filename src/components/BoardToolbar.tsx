@@ -9,7 +9,7 @@ const SCOPE_LABEL: Record<Board.Scope, string> = {
   all: 'All',
   active: 'Active',
   waiting: 'Needs a person',
-  mine: 'Created by me',
+  mine: 'By me',
 };
 
 const FACET_LABEL: Record<Board.Facet, string> = {
