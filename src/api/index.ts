@@ -11,7 +11,7 @@ const GITHUB_WRITE_TIMEOUT_MS: number = 120_000;
 const MS_PER_SECOND: number = 1000;
 const UNREACHABLE = 'Forge is not reachable. Is it running?';
 const UNREADABLE: string = "Forge's answer could not be read.";
-const MAYBE_CHANGED: string = 'It may have gone through. Reload to see.';
+const MAYBE_CHANGED: string = 'It may have gone through. Check before you try again.';
 
 const isTimeout = (failure: unknown): boolean =>
   failure instanceof DOMException && failure.name === 'TimeoutError';

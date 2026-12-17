@@ -58,9 +58,10 @@ const EMAIL: RegExp =
 
 export const isEmail = (text: string): boolean => EMAIL.test(text);
 
-/** What looks like an address in a person's name, where one can end up in a paste. */
+/** What looks like an address in a person's name, without the quotes or brackets around it. */
 function addressesIn(name: string): string {
-  const found: string[] = name.split(/[\s,;"]+/).filter((part) => part.includes('@'));
+  const parts: string[] = name.split(/[\s,;"'()[\]]+/);
+  const found: string[] = parts.filter((part) => /.@./.test(part));
   const spaced: string = ` ${found.join(' ')} `;
 
   return spaced;
@@ -74,10 +75,13 @@ function addressesIn(name: string): string {
 export function readEmails(text: string): string[] {
   const bare: string = text
     // NOTE: quoted text is a name only in front of an address; otherwise it is what was pasted.
-    .replace(/"([^"]*)"(\s*<)?/g, (_, quoted, isName) =>
-      isName ? `${addressesIn(quoted)}<` : ` ${quoted} `,
+    .replace(/"([^"]*)"(\s*<)?/g, (_, quoted: string, opening?: string) =>
+      opening ? `${addressesIn(quoted)}<` : ` ${quoted} `,
     )
-    .replace(/([^,;\n<]*)<([^<>]*)>/g, (_, name, address) => `${addressesIn(name)}${address} `);
+    .replace(
+      /([^,;\n<]*)<([^<>]*)>/g,
+      (_, name: string, address: string) => `${addressesIn(name)}${address} `,
+    );
 
   const parts: string[] = bare.toLowerCase().split(/[\s,;]+/);
   const emails: string[] = [...new Set(parts.filter(Boolean))];

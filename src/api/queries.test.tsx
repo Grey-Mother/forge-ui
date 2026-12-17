@@ -184,7 +184,7 @@ describe('useTicketAction', () => {
       read: () => json({ ...LIST[1], station: 'review', status: 'waiting', gate: { id: 'g1' } }),
       said:
         'GM-002 is still waiting at review. Forge did not answer in 120 seconds. ' +
-        'It may have gone through. Reload to see.',
+        'It may have gone through. Check before you try again.',
     },
     {
       name: 'still waiting at the plan gate',
@@ -192,7 +192,7 @@ describe('useTicketAction', () => {
       read: () => json({ ...LIST[1], station: 'plan', status: 'waiting', gate: { id: 'g1' } }),
       said:
         'GM-002 is still waiting at plan. Forge did not answer in 120 seconds. ' +
-        'It may have gone through. Reload to see.',
+        'It may have gone through. Check before you try again.',
     },
     {
       name: 'past the plan gate',
@@ -206,7 +206,7 @@ describe('useTicketAction', () => {
       read: () => json({ description: 'boom' }, 500),
       said:
         'GM-002: Forge did not answer in 120 seconds. ' +
-        'It may have gone through. Reload to see.',
+        'It may have gone through. Check before you try again.',
     },
   ] as const)(
     'keeps an approve that timed out, and says so truthfully when forge has the ticket $name',

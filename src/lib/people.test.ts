@@ -27,7 +27,13 @@ it.each([
     text: 'noa@example.com Maya <maya@example.com>',
     emails: ['noa@example.com', 'maya@example.com'],
   },
-])('drops no address from $text', ({ text, emails }) => expect(readEmails(text)).toEqual(emails));
+  { text: "'maya@example.com' <maya@example.com>", emails: ['maya@example.com'] },
+  { text: 'Maya (maya@example.com) <maya@example.com>', emails: ['maya@example.com'] },
+  { text: 'Maya @ Acme <maya@example.com>', emails: ['maya@example.com'] },
+  { text: 'noa@example Maya <maya@example.com>', emails: ['noa@example', 'maya@example.com'] },
+])('reads just the addresses of $text', ({ text, emails }) =>
+  expect(readEmails(text)).toEqual(emails),
+);
 
 it.each([
   { text: 'maya@example.com', ok: true },

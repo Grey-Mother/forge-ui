@@ -186,9 +186,9 @@ describe('Inviting', () => {
     await invite('ada@example.com lia@example.com', 'Member');
     await screen.findByRole('heading', { name: 'Nobody new was invited' });
     await press('Invite more');
-    expect(screen.getByLabelText('Work emails, one per line')).toHaveValue(
-      'ada@example.com\nlia@example.com',
-    );
+    const field: HTMLElement = screen.getByLabelText('Work emails, one per line');
+    expect(field).toHaveValue('ada@example.com\nlia@example.com');
+    expect(field).toHaveFocus();
   });
 
   it('does not call an invite refused when forge’s answer never came', async () => {
@@ -196,7 +196,7 @@ describe('Inviting', () => {
     await invite('ada@example.com', 'Member');
     await screen.findByRole('heading', { name: 'It is not clear who was invited' });
     expect(screen.getByRole('listitem')).toHaveTextContent(
-      "ada@example.com: Forge's proxy answered 504. It may have gone through. Reload to see.",
+      "ada@example.com: Forge's proxy answered 504. It may have gone through. Check before you try again.",
     );
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
