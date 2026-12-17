@@ -5,7 +5,7 @@ The web UI of Forge (Grey Mother), a software factory: tickets go in, agents pla
 The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API serves, and stores nothing of its own.
 
 - **Board**: Backlog, Plan, Build, Review and Done. A ticket's column comes from its station and status in forge. Dragging a ticket does only what forge can really do:
-  - Backlog → Plan starts it (Build for an `R0` ticket).
+  - Backlog → Plan starts it (Build for an `R0` ticket that already has repositories).
   - Plan → Build approves its open `plan_approval` gate.
   - Review → Done approves its open `code_review` gate, which merges, so it asks first. After an approve the UI reads the ticket again: it says "moved" only when the ticket got there, and otherwise gives GitHub's merge error or says forge is still merging.
   - Inside a column it sets the ticket's `rank`, the order everyone sees.
@@ -14,7 +14,7 @@ The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API 
   - The switch on the right (`V`) shows the same tickets as a pipeline: one row each, by station (`intake → plan → build → review → deploy`).
   - Show all, active, waiting for a person or your own tickets, filter by any number of owners, tags, priorities and risks (`F`), and search (`/`). Both views share the filter, and it is in the URL, so a link or Back keeps it. `N` opens a new ticket.
 - **Tickets**: a filterable list, and a page per ticket with its description, done criteria, pull requests, repositories, risk and runs. Its `•••` menu edits it (lowering the risk needs a reason), moves it, cancels it behind a confirm, or deletes it. A done or cancelled ticket can only be reordered and deleted.
-- **New ticket**: "Start now" submits to forge, which starts the real pipeline at once. "Save to backlog" keeps it at intake until someone moves it to Plan.
+- **New ticket**: needs no repository and no name; the plan picks the repositories, and forge shows them on the ticket. "Start now" submits to forge, which starts the real pipeline at once. "Save to backlog" keeps it at intake until someone moves it to Plan.
 - **Artifacts**: references to plans, designs, data sets and links, from forge's `/v1/artifacts`. Filter by type, sort, add and delete. Designs are the artifacts of type `design`.
 - **Agents**: forge serves nothing for these yet. The page names what forge has to add.
 - **Settings**: who you are (`X-User-Id`), the theme, and forge's health.
@@ -32,7 +32,7 @@ pnpm import:board   # optional: fills forge with tickets to look at
 pnpm dev            # http://localhost:5173
 ```
 
-Then open Settings and say who you are. Without a name you can read, but not submit, move, edit, cancel or delete.
+Then open Settings and say who you are. Without a name you can read and submit tickets (owner `anonymous`), but not move, edit, cancel or delete them.
 
 | Script                           | What it does                                    |
 | -------------------------------- | ----------------------------------------------- |
