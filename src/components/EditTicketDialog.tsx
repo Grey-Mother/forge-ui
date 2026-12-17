@@ -22,7 +22,6 @@ function formOf(ticket: Ticket): Form {
   const form: Form = {
     title: ticket.title,
     description: ticket.description,
-    repositories: ticket.repositories.join('\n'),
     tags: ticket.tags.join(', '),
     dod: ticket.dod.join('\n'),
     type: ticket.type,
@@ -62,7 +61,6 @@ function textChanges(next: CreateTicket, changed: (name: string) => boolean): Up
   const body: UpdateTicket = {
     ...(changed('title') && { title: next.title }),
     ...(changed('description') && { description: next.description }),
-    ...(changed('repositories') && { repositories: next.repositories }),
     ...(changed('tags') && { tags: next.tags ?? [] }),
     ...(changed('dod') && { dod: next.dod }),
   };

@@ -404,7 +404,6 @@ describe('toUpdateTicket', () => {
   const FORM = {
     title: TICKET.title,
     description: TICKET.description,
-    repositories: 'example/api',
     tags: 'api',
     dod: TICKET.dod.join('\n'),
     type: 'feature',
@@ -420,7 +419,6 @@ describe('toUpdateTicket', () => {
       toUpdateTicket(TICKET, {
         ...FORM,
         description: 'D',
-        repositories: 'example/api\nexample/web',
         tags: '',
         dod: 'one',
         type: 'bug',
@@ -428,14 +426,10 @@ describe('toUpdateTicket', () => {
       }),
     ).toEqual({
       description: 'D',
-      repositories: ['example/api', 'example/web'],
       tags: [],
       dod: ['one'],
       type: 'bug',
       priority: 'low',
-    });
-    expect(toUpdateTicket(TICKET, { ...FORM, repositories: '' })).toEqual({
-      problems: { repositories: 'Name at least one repository, as owner/name.' },
     });
   });
 

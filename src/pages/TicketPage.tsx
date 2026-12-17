@@ -456,6 +456,9 @@ export function Component() {
           <section aria-label="Repositories" className="panel">
             <h2 className={PANEL_TITLE}>repositories · {ticket.repositories.length}</h2>
             <div className="px-4 py-3">
+              {!ticket.repositories.length && (
+                <p className="text-muted text-body">The plan picks them.</p>
+              )}
               <Folded
                 items={ticket.repositories}
                 render={(repo) => (

@@ -108,7 +108,6 @@ export interface CreateTicket {
   type?: TicketType;
   origin: TicketSummary['origin'];
   risk?: Risk;
-  repositories: string[];
   tags?: string[];
   priority?: Priority;
   dod: string[];
@@ -123,7 +122,6 @@ export interface UpdateTicket {
   type?: TicketType;
   /** Lowering the level needs a reason. */
   risk?: Risk;
-  repositories?: string[];
   tags?: string[];
   priority?: Priority;
   dod?: string[];

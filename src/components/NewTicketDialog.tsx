@@ -4,7 +4,6 @@ import { useCreateTicket } from '../api/queries';
 import type { CreateTicket, Priority, RiskLevel, Ticket, TicketType } from '../api/types';
 import { PRIORITIES, RISK_LEVELS, TICKET_TYPES } from '../api/types';
 import { nudge } from '../lib/nudge';
-import { getPref, setPref, toUserId, usePref } from '../lib/prefs';
 import { toast } from '../lib/toast';
 import { Field, invalidIf, isInvalid, useProblems, type Invalid, type Problems } from './Field';
 import { Dialog } from './Dialog';
@@ -17,7 +16,6 @@ const isPriority = (value?: string): value is Priority => PRIORITIES.some((p) =>
 const isRiskLevel = (value?: string): value is RiskLevel => RISK_LEVELS.some((r) => r === value);
 const TITLE_MAX: number = 300;
 const TAG_MAX: number = 100;
-const isRepository = (name: string): boolean => /^[\w.-]+\/[\w.-]+$/.test(name);
 const isTagTooLong = (tag: string): boolean => tag.length > TAG_MAX;
 
 const lines = (s: string) =>
@@ -36,7 +34,6 @@ const criteria = (s: string): string[] =>
 interface TicketText {
   title: string;
   description: string;
-  repositories: string[];
   dod: string[];
   tags: string[];
 }
@@ -45,7 +42,6 @@ function textOf(form: Record<string, string>): TicketText {
   const text: TicketText = {
     title: form.title?.trim() ?? '',
     description: form.description?.trim() ?? '',
-    repositories: lines(form.repositories ?? ''),
     dod: criteria(form.dod ?? ''),
     tags: lines(form.tags ?? ''),
   };
@@ -62,12 +58,9 @@ const wordsProblems = ({ title, description }: TicketText): Problems => ({
   ...(!description && { description: 'Describe what to build.' }),
 });
 
-/** What is wrong with the repositories, the done criteria and the tags. */
-function listsProblems({ repositories, dod, tags }: TicketText): Problems {
-  const bad: string | undefined = repositories.find((r) => !isRepository(r));
+/** What is wrong with the done criteria and the tags. */
+function listsProblems({ dod, tags }: TicketText): Problems {
   const problems: Problems = {
-    ...(!repositories.length && { repositories: 'Name at least one repository, as owner/name.' }),
-    ...(bad && { repositories: `"${bad}" is not a repository name. Write it as owner/name.` }),
     ...(!dod.length && { dod: 'Add at least one done criterion.' }),
     ...(tags.some(isTagTooLong) && { tags: `A tag can be at most ${TAG_MAX} characters.` }),
   };
@@ -102,12 +95,11 @@ export function toCreateTicket(form: Record<string, string>): CreateTicket | Inv
   });
 
   if (invalid) return invalid;
-  const { title, description, repositories, dod, tags } = text;
+  const { title, description, dod, tags } = text;
   const ticket: CreateTicket = {
     title,
     description,
     origin: 'ui',
-    repositories,
     dod,
     ...(tags.length && { tags }),
     ...choicesOf(form),
@@ -133,7 +125,7 @@ const isBacklog = (t: Pick<Ticket, 'status'>): boolean => t.status === BACKLOG;
 
 type Defaults = Record<string, string> | undefined;
 
-/** The ticket's text: title, description, repositories, tags and done criteria. */
+/** The ticket's text: title, description, tags and done criteria. */
 function TextFields({ defaults, problems }: { defaults: Defaults; problems: Problems }) {
   return (
     <>
@@ -161,32 +153,17 @@ function TextFields({ defaults, problems }: { defaults: Defaults; problems: Prob
           />
         )}
       </Field>
-      <div className="grid gap-3.5 sm:grid-cols-2">
-        <Field name="repositories" label="Repositories, one per line" problems={problems}>
-          {(props) => (
-            <textarea
-              {...props}
-              defaultValue={defaults?.repositories}
-              rows={2}
-              required
-              placeholder="owner/name"
-              spellCheck={false}
-              className="field text-body w-full resize-y font-mono"
-            />
-          )}
-        </Field>
-        <Field name="tags" label="Tags, comma separated" problems={problems}>
-          {(props) => (
-            <textarea
-              {...props}
-              defaultValue={defaults?.tags}
-              rows={2}
-              spellCheck={false}
-              className="field text-body w-full resize-y font-mono"
-            />
-          )}
-        </Field>
-      </div>
+      <Field name="tags" label="Tags, comma separated" problems={problems}>
+        {(props) => (
+          <input
+            {...props}
+            defaultValue={defaults?.tags}
+            spellCheck={false}
+            autoComplete="off"
+            className="field text-body w-full font-mono"
+          />
+        )}
+      </Field>
       <Field name="dod" label="Done when, one criterion per line" problems={problems}>
         {(props) => (
           <textarea
@@ -305,18 +282,12 @@ function useCreateSubmit(onClose: () => void) {
     const fields: Record<string, string> = textFieldsOf(e.currentTarget);
     const form: Record<string, string> = { ...fields, status: statusOf(e.nativeEvent) };
     const body: CreateTicket | Invalid = toCreateTicket(form);
-    const me: string = getPref('me') || toUserId(fields.me ?? '');
-    if (isInvalid(body) || !me) {
-      const wrong: Problems = {
-        ...(!me && { me: 'Say who you are, so forge knows whose ticket it is.' }),
-        ...(isInvalid(body) && body.problems),
-      };
-      setProblems(wrong);
-      nudge(e.currentTarget, wrong);
+    if (isInvalid(body)) {
+      setProblems(body.problems);
+      nudge(e.currentTarget, body.problems);
       return;
     }
 
-    setPref('me', me);
     setProblems({});
     create.mutate(body, {
       onSuccess: (ticket) => {
@@ -367,30 +338,15 @@ function NewTicketButtons({
 
 export function NewTicketDialog({ onClose }: { onClose: () => void }) {
   const { problems, onInput, submit, pending } = useCreateSubmit(onClose);
-  const me = usePref('me');
   return (
     <Dialog title="New ticket" onClose={onClose}>
       <form onSubmit={submit} onInput={onInput} noValidate className="flex min-h-0 flex-col">
         <div className="grid gap-3.5 overflow-y-auto p-4">
           <p className="border-human/40 bg-human/8 rounded-lg border px-3 py-2 text-body">
-            Start now starts the real pipeline: forge requests a plan run at once (a build run for
-            R0), and agents work on the repositories you name. Save to backlog keeps the ticket at
-            intake until someone moves it to Plan.
+            Start now starts the real pipeline: forge requests a plan run at once, and the plan
+            picks the repositories to change. Save to backlog keeps the ticket at intake until
+            someone moves it to Plan.
           </p>
-          {!me && (
-            <Field name="me" label="Your name, kept in this browser" problems={problems}>
-              {(props) => (
-                <input
-                  {...props}
-                  required
-                  maxLength={100}
-                  autoComplete="username"
-                  spellCheck={false}
-                  className="field w-full"
-                />
-              )}
-            </Field>
-          )}
           <TicketFields problems={problems} />
         </div>
         <NewTicketButtons error={problems.form} pending={pending} onClose={onClose} />
