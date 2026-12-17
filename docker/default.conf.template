@@ -1,4 +1,13 @@
 # nginx fills in ${FORGE_API_URL} and ${COMPANY_NAME} from the environment when the container starts.
+
+# Forge answers the agent pods' routes to anyone in the cluster, with no sign-in, so a browser must
+# not reach them: everything below a run, and every change to one. Reading a run is fine.
+map "$request_method $uri" $agents_only {
+  default 0;
+  "~*^GET /api/v1/tickets/[^/]+/runs/[^/]+/?$" 0;
+  "~*^[A-Z]+ /api/v1/tickets/[^/]+/runs/[^/]+" 1;
+}
+
 server {
   listen 8080;
   root /usr/share/nginx/html;
@@ -16,14 +25,30 @@ server {
   sub_filter '<meta name="company" content=""' '<meta name="company" content="${COMPANY_NAME}"';
 
   # The app shell must never be cached; hashed assets can be cached forever.
-  location = /index.html { add_header Cache-Control "no-store"; }
+  # Nor shown in another site's frame: one click here can approve a merge.
+  location = /index.html {
+    add_header Cache-Control "no-store";
+    add_header Content-Security-Policy "frame-ancestors 'none'";
+  }
   location /assets/ { add_header Cache-Control "public, max-age=31536000, immutable"; }
 
+  proxy_connect_timeout 5s; # say soon that forge is gone, not after 60 s
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  # Forge knows who is asking from the session. With this header the agents read a ticket without one.
+  proxy_set_header X-User-Id "";
+
   # The browser calls /api on this origin, so forge needs no CORS. The trailing slash drops /api.
-  location /api/ {
-    proxy_connect_timeout 5s; # say soon that forge is gone, not after 60 s
-    proxy_pass ${FORGE_API_URL}/;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  # Only what the pages use: not forge's docs or its metrics.
+  location /api/ { return 404; }
+  location = /api/health { proxy_pass ${FORGE_API_URL}/health; }
+  # Not logged: its query carries the one-time code of a sign-in.
+  location = /api/v1/auth/callback {
+    access_log off;
+    proxy_pass ${FORGE_API_URL}/v1/auth/callback;
+  }
+  location /api/v1/ {
+    if ($agents_only) { return 404; }
+    proxy_pass ${FORGE_API_URL}/v1/;
     # Above GITHUB_WRITE_TIMEOUT_MS (120 s, src/api/index.ts), so the browser gives up before nginx.
     proxy_read_timeout 130s;
     proxy_send_timeout 130s;

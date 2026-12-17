@@ -1,6 +1,35 @@
+import type { QueryClient } from '@tanstack/react-query';
 import { screen } from '@testing-library/react';
+import { createQueryClient } from '../api/queries';
+import type { Me, Permission, Role } from '../api/types';
 import { useToast } from '../lib/toast';
 import { vi } from 'vitest';
+
+const MEMBER: Permission[] = ['tickets:write', 'artifacts:write'];
+const APPROVER: Permission[] = [...MEMBER, 'gates:decide', 'risks:ungate'];
+/** What each role can do, as forge answers it. */
+const PERMISSIONS: Record<Role, Permission[]> = {
+  viewer: [],
+  member: MEMBER,
+  approver: APPROVER,
+  admin: [...APPROVER, 'tickets:delete', 'artifacts:delete', 'users:manage'],
+};
+
+export const meAs = (role: Role): Me => ({
+  id: 'u-maya',
+  email: 'maya@example.com',
+  name: 'Maya Cohen',
+  role,
+  permissions: PERMISSIONS[role],
+});
+
+/** A query client in which `role` is signed in. */
+export function signedIn(role: Role = 'admin'): QueryClient {
+  const client: QueryClient = createQueryClient();
+  client.setQueryData(['me'], meAs(role));
+
+  return client;
+}
 
 export interface Write {
   url: string;

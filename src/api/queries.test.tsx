@@ -2,17 +2,63 @@ import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setPref } from '../lib/prefs';
 import { useToast } from '../lib/toast';
+import { ApiError } from '.';
 import {
+  createQueryClient,
   useArtifactTickets,
   useDeleteTicket,
   useLinkArtifact,
   useRefetching,
+  useSignOut,
   useTicketAction,
   type TicketChange,
 } from './queries';
 import type { TicketSummary } from './types';
+
+describe('the session', () => {
+  const answer = (status: number) =>
+    vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response(status === 204 ? null : '{}', { status })),
+    );
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    [401, true],
+    [403, true],
+    [404, false],
+  ])('asks who is signed in again after a %i from anything else: %s', async (status, asks) => {
+    const client = createQueryClient();
+    const isOld = () => client.getQueryState(['me'])?.isInvalidated;
+    const refused = () => Promise.reject(new ApiError(status, 'no'));
+    client.setQueryData(['me'], {});
+    await client
+      .fetchQuery({ queryKey: ['tickets'], queryFn: refused, retry: false })
+      .catch(() => {});
+    expect(isOld()).toBe(asks);
+
+    client.setQueryData(['me'], {});
+    const change = client.getMutationCache().build(client, { mutationFn: refused });
+    await change.execute(undefined).catch(() => {});
+    expect(isOld()).toBe(asks);
+  });
+
+  it('ends at forge on sign-out, and the app loads anew', async () => {
+    const assign = vi.fn();
+    const fetchMock = answer(204);
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('location', { assign });
+    const client = createQueryClient();
+    const { result } = renderHook(() => useSignOut(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    act(() => result.current.mutate());
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/?signin=signed_out'));
+    expect(fetchMock.mock.calls[0]).toMatchObject(['/api/v1/auth/session', { method: 'DELETE' }]);
+  });
+});
 
 describe('useTicketAction', () => {
   const fetchMock = vi.fn<typeof fetch>();
@@ -38,7 +84,6 @@ describe('useTicketAction', () => {
 
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchMock);
-    setPref('me', 'maya');
     qc = new QueryClient();
     qc.setQueryData(['tickets'], LIST);
   });

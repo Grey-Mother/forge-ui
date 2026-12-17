@@ -1,37 +1,28 @@
-import { Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, isRouteErrorResponse, useRouteError } from 'react-router';
-import { useTicketsQuietly } from '../api/queries';
-import { cx } from '../lib/format';
+import { isSignedOut } from '../api';
+import { useCan, useSession, useTicketsQuietly } from '../api/queries';
 import { setPref, usePref } from '../lib/prefs';
 import { useToast } from '../lib/toast';
+import { AccountMenu } from './AccountMenu';
 import { CommandBar } from './CommandBar';
 import { CommentMode } from './CommentMode';
-import { Avatar, Icon } from './ui';
+import { Icon, RAIL_ITEM, RailLabel } from './ui';
 
 const NAV = [
   { to: '/', label: 'Board', icon: 'board' },
   { to: '/tickets', label: 'Tickets', icon: 'ticket' },
   { to: '/artifacts', label: 'Artifacts', icon: 'artifact' },
   { to: '/agents', label: 'Agents', icon: 'agent' },
+  { to: '/people', label: 'People', icon: 'people' },
   { to: '/settings', label: 'Settings', icon: 'settings' },
 ] as const;
 
-const RAIL_ITEM =
-  'group text-muted hover:bg-panel2 hover:text-ink aria-[current=page]:bg-panel2 aria-[current=page]:text-ink relative grid size-8 shrink-0 place-items-center rounded-md transition-colors max-sm:size-10 max-sm:shrink [&_svg]:stroke-[1.25]';
-
-/** The name of a rail item: always there for a screen reader, seen on hover and on keyboard focus. */
-function RailLabel({ children }: { children: ReactNode }) {
-  return (
-    <span className="bg-ink text-bg pointer-events-none absolute left-full ml-2 rounded-md px-2 py-1 text-caption whitespace-nowrap opacity-0 transition-opacity group-hover:opacity-100 group-hover:delay-300 group-focus-visible:opacity-100 max-sm:sr-only">
-      {children}
-    </span>
-  );
-}
-
-/** The board's link, with how many tickets wait for a person. */
+/** The board's link, with how many tickets wait for a person who can decide them. */
 function BoardLabel({ name }: { name: string }) {
+  const canDecide: boolean = useCan('gates:decide');
   const waiting = useTicketsQuietly().filter((t) => t.status === 'waiting').length;
-  if (!waiting) return <RailLabel>{name}</RailLabel>;
+  if (!waiting || !canDecide) return <RailLabel>{name}</RailLabel>;
   return (
     <>
       <span
@@ -44,17 +35,6 @@ function BoardLabel({ name }: { name: string }) {
         {name} · {waiting} waiting for a person
       </RailLabel>
     </>
-  );
-}
-
-/** Who forge sees you as (X-User-Id). Set in Settings. */
-function Me() {
-  const me = usePref('me');
-  return (
-    <Link to="/settings" className={RAIL_ITEM}>
-      <Avatar name={me} size={24} />
-      <RailLabel>{me || 'Who are you?'}</RailLabel>
-    </Link>
   );
 }
 
@@ -77,14 +57,14 @@ function ThemeToggle() {
 function Toaster() {
   const message = useToast();
   return (
+    // NOTE: always in the page, or a screen reader misses the first message.
     <div
       role="status"
-      className={cx(
-        'bg-ink text-bg fixed bottom-5 left-1/2 z-50 max-sm:bottom-19 max-w-[min(520px,92vw)] -translate-x-1/2 rounded-lg px-3 py-2 text-body shadow-lg',
-        !message && 'hidden',
-      )}
+      className="pointer-events-none fixed bottom-5 left-1/2 z-50 max-w-[min(520px,92vw)] -translate-x-1/2 max-sm:bottom-19"
     >
-      {message}
+      {message && (
+        <p className="bg-ink text-bg rounded-lg px-3 py-2 text-body shadow-lg">{message}</p>
+      )}
     </div>
   );
 }
@@ -161,7 +141,7 @@ export function AppShell() {
         <SearchTrigger onOpen={() => setSearching(true)} />
         <ThemeToggle />
         <div className="border-line mt-1 border-t pt-2 max-sm:contents">
-          <Me />
+          <AccountMenu />
         </div>
       </aside>
       <main className="min-w-0 flex-1 pb-6 max-sm:pb-20">
@@ -179,6 +159,14 @@ export function AppShell() {
 /** A page failed, most often because forge did not answer. The shell stays up. */
 export function PageError() {
   const error = useRouteError();
+  const { error: session } = useSession();
+  const wasOut = useRef(false);
+  useEffect(() => {
+    // NOTE: a page that failed because nobody was signed in loads again once someone is.
+    if (isSignedOut(session)) wasOut.current = true;
+    else if (!session && wasOut.current) window.location.reload();
+  }, [session]);
+
   return (
     <div className="grid max-w-[60ch] gap-3 p-6">
       <h1 className="text-display font-bold">This page could not load</h1>

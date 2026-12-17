@@ -1,8 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
+import { signedIn } from '../test/helpers';
 import { AppShell } from './AppShell';
 
 afterEach(() => {
@@ -10,9 +11,9 @@ afterEach(() => {
   document.head.innerHTML = '';
 });
 
-function renderShell(url: string) {
+function renderShell(url: string, client: QueryClient = signedIn('approver')) {
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
         <Routes>
           <Route element={<AppShell />}>
@@ -55,6 +56,7 @@ it('names every icon of the rail, marks the open page and counts who waits', asy
     'Tickets',
     'Artifacts',
     'Agents',
+    'People',
     'Settings',
   ]);
   // A ticket's own page is still under Tickets; the board is not.
@@ -65,4 +67,19 @@ it('names every icon of the rail, marks the open page and counts who waits', asy
   await userEvent.click(dark);
   expect(dark).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('button', { name: /^Search forge/ })).toBeInTheDocument();
+});
+
+it.each([
+  { role: 'member', name: 'Board' },
+  { role: 'approver', name: 'Board · 1 waiting for a person' },
+] as const)('counts who waits for a $role as $name', ({ role, name }) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => new Promise(() => {})),
+  );
+  const client = signedIn(role);
+  client.setQueryData(['tickets'], [{ id: 't0', status: 'waiting' }]);
+  renderShell('/tickets', client);
+  const nav = within(screen.getByRole('navigation', { name: 'Main' }));
+  expect(nav.getAllByRole('link')[0]).toHaveAccessibleName(name);
 });

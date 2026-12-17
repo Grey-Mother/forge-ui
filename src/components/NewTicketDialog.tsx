@@ -1,6 +1,6 @@
 import type { FormEvent } from 'react';
 import { useNavigate } from 'react-router';
-import { useCreateTicket } from '../api/queries';
+import { useCan, useCreateTicket } from '../api/queries';
 import type { CreateTicket, Priority, RiskLevel, Ticket, TicketType } from '../api/types';
 import { PRIORITIES, RISK_LEVELS, TICKET_TYPES } from '../api/types';
 import { nudge } from '../lib/nudge';
@@ -136,7 +136,7 @@ function TextFields({ defaults, problems }: { defaults: Defaults; problems: Prob
             defaultValue={defaults?.title}
             maxLength={TITLE_MAX}
             required
-            autoFocus
+            data-autofocus
             autoComplete="off"
             className="field w-full"
           />
@@ -189,6 +189,10 @@ function ChoiceFields({
   problems: Problems;
   editing: boolean;
 }) {
+  const canUngate: boolean = useCan('risks:ungate');
+  // NOTE: in forge's own pipeline R0 is the level with no gates: it merges with nobody's approval.
+  // Forge refuses any other such level itself. A ticket that has it already can keep it.
+  const isLocked = (r: RiskLevel): boolean => r === 'R0' && !canUngate && defaults?.risk !== r;
   return (
     <>
       <div className="grid gap-3.5 sm:grid-cols-3">
@@ -217,7 +221,9 @@ function ChoiceFields({
             <select {...props} defaultValue={defaults?.risk ?? ''} className="field w-full">
               {!defaults?.risk && <option value="">not set</option>}
               {RISK_LEVELS.map((r) => (
-                <option key={r}>{r}</option>
+                <option key={r} value={r} disabled={isLocked(r)}>
+                  {isLocked(r) ? `${r} (approvers only)` : r}
+                </option>
               ))}
             </select>
           )}

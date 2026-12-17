@@ -1,10 +1,8 @@
-import { useState, type FormEvent } from 'react';
 import { API_BASE } from '../api';
 import { useHealth } from '../api/queries';
 import { PageHeader } from '../components/ui';
 import { cx } from '../lib/format';
-import { setPref, toUserId, usePref } from '../lib/prefs';
-import { toast } from '../lib/toast';
+import { setPref, usePref } from '../lib/prefs';
 
 function Section({
   title,
@@ -44,42 +42,12 @@ function Health() {
 }
 
 export function Component() {
-  const me = usePref('me');
   const theme = usePref('theme') === 'dark' ? 'dark' : 'light';
-  const [name, setName] = useState(me);
-
-  const save = (e: FormEvent) => {
-    e.preventDefault();
-    const id = toUserId(name);
-    setPref('me', id);
-    setName(id);
-    toast(id ? `You are ${id}.` : 'Name cleared: you can read, but not submit or delete.');
-  };
 
   return (
     <>
-      <PageHeader title="Settings" lede="Who you are to forge, and how this UI reaches it." />
+      <PageHeader title="Settings" lede="Your theme, and how this UI reaches forge." />
       <div className="grid max-w-[760px] gap-4 px-6 pb-10">
-        <Section
-          title="You"
-          note="Sent to forge as X-User-Id on every request, and saved as the creator of tickets you submit. Kept in this browser. Forge has no sign-in yet, so anyone can use any name."
-        >
-          <form onSubmit={save} className="flex flex-wrap items-center gap-2">
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              aria-label="Your user id"
-              placeholder="your name"
-              autoComplete="username"
-              spellCheck={false}
-              maxLength={100}
-              className="field w-56"
-            />
-            <button type="submit" className="btn btn-pri" disabled={toUserId(name) === me}>
-              Save
-            </button>
-          </form>
-        </Section>
         <Section title="Theme" note="Kept in this browser.">
           <div role="group" aria-label="Theme" className="flex gap-1.5">
             {(['light', 'dark'] as const).map((t) => (

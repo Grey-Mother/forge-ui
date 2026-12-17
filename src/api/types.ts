@@ -215,6 +215,51 @@ export interface Artifact extends ArtifactSummary {
 /** The body of POST /v1/artifacts. */
 export type CreateArtifact = Pick<Artifact, 'type' | 'name' | 'content'>;
 
+// ---- people ----
+
+/** Least to most: each role can do what the one before it can, and more. */
+export const ROLES = ['viewer', 'member', 'approver', 'admin'] as const;
+export type Role = (typeof ROLES)[number];
+
+export type Permission =
+  | 'tickets:write'
+  | 'tickets:delete'
+  | 'gates:decide'
+  | 'risks:ungate'
+  | 'artifacts:write'
+  | 'artifacts:delete'
+  | 'users:manage';
+
+/** `invited` until the first sign-in; `disabled` people were removed and cannot sign in. */
+export type UserStatus = 'invited' | 'active' | 'disabled';
+
+export interface User {
+  id: string;
+  email: string;
+  /** As Google has it; left out until the first sign-in. */
+  name?: string;
+  role: Role;
+  status: UserStatus;
+  /** The email of who invited them; left out for the admins forge is deployed with. */
+  invited_by?: string;
+  created: string;
+  modified: string;
+}
+
+/** Who is signed in, and what their role lets them do besides reading. */
+export interface Me extends Pick<User, 'id' | 'email' | 'name' | 'role'> {
+  permissions: Permission[];
+}
+
+/** The body of POST /v1/users. */
+export type InviteUser = Pick<User, 'email' | 'role'>;
+
+/** The body of PATCH /v1/users/{id}: at least one field. */
+export interface UpdateUser {
+  role?: Role;
+  status?: 'active' | 'disabled';
+}
+
 export interface Page<T> {
   metadata: { limit: number; page: number; total: number };
   data: T[];

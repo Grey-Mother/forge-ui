@@ -5,32 +5,41 @@ import { Icon } from './ui';
 function TitleBar({
   id,
   title,
+  asks,
   header,
   busy,
   onClose,
 }: {
   id: string;
   title: string;
+  asks: boolean;
   header?: ReactNode;
   busy: boolean;
-  onClose: () => void;
+  onClose?: () => void;
 }) {
   return (
-    <div className="border-line flex items-center gap-3 border-b py-2 pr-2 pl-4">
-      <h2 id={id} className="label truncate">
+    <div className="border-line flex min-h-12 items-center gap-3 border-b py-2 pr-2 pl-4">
+      <h2
+        id={id}
+        className={
+          asks ? 'text-title min-w-0 py-1 font-semibold [overflow-wrap:anywhere]' : 'label truncate'
+        }
+      >
         {title}
       </h2>
       <div className="ml-auto flex items-center gap-2">
         {header}
-        <button
-          type="button"
-          onClick={onClose}
-          disabled={busy}
-          aria-label="Close"
-          className="text-soft hover:text-ink hover:bg-panel2 grid size-8 place-items-center rounded-lg"
-        >
-          <Icon name="close" />
-        </button>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            aria-label="Close"
+            className="text-soft hover:text-ink hover:bg-panel2 grid size-8 place-items-center rounded-lg"
+          >
+            <Icon name="close" />
+          </button>
+        )}
       </div>
     </div>
   );
@@ -39,6 +48,7 @@ function TitleBar({
 /** A modal on the native <dialog>: focus trap, Escape and the backdrop come from the platform. */
 export function Dialog({
   title,
+  asks = false,
   onClose,
   className,
   header,
@@ -46,7 +56,10 @@ export function Dialog({
   children,
 }: {
   title: string;
-  onClose: () => void;
+  /** Whether the title is what the dialog has to say, and not a name for what is in it. */
+  asks?: boolean;
+  /** Left out for a dialog that only goes away when what it waits for has happened. */
+  onClose?: () => void;
   className?: string;
   /** Extra controls in the title bar. */
   header?: ReactNode;
@@ -55,17 +68,29 @@ export function Dialog({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const opener = useRef<Element>(null);
   const titleId = useId();
 
   useEffect(() => {
     const dialog = ref.current;
-    if (dialog && !dialog.open) dialog.showModal();
+    opener.current ??= document.activeElement;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+      // NOTE: React drops the autofocus attribute, and without one the Close button gets the focus.
+      dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+    }
+
+    return () => {
+      const back: Element | null = opener.current;
+      if (back instanceof HTMLElement && back.isConnected) back.focus();
+    };
   }, []);
 
   // NOTE: a browser closes a dialog on a second Escape whatever `cancel` says, so a busy one reopens.
+  const held: boolean = busy || !onClose;
   const close = () => {
-    if (busy) ref.current?.showModal();
-    else onClose();
+    if (held) ref.current?.showModal();
+    else onClose?.();
   };
 
   return (
@@ -75,12 +100,19 @@ export function Dialog({
       ref={ref}
       aria-labelledby={titleId}
       onClose={close}
-      onCancel={(e) => busy && e.preventDefault()}
-      onClick={(e) => e.target === e.currentTarget && !busy && onClose()}
+      onCancel={(e) => held && e.preventDefault()}
+      onClick={(e) => e.target === e.currentTarget && !held && onClose?.()}
       className={cx('w-[min(680px,94vw)]', className)}
     >
       <div className="flex max-h-[calc(100dvh-32px)] flex-col">
-        <TitleBar id={titleId} title={title} header={header} busy={busy} onClose={onClose} />
+        <TitleBar
+          id={titleId}
+          title={title}
+          asks={asks}
+          header={header}
+          busy={busy}
+          onClose={onClose}
+        />
         {children}
       </div>
     </dialog>
