@@ -395,6 +395,7 @@ export function Component() {
             </span>
           )}
           <span className="text-muted flex items-center gap-1.5 text-caption">
+            created by
             <Avatar name={ticket.user_id} size={18} />
             {ticket.user_id}
           </span>

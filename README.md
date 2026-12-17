@@ -12,7 +12,7 @@ The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API 
   - Every other column is no drop target, and a hint says why when a drag starts. When forge refuses (a stale move is a `409`) the ticket goes back and a toast gives forge's reason.
   - By keyboard: Space picks a card up, the arrows move it, Space drops it. Or use "Move to…" in the ticket's `•••` menu.
   - The switch on the right (`V`) shows the same tickets as a pipeline: one row each, by station (`intake → plan → build → review → deploy`).
-  - Show all, active, waiting for a person or your own tickets, filter by any number of owners, tags, priorities and risks (`F`), and search (`/`). Both views share the filter, and it is in the URL, so a link or Back keeps it. `N` opens a new ticket.
+  - Show all, active, waiting for a person or created by you, filter by any number of creators, tags, priorities and risks (`F`), and search (`/`). Both views share the filter, and it is in the URL, so a link or Back keeps it. `N` opens a new ticket.
 - **Tickets**: a filterable list, and a page per ticket with its description, done criteria, pull requests, repositories, risk and runs. Its `•••` menu edits it (lowering the risk needs a reason), moves it, cancels it behind a confirm, or deletes it. A done or cancelled ticket can only be reordered and deleted.
 - **New ticket**: "Start now" submits to forge, which starts the real pipeline at once. "Save to backlog" keeps it at intake until someone moves it to Plan.
 - **Artifacts**: references to plans, designs, data sets and links, from forge's `/v1/artifacts`. Filter by type, sort, add and delete. Designs are the artifacts of type `design`.
@@ -83,7 +83,6 @@ The UI names these where they would appear, and shows no stand-in data.
 | Plan comments               | A `plan_comments` table and endpoints                               |
 | Artifacts on a ticket       | A `ticket_artifacts` link and `artifacts` on the ticket (GM-020)    |
 | Agent prompts               | A config table, `GET /v1/config`, `PUT /v1/config/agents/{station}` |
-| Assigning a ticket          | `user_id` on `PATCH /v1/tickets/{id}`                               |
 | Station tracks on the board | `stations` in the list (it comes only with a single ticket)         |
 | People to pick from         | A users list; today `X-User-Id` is free text, with no sign-in       |
 

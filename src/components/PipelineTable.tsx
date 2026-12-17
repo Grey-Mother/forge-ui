@@ -44,7 +44,7 @@ export function PipelineTable({
                   </div>
                 </th>
                 <th className="th">Status</th>
-                <th className="th">Owner</th>
+                <th className="th">Created by</th>
                 <th className="th rounded-tr-xl text-right">Changed</th>
               </tr>
             </thead>
