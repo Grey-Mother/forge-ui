@@ -17,7 +17,9 @@ The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API 
 - **New ticket**: "Start now" submits to forge, which starts the real pipeline at once. "Save to backlog" keeps it at intake until someone moves it to Plan.
 - **Artifacts**: references to plans, designs, data sets and links, from forge's `/v1/artifacts`. Filter by type, sort, add and delete. Designs are the artifacts of type `design`.
 - **Agents**: forge serves nothing for these yet. The page names what forge has to add.
-- **Settings**: who you are (`X-User-Id`), the theme, and forge's health.
+- **Sign-in**: with your work Google account. Nobody signs up: an admin invites you by email first.
+- **People**: who has access and what each role can do. An admin invites people, changes their role, and removes them. Forge sends no email, so the page gives you the link to send.
+- **Settings**: the theme, and forge's health.
 
 ## Quick start
 
@@ -32,7 +34,7 @@ pnpm import:board   # optional: fills forge with tickets to look at
 pnpm dev            # http://localhost:5173
 ```
 
-Then open Settings and say who you are. Without a name you can read, but not submit, move, edit, cancel or delete.
+The devstack's forge asks for no sign-in: everyone is the admin `local`. To try the sign-in itself, run your own clone of forge with a Google client, as its README says.
 
 | Script                           | What it does                                    |
 | -------------------------------- | ----------------------------------------------- |
@@ -56,11 +58,11 @@ The browser calls `/api` on its own origin, and a proxy passes that to forge, so
 | `pnpm dev` (`.env`) | `FORGE_API_URL` | `http://localhost:4500` |
 | Container           | `FORGE_API_URL` | `http://forge:3000`     |
 
-All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new UUID) and `X-User-Id` (your name from Settings). The board and the ticket page ask forge again every 5 seconds, so a move by the orchestrator shows up without a reload.
+All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new UUID). Forge knows who is asking from the session cookie it sets at sign-in, which scripts cannot read. The UI hides what your role cannot do; forge is what refuses it. The board and the ticket page ask forge again every 5 seconds, so a move by the orchestrator shows up without a reload.
 
 ## Importing a board
 
-`pnpm import:board` writes tickets, runs and gates straight into forge's Postgres through `docker exec`, in one transaction. It is for a local forge only, newer than 1.2.0 (it writes the board order, `rank`), and forge must be running: each ticket gets a copy of forge's pipeline (`GET /v1/pipeline`), as a ticket made in forge does.
+`pnpm import:board` writes tickets, runs and gates straight into forge's Postgres through `docker exec`, in one transaction. It is for a local forge only, newer than 1.2.0 (it writes the board order, `rank`), and forge must be running with sign-in off (`AUTH_DISABLED=true`, as the devstack's does): each ticket gets a copy of forge's pipeline (`GET /v1/pipeline`), as a ticket made in forge does.
 
 - It reads `src/seed/board.local.json` (an export of a Grey Mother board, **gitignored**) or, when that is missing, the invented `src/seed/demo.json`.
 - The board's designs become artifacts of type `design`. A link forge already has is left as it is.
@@ -85,7 +87,6 @@ The UI names these where they would appear, and shows no stand-in data.
 | Agent prompts               | A config table, `GET /v1/config`, `PUT /v1/config/agents/{station}` |
 | Assigning a ticket          | `user_id` on `PATCH /v1/tickets/{id}`                               |
 | Station tracks on the board | `stations` in the list (it comes only with a single ticket)         |
-| People to pick from         | A users list; today `X-User-Id` is free text, with no sign-in       |
 
 ## Devstack
 
@@ -101,10 +102,10 @@ pnpm integration-tests                # against that image
 pnpm devstack down                    # stop it and delete its data
 ```
 
-- It looks up forge's latest release each time it starts, in CI too. `FORGE_VERSION=1.3.0 pnpm devstack` picks one instead. `FORGE_PORT` and `UI_PORT` pick the ports.
+- It looks up forge's latest release each time it starts, in CI too. `FORGE_VERSION=1.4.0 pnpm devstack` picks one instead; a forge from before sign-in does not work with this UI. `FORGE_PORT` and `UI_PORT` pick the ports.
 - The UI container runs as a locked-down pod would: read-only root, no capabilities, not root.
 - No agent runs and GitHub is fake, so a started ticket waits for a run that never reports, and an approved merge fails.
-- `UI_URL=http://... pnpm integration-tests` tests a UI that runs somewhere else, such as a pod behind `kubectl port-forward`. It creates a ticket and deletes it.
+- `UI_URL=http://... pnpm integration-tests` tests a UI that runs somewhere else, in front of a forge with `AUTH_DISABLED=true`, since the tests do not sign in. It creates a ticket and deletes it.
 
 ## Deploying with Helm
 
@@ -132,6 +133,8 @@ Then open it. Nothing outside the cluster reaches the UI until you turn the Ingr
 kubectl -n grey-mother port-forward service/forge-ui 8080   # http://localhost:8080
 ```
 
+To sign in this way, forge's `PUBLIC_URL` must be `http://localhost:8080`, and the Google client needs the redirect URI `http://localhost:8080/api/v1/auth/callback`.
+
 The settings you are most likely to change. All of them, with their defaults, are in [chart/forge-ui/values.yaml](chart/forge-ui/values.yaml).
 
 | Value                                                     | Default                | What it sets                                                                                                              |
@@ -148,7 +151,7 @@ The settings you are most likely to change. All of them, with their defaults, ar
 
 ### How the chart runs the image
 
-The image is nginx serving the static build. It sends `/api/` to `FORGE_API_URL` and every other unknown path to `index.html`.
+The image is nginx serving the static build. It sends `/api/v1/` and `/api/health` to `FORGE_API_URL`, answers 404 for the rest of `/api/`, and sends every other unknown path to `index.html`.
 
 | What             | Value                                                                                                                                                                                                                                                                                      |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -163,20 +166,22 @@ The image is nginx serving the static build. It sends `/api/` to `FORGE_API_URL`
 
 - **Keep `/etc/nginx/conf.d` writable.** nginx's config is written there at startup. With a read-only root and no `emptyDir` there, the container exits with "can't create /etc/nginx/conf.d/default.conf".
 - **Forge's name must resolve when nginx starts**, or the container exits and Kubernetes starts it again. After that nginx keeps the address, so point it at a Service, not at a pod.
-- **Put a sign-in in front.** Forge trusts `X-User-Id`, and the UI passes on all of forge's API: whoever reaches the UI can act as anyone. The chart adds no sign-in, and its Ingress is off by default for that reason.
+- **It needs a forge with sign-in.** Forge signs people in and checks their role on every request; this UI and its nginx hold no secret and decide nothing. With an older forge the UI cannot find out who you are and shows an error instead of the board.
+- **nginx keeps the agents' routes from browsers.** Forge answers its run routes without a sign-in, for the agent pods in the cluster. nginx answers `404` for those, and for anything that is not `/api/v1` or `/api/health`.
 
 ### Opening the UI with the Ingress
 
-`ingress.enabled` routes the whole host to the UI. The ingress controller that serves it must do four things. The chart only sets TLS; the others are settings of your controller, which most take as annotations (`ingress.annotations`):
+`ingress.enabled` routes the whole host to the UI. The ingress controller that serves it must do three things. The chart only sets TLS; the others are settings of your controller, which most take as annotations (`ingress.annotations`):
 
 | What                            | Why                                                                            |
 | ------------------------------- | ------------------------------------------------------------------------------ |
-| Ask for a sign-in on every path | Whoever reaches the UI can act as anyone                                       |
-| TLS, `ingress.tls`              | The sign-in's cookie goes over this host                                       |
+| TLS, `ingress.tls`              | Browsers keep the session cookie only over https                               |
 | Take request bodies up to 10 MB | Forge's own limit; many controllers stop at 1 MB                               |
 | Wait 130 seconds for an answer  | An approve that merges can take 120 seconds; many controllers give up after 60 |
 
-For example, with ingress-nginx and [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/). oauth2-proxy runs on its own and serves `/oauth2` on the same host through an Ingress of its own, and the TLS Secret exists or cert-manager makes it:
+Forge's `PUBLIC_URL` must be this host, with `https://`: it is where Google sends people back to, and the only origin forge takes changes from.
+
+For example, with ingress-nginx, where the TLS Secret exists or cert-manager makes it:
 
 ```yaml
 # ingress-values.yaml
@@ -188,8 +193,6 @@ ingress:
     - hosts: [forge.example.com]
       secretName: forge-ui-tls
   annotations:
-    nginx.ingress.kubernetes.io/auth-url: 'https://$host/oauth2/auth'
-    nginx.ingress.kubernetes.io/auth-signin: 'https://$host/oauth2/start?rd=$escaped_request_uri'
     nginx.ingress.kubernetes.io/proxy-body-size: 10m
     nginx.ingress.kubernetes.io/proxy-read-timeout: '130'
 ```
@@ -199,9 +202,9 @@ helm upgrade forge-ui oci://ghcr.io/grey-mother/charts/forge-ui --namespace grey
   --reset-then-reuse-values -f ingress-values.yaml
 ```
 
-Then check it from outside: without a session, `curl -i https://forge.example.com/api/health` must answer with the sign-in's redirect or a `401`, not with forge's health.
+Then check it from outside: without a session, `curl -i -H 'X-Request-Id: 1' https://forge.example.com/api/v1/users/me` must answer `401`.
 
-**ingress-nginx is retired.** Kubernetes [stopped maintaining it in March 2026](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/), so it gets no security fixes, and here it would hold the sign-in. The example uses it because many clusters still run it. On a new cluster use a controller that is maintained and set the same four things its way: the chart passes `ingress.annotations` and `ingress.className` on as they are.
+**ingress-nginx is retired.** Kubernetes [stopped maintaining it in March 2026](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/), so it gets no security fixes. The example uses it because many clusters still run it. On a new cluster use a controller that is maintained and set the same three things its way: the chart passes `ingress.annotations` and `ingress.className` on as they are.
 
 **When you add a `${VARIABLE}` to `docker/default.conf.template`, set it in `chart/forge-ui/templates/deployment.yaml` in the same pull request.** CI checks this (`chart:lint`). It also checks that the pod runs the image as the devstack's `ui` service does, which is what the integration tests test: the same port, a read-only root and the same writable directories. Change one and you change the other. And it checks that `shutdown.timeoutSeconds` is not under nginx's `proxy_read_timeout`.
 

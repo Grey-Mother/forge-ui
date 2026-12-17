@@ -1,12 +1,11 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { TicketSummary } from '../api/types';
-import { setPref } from '../lib/prefs';
-import { ToastProbe, toastText, writes } from '../test/helpers';
+import type { Role, TicketSummary } from '../api/types';
+import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
 import { toCreateTicket } from '../components/NewTicketDialog';
 import { Component as BoardPage } from './BoardPage';
 
@@ -69,9 +68,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function renderBoard(url = '/') {
+function renderBoard(url = '/', role?: Role) {
+  const client = signedIn(role);
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
         <ToastProbe />
         <Suspense fallback="loading">
@@ -83,6 +83,8 @@ function renderBoard(url = '/') {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+
+  return client;
 }
 const column = async (name: string) => within(await screen.findByRole('region', { name }));
 
@@ -249,7 +251,6 @@ it('checks a new ticket against the contract before it is sent', () => {
 
 it('says what is missing instead of sending a bad ticket', async () => {
   const user = userEvent.setup();
-  setPref('me', 'maya');
   renderBoard();
   await user.click(await screen.findByRole('button', { name: /New ticket/ }));
   await user.click(await screen.findByRole('button', { name: 'Start now' }));
@@ -285,7 +286,6 @@ it.each([
   },
 ])('"$button" submits the ticket with status $status', async ({ button, status, answer, said }) => {
   const user = userEvent.setup();
-  setPref('me', 'maya');
   reply = { ...TICKETS[0]!, ...answer };
   renderBoard();
   await user.click(await screen.findByRole('button', { name: /New ticket/ }));
@@ -307,9 +307,8 @@ it.each([
   await waitFor(() => expect(toastText()).toBe(said));
 });
 
-it("asks who you are in the dialog, and shows forge's refusal there", async () => {
+it("shows forge's refusal in the dialog, and keeps what was typed", async () => {
   const user = userEvent.setup();
-  setPref('me', '');
   renderBoard();
   await user.click(await screen.findByRole('button', { name: /New ticket/ }));
   const dialog = within(screen.getByRole('dialog', { name: 'New ticket' }));
@@ -317,22 +316,14 @@ it("asks who you are in the dialog, and shows forge's refusal there", async () =
   await user.type(dialog.getByRole('textbox', { name: /Description/ }), 'D');
   await user.type(dialog.getByRole('textbox', { name: /Repositories/ }), 'example/api');
   await user.type(dialog.getByRole('textbox', { name: /Done when/ }), 'one');
-  await user.click(dialog.getByRole('button', { name: 'Save to backlog' }));
-  const name = dialog.getByRole('textbox', { name: /Your name/ });
-  expect(name).toHaveAccessibleDescription(/Say who you are/);
-  expect(name).toHaveFocus();
-
   vi.mocked(fetch).mockImplementation(() =>
     Promise.resolve(
       new Response(JSON.stringify({ description: 'No such repository' }), { status: 400 }),
     ),
   );
-  await user.type(name, 'Maya');
   await user.click(dialog.getByRole('button', { name: 'Save to backlog' }));
   await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('No such repository'));
   expect(dialog.getByRole('textbox', { name: 'Title' })).toHaveValue('T');
-  const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'POST');
-  expect(post?.[1]?.headers).toMatchObject({ 'X-User-Id': 'maya' });
 });
 
 it('keeps cards lean: a cue only for what needs attention, and no station track', async () => {
@@ -340,6 +331,68 @@ it('keeps cards lean: a cue only for what needs attention, and no station track'
   expect((await column('Plan')).getByText('Needs a person')).toBeInTheDocument();
   expect((await column('Build')).queryByText('In progress')).not.toBeInTheDocument();
   expect(screen.queryByRole('img', { name: /Intake:/ })).not.toBeInTheDocument();
+});
+
+it('lets a viewer read the board and nothing else', async () => {
+  renderBoard('/?new', 'viewer');
+  const card = (await column('Backlog')).getByRole('button', { name: /Dark theme/ });
+  expect(card).toHaveAccessibleName(/Enter opens it\.$/);
+  expect(
+    screen.queryByRole('button', { name: /New ticket|Create ticket|Add a ticket/ }),
+  ).toBeNull();
+  expect(screen.queryByRole('button', { name: /Needs a person: decide/ })).toBeNull();
+  expect((await column('Plan')).getByText('Needs a person')).toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('leaves the decision out for a member, who can still add a ticket', async () => {
+  renderBoard('/', 'member');
+  expect(await screen.findByRole('button', { name: /New ticket/ })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Needs a person: decide/ })).toBeNull();
+});
+
+it('tells a viewer a card opens, not that it can be moved', async () => {
+  renderBoard('/', 'viewer');
+  const card = (await column('Backlog')).getByRole('button', { name: /Dark theme/ });
+  expect(card).not.toHaveAttribute('aria-disabled');
+  expect(card).not.toHaveAttribute('aria-roledescription');
+  card.focus();
+  await userEvent.keyboard(' ');
+  expect(screen.getByText('the ticket page')).toBeInTheDocument();
+});
+
+it('lets a viewer who was made a member add a ticket, with no reload', async () => {
+  const client = renderBoard('/', 'viewer');
+  await column('Backlog');
+  act(() => void client.setQueryData(['me'], meAs('member')));
+  await userEvent.click((await screen.findAllByRole('button', { name: /New ticket/ }))[0]!);
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByRole('option', { name: /^R0/ })).toBeDisabled();
+  expect(dialog.getByRole('option', { name: /^R1/ })).toBeEnabled();
+});
+
+it('keeps a half-written ticket when the role is lowered meanwhile', async () => {
+  const client = renderBoard('/', 'member');
+  await userEvent.click(await screen.findByRole('button', { name: /New ticket/ }));
+  await userEvent.type(screen.getByRole('textbox', { name: 'Title' }), 'Half a title');
+  act(() => void client.setQueryData(['me'], meAs('viewer')));
+  await waitFor(() => expect(screen.queryAllByRole('button', { name: /New ticket/ })).toEqual([]));
+  expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Half a title');
+});
+
+it('closes the filter menu when the focus moves on, and gives it back on Escape', async () => {
+  const user = userEvent.setup();
+  renderBoard();
+  await column('Backlog');
+  const button = screen.getByRole('button', { name: /^Filter/ });
+  await user.click(button);
+  await user.tab();
+  await user.keyboard('{Escape}');
+  expect(button).toHaveFocus();
+  expect(button).toHaveAttribute('aria-expanded', 'false');
+  await user.click(button);
+  act(() => screen.getByRole('button', { name: /Rate limit the API/ }).focus());
+  expect(button).toHaveAttribute('aria-expanded', 'false');
 });
 
 describe('dragging by keyboard', () => {
@@ -372,7 +425,6 @@ describe('dragging by keyboard', () => {
   }
 
   beforeEach(() => {
-    setPref('me', 'maya');
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(layOut);
     Element.prototype.scrollIntoView = vi.fn();
   });

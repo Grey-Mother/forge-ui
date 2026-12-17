@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { useTicketsQuietly } from '../api/queries';
+import { useCan, useTicketsQuietly } from '../api/queries';
 import type { TicketSummary } from '../api/types';
 import { matchesFilter } from '../lib/board';
+import { useBackdrop } from '../lib/dismiss';
 import { cx } from '../lib/format';
 import { getPref, setPref } from '../lib/prefs';
 import { Icon, StatusIcon } from './ui';
@@ -22,6 +23,7 @@ const MAX_TICKETS = 8;
 export function CommandBar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const tickets: TicketSummary[] = useTicketsQuietly();
+  const canWrite: boolean = useCan('tickets:write');
   const navigate = useNavigate();
   const [q, setQ] = useState('');
   const [at, setAt] = useState(0);
@@ -53,14 +55,18 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
       }));
     const dark: boolean = getPref('theme') === 'dark';
     const rest: Command[] = [
-      {
-        id: 'new',
-        group: 'Do',
-        label: 'New ticket',
-        hint: 'N',
-        icon: <Icon name="plus" />,
-        run: go('/?new'),
-      },
+      ...(canWrite
+        ? [
+            {
+              id: 'new',
+              group: 'Do',
+              label: 'New ticket',
+              hint: 'N',
+              icon: <Icon name="plus" />,
+              run: go('/?new'),
+            } as const,
+          ]
+        : []),
       {
         id: 'theme',
         group: 'Do',
@@ -98,6 +104,13 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
         run: go('/agents'),
       },
       {
+        id: 'people',
+        group: 'Go to',
+        label: 'People',
+        icon: <Icon name="people" />,
+        run: go('/people'),
+      },
+      {
         id: 'settings',
         group: 'Go to',
         label: 'Settings',
@@ -108,7 +121,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
     const needle: string = q.trim().toLowerCase();
     const named = rest.filter((c) => !needle || String(c.label).toLowerCase().includes(needle));
     return [...found, ...named];
-  }, [tickets, q, navigate]);
+  }, [tickets, q, navigate, canWrite]);
 
   const pick = (c: Command | undefined) => {
     if (!c) return;
@@ -121,10 +134,10 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
     .filter(([, list]) => list.length);
   const index = (c: Command): number => commands.indexOf(c);
   const current: number = Math.min(at, commands.length - 1);
+  const backdrop = useBackdrop(onClose);
 
   return (
     // NOTE: the native dialog gives focus trapping, Escape and the backdrop.
-    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
     <dialog
       ref={ref}
       aria-label="Search forge"
@@ -133,7 +146,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
         setQ('');
         setAt(0);
       }}
-      onClick={(e) => e.target === e.currentTarget && onClose()}
+      {...backdrop}
       className="mt-[12vh] w-[min(620px,94vw)] overflow-hidden"
     >
       <div className="border-line flex items-center gap-3 border-b px-4">

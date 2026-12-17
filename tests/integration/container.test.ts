@@ -7,7 +7,8 @@ const UI: string = import.meta.env.UI_URL ?? 'http://localhost:8090';
 const headers = () => ({
   'Content-Type': 'application/json',
   'X-Request-Id': crypto.randomUUID(),
-  'X-User-Id': 'integration-test',
+  // NOTE: what the agents send to read a ticket with no session: nginx must not pass it on.
+  'X-User-Id': '*',
 });
 
 const ticket = (description: string) => ({
@@ -35,6 +36,11 @@ it.each(['/', '/tickets/some-id', '/artifacts?type=design'])(
   },
 );
 
+it.each(['/', '/people'])('keeps other sites from framing the app, at %s', async (path) => {
+  const response = await fetch(UI + path);
+  expect(response.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+});
+
 it('serves the built assets, cached forever', async () => {
   const html = await (await fetch(UI)).text();
   const script = /src="(\/assets\/[^"]+\.js)"/.exec(html)?.[1];
@@ -54,6 +60,21 @@ it('passes /api to forge, and forge reaches its database', async () => {
   expect(await response.json()).toMatchObject({ status: 'ok' });
 });
 
+it.each([
+  { method: 'GET', path: '/api/docs' },
+  { method: 'GET', path: '/api/metrics' },
+  { method: 'PATCH', path: '/api/v1/tickets/some-id/runs/some-run' },
+  { method: 'PATCH', path: '/api/v1/Tickets/some-id/Runs/some-run/' },
+  { method: 'GET', path: '/api/v1/tickets/some-id/runs/some-run/instructions' },
+  { method: 'GET', path: '/api/v1/tickets/some-id/%72uns/some-run/instructions' },
+  { method: 'GET', path: '/api/v1//tickets/some-id/runs/some-run/../some-run/instructions' },
+])('keeps $method $path from the browser', async ({ method, path }) => {
+  const response = await fetch(UI + path, { method, headers: headers() });
+  expect(response.status).toBe(404);
+  // NOTE: nginx's own page: forge answers JSON.
+  expect(response.headers.get('content-type')).toContain('text/html');
+});
+
 it('creates, reads, lists and deletes a ticket through the proxy', async () => {
   const created = await fetch(`${UI}/api/v1/tickets`, {
     method: 'POST',
@@ -65,7 +86,7 @@ it('creates, reads, lists and deletes a ticket through the proxy', async () => {
   const url = `${UI}/api/v1/tickets/${id}`;
 
   const read = await fetch(url, { headers: headers() });
-  expect(await read.json()).toMatchObject({ id, user_id: 'integration-test' });
+  expect(await read.json()).toMatchObject({ id, user_id: 'local' });
 
   const listed = await fetch(`${UI}/api/v1/tickets?sort=-created&limit=50&page=1`, {
     headers: headers(),

@@ -2,10 +2,63 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setPref } from '../lib/prefs';
 import { useToast } from '../lib/toast';
-import { useRefetching, useTicketAction, type TicketChange } from './queries';
+import { ApiError } from '.';
+import { createQueryClient, useRefetching, useSignOut, useTicketAction } from './queries';
+import type { TicketChange } from './queries';
 import type { TicketSummary } from './types';
+
+describe('the session', () => {
+  const answer = (status: number) =>
+    vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response(status === 204 ? null : '{}', { status })),
+    );
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    { status: 401, asks: true },
+    { status: 403, asks: true },
+    { status: 404, asks: false },
+  ])('asks who is signed in again after a $status: $asks', async ({ status, asks }) => {
+    const client = createQueryClient();
+    const isOld = () => client.getQueryState(['me'])?.isInvalidated;
+    const refused = () => Promise.reject(new ApiError(status, 'no'));
+    client.setQueryData(['me'], {});
+    await client
+      .fetchQuery({ queryKey: ['tickets'], queryFn: refused, retry: false })
+      .catch(() => {});
+    expect(isOld()).toBe(asks);
+
+    client.setQueryData(['me'], {});
+    const change = client.getMutationCache().build(client, { mutationFn: refused });
+    await change.execute(undefined).catch(() => {});
+    expect(isOld()).toBe(asks);
+  });
+
+  it('ends at forge on sign-out, and every tab loads anew, with no place kept', async () => {
+    const heard = vi.fn();
+    const otherTab = new BroadcastChannel('forge-ui:sign-out');
+    otherTab.addEventListener('message', heard);
+    sessionStorage.setItem('return-to', '/tickets/t1');
+    const assign = vi.fn();
+    const fetchMock = answer(204);
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('location', { assign });
+    const client = createQueryClient();
+    const { result } = renderHook(() => useSignOut(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    act(() => result.current.mutate());
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/?signin=signed_out'));
+    expect(fetchMock.mock.calls[0]).toMatchObject(['/api/v1/auth/session', { method: 'DELETE' }]);
+    expect(sessionStorage).toHaveLength(0);
+    await waitFor(() => expect(heard).toHaveBeenCalledOnce());
+    expect(assign).toHaveBeenCalledOnce();
+    otherTab.close();
+  });
+});
 
 describe('useTicketAction', () => {
   const fetchMock = vi.fn<typeof fetch>();
@@ -31,7 +84,6 @@ describe('useTicketAction', () => {
 
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchMock);
-    setPref('me', 'maya');
     qc = new QueryClient();
     qc.setQueryData(['tickets'], LIST);
   });
@@ -124,7 +176,7 @@ describe('useTicketAction', () => {
       read: () => json({ ...LIST[1], station: 'review', status: 'waiting', gate: { id: 'g1' } }),
       said:
         'GM-002 is still waiting at review. Forge did not answer in 120 seconds. ' +
-        'The board will show whether the change went through.',
+        'It may have gone through. Check before you try again.',
     },
     {
       name: 'still waiting at the plan gate',
@@ -132,7 +184,7 @@ describe('useTicketAction', () => {
       read: () => json({ ...LIST[1], station: 'plan', status: 'waiting', gate: { id: 'g1' } }),
       said:
         'GM-002 is still waiting at plan. Forge did not answer in 120 seconds. ' +
-        'The board will show whether the change went through.',
+        'It may have gone through. Check before you try again.',
     },
     {
       name: 'past the plan gate',
@@ -146,7 +198,7 @@ describe('useTicketAction', () => {
       read: () => json({ description: 'boom' }, 500),
       said:
         'GM-002: Forge did not answer in 120 seconds. ' +
-        'The board will show whether the change went through.',
+        'It may have gone through. Check before you try again.',
     },
   ] as const)(
     'keeps an approve that timed out, and says so truthfully when forge has the ticket $name',

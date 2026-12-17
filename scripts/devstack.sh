@@ -5,7 +5,7 @@
 #   pnpm devstack --app-image <image>  # and that UI image on http://localhost:8090
 #   pnpm devstack down                 # stop it all and delete its data
 #
-# Overrides: FORGE_VERSION (a release of Grey-Mother/forge, such as 1.3.0), FORGE_PORT, UI_PORT.
+# Overrides: FORGE_VERSION (a release of Grey-Mother/forge, such as 1.4.0), FORGE_PORT, UI_PORT.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

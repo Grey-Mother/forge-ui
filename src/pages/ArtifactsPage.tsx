@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { ARTIFACT_PAGE_SIZE } from '../api';
-import { useArtifacts, useCreateArtifact, useDeleteArtifact } from '../api/queries';
+import { useArtifacts, useCan, useCreateArtifact, useDeleteArtifact } from '../api/queries';
 import type { Artifact, ArtifactSort } from '../api/types';
 import { ARTIFACT_SORTS, ARTIFACT_TYPES } from '../api/types';
 import { Avatar, Empty, Icon, PageHeader } from '../components/ui';
@@ -15,6 +15,7 @@ import {
 import { ago, cx } from '../lib/format';
 import { Field, isInvalid, useProblems } from '../components/Field';
 import { nudge } from '../lib/nudge';
+import { useStaysTrue } from '../lib/staysTrue';
 import { toast } from '../lib/toast';
 
 const TYPE_COLOR = {
@@ -139,7 +140,7 @@ function NewArtifact({ type }: { type: string }) {
   );
 }
 
-function Row({ artifact }: { artifact: Artifact }) {
+function Row({ artifact, canDelete }: { artifact: Artifact; canDelete: boolean }) {
   const remove = useDeleteArtifact();
   const [armed, setArmed] = useState(false);
   return (
@@ -184,29 +185,36 @@ function Row({ artifact }: { artifact: Artifact }) {
         <time dateTime={artifact.created}>{ago(artifact.created)}</time>
       </td>
       <td className="td text-right">
-        <button
-          type="button"
-          data-armed={armed}
-          disabled={remove.isPending}
-          aria-label={armed ? `Click again to delete ${artifact.name}` : `Delete ${artifact.name}`}
-          onClick={() =>
-            armed
-              ? remove.mutate(artifact.id, {
-                  onSuccess: () => toast(`"${artifact.name}" deleted.`),
-                })
-              : setArmed(true)
-          }
-          onBlur={() => setArmed(false)}
-          className="btn btn-sm btn-danger whitespace-nowrap"
-        >
-          {armed ? 'Click again' : 'Delete'}
-        </button>
+        {canDelete && (
+          <button
+            type="button"
+            data-armed={armed}
+            disabled={remove.isPending}
+            aria-label={
+              armed ? `Click again to delete ${artifact.name}` : `Delete ${artifact.name}`
+            }
+            onClick={() =>
+              armed
+                ? remove.mutate(artifact.id, {
+                    onSuccess: () => toast(`"${artifact.name}" deleted.`),
+                  })
+                : setArmed(true)
+            }
+            onBlur={() => setArmed(false)}
+            className="btn btn-sm btn-danger whitespace-nowrap"
+          >
+            {armed ? 'Click again' : 'Delete'}
+          </button>
+        )}
       </td>
     </tr>
   );
 }
 
 export function Component() {
+  const canAdd: boolean = useCan('artifacts:write');
+  const couldAdd: boolean = useStaysTrue(canAdd);
+  const canDelete: boolean = useCan('artifacts:delete');
   const [params, setParams] = useSearchParams();
   const typeParam = params.get('type');
   const type = isArtifactType(typeParam) ? typeParam : undefined;
@@ -240,7 +248,7 @@ export function Component() {
         lede="References to plans, designs, data sets and other links. Forge keeps the link, never the content."
       />
       <div className="grid gap-3 px-6 pb-8">
-        <NewArtifact type={type ?? ''} />
+        {couldAdd && <NewArtifact type={type ?? ''} />}
         <div className="flex flex-wrap items-center gap-2">
           <div role="group" aria-label="Type" className="flex flex-wrap gap-1.5">
             {(['', ...ARTIFACT_TYPES] as const).map((t) => (
@@ -305,7 +313,7 @@ export function Component() {
               </thead>
               <tbody>
                 {rows.map((a) => (
-                  <Row key={a.id} artifact={a} />
+                  <Row key={a.id} artifact={a} canDelete={canDelete} />
                 ))}
               </tbody>
             </table>

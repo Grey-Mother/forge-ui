@@ -142,7 +142,7 @@ export const mergesOnMove = (move: Pick<Move, 'to'>): boolean => isDoneColumn(mo
 const NO_MOVE: Record<TicketStatus, string> = {
   ready: 'forge has not started it',
   in_progress: 'forge moves it on when its agent finishes',
-  waiting: 'it waits for a person, with no open gate to approve',
+  waiting: 'it waits for a person, with no open gate you can approve',
   done: 'it is done',
   cancelled: 'it was cancelled',
   failed: 'it failed',
@@ -174,6 +174,12 @@ export function moveHint(t: Movable & Pick<TicketSummary, 'key'>): string {
  */
 export const dropsOn = (t: Movable, column: ColumnId): boolean =>
   column === moveOf(t)?.to || (isBacklog(t) && isPlanColumn(column));
+
+/** A ticket as someone who may not decide gates can act on it: it waits, but not for them. */
+export const withoutGate = <T extends Pick<TicketSummary, 'gate'>>(t: T): T => ({
+  ...t,
+  gate: undefined,
+});
 
 /** Whether a ticket may be dropped in a column: its own, or one its move takes. */
 export const canHold = (t: Movable, column: ColumnId): boolean =>

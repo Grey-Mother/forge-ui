@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-// Per-browser preferences: who you are (sent to forge as X-User-Id) and the theme.
-type Pref = 'me' | 'theme';
+type Pref = 'theme';
 const key = (p: Pref) => `forge-ui:${p}`;
 const listeners = new Set<() => void>();
 
@@ -19,7 +18,7 @@ export function setPref(p: Pref, value: string) {
   } catch {
     // Storage is blocked: the choice lasts until reload.
   }
-  if (p === 'theme') document.documentElement.classList.toggle('dark', value === 'dark');
+  document.documentElement.classList.toggle('dark', value === 'dark');
   listeners.forEach((l) => l());
 }
 
@@ -32,11 +31,3 @@ export function usePref(p: Pref) {
     () => getPref(p),
   );
 }
-
-/** A user id is sent as an HTTP header, so it is kept to plain characters. */
-export const toUserId = (name: string) =>
-  name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9._@-]+/g, '-')
-    .slice(0, 100);
