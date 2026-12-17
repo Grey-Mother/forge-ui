@@ -345,7 +345,7 @@ export function NewTicketDialog({ onClose }: { onClose: () => void }) {
           <p className="border-human/40 bg-human/8 rounded-lg border px-3 py-2 text-body">
             Start now starts the real pipeline: forge requests a plan run at once, and the plan
             picks the repositories to change. Save to backlog keeps the ticket at intake until
-            someone moves it to Plan.
+            someone moves it to Plan. An R0 ticket is merged without asking anyone.
           </p>
           <TicketFields problems={problems} />
         </div>
