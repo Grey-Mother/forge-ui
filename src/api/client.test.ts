@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setPref } from '../lib/prefs';
 import * as Api from './index';
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -16,23 +15,14 @@ afterEach(() => {
   fetchMock.mockReset();
 });
 
-it('sends a fresh request id and the current user on every request', async () => {
-  setPref('me', 'maya');
+it('sends a fresh request id on every request, and leaves who is asking to the session', async () => {
   fetchMock.mockImplementation(() => Promise.resolve(json({ id: 't1' })));
   await Api.getTicket('t1');
   await Api.getTicket('t1');
   expect(call().url).toBe('/api/v1/tickets/t1');
-  expect(call().headers['X-User-Id']).toBe('maya');
+  expect(call().headers).not.toHaveProperty('X-User-Id');
   expect(call().headers['X-Request-Id']).toMatch(/^[0-9a-f-]{36}$/);
   expect(call(1).headers['X-Request-Id']).not.toBe(call().headers['X-Request-Id']);
-});
-
-it('reads as anonymous before you say who you are, but does not write', async () => {
-  fetchMock.mockResolvedValue(json({ id: 't1' }));
-  await Api.getTicket('t1');
-  expect(call().headers['X-User-Id']).toBe('anonymous');
-  await expect(Api.deleteTicket('t1')).rejects.toThrow('Say who you are in Settings first.');
-  expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
 it('pages through the list until it has every ticket', async () => {
@@ -61,7 +51,6 @@ it('stops paging when a page comes back empty', async () => {
 });
 
 it('posts a ticket as JSON and answers nothing for a 204', async () => {
-  setPref('me', 'maya');
   fetchMock.mockResolvedValueOnce(json({ id: 't1', key: 'GM-28' }, 201));
   const body = {
     title: 'T',
@@ -137,7 +126,6 @@ it('asks for one page of artifacts, filtered and sorted by forge', async () => {
 });
 
 it('tells a new artifact (201) from a url forge already had (200)', async () => {
-  setPref('me', 'maya');
   const body = { type: 'link' as const, name: 'Docs', url: 'https://example.com/docs' };
   fetchMock.mockResolvedValueOnce(json({ id: 'a1', ...body }, 201));
   expect(await Api.createArtifact(body)).toEqual({
@@ -155,7 +143,6 @@ it('tells a new artifact (201) from a url forge already had (200)', async () => 
 });
 
 it('deletes an artifact, and passes on a 404', async () => {
-  setPref('me', 'maya');
   fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
   expect(await Api.deleteArtifact('a1')).toBeUndefined();
   expect(call().url).toBe('/api/v1/artifacts/a1');
@@ -164,7 +151,6 @@ it('deletes an artifact, and passes on a 404', async () => {
 });
 
 it("patches a ticket and decides a gate, and passes on forge's refusal", async () => {
-  setPref('me', 'maya');
   fetchMock.mockResolvedValueOnce(json({ id: 't1', rank: 2.5 }));
   expect(await Api.updateTicket('t1', { rank: 2.5 })).toEqual({ id: 't1', rank: 2.5 });
   expect(call().url).toBe('/api/v1/tickets/t1');
@@ -206,7 +192,6 @@ describe('when forge does not answer', () => {
         'Forge did not answer in 120 seconds. The board will show whether the change went through.',
     },
   ])('gives up on $name and says what that means', async ({ send, message }) => {
-    setPref('me', 'maya');
     fetchMock.mockRejectedValueOnce(TIMEOUT());
     const error = await send().catch((e: unknown) => e);
     expect(error).toBeInstanceOf(Api.TimedOutError);
@@ -224,7 +209,6 @@ describe('when forge does not answer', () => {
       ms: 120_000,
     },
   ])('waits longer for what calls GitHub: $name gets $ms ms', async ({ send, ms }) => {
-    setPref('me', 'maya');
     const timeout = vi.spyOn(AbortSignal, 'timeout');
     fetchMock.mockResolvedValueOnce(json({ id: 't1' }));
     await send();
@@ -259,7 +243,6 @@ describe('when forge does not answer', () => {
   ])(
     'says a body cut off after a 2xx on $name is not a refusal',
     async ({ send, type, message }) => {
-      setPref('me', 'maya');
       const response = json({ id: 'g1' });
       vi.spyOn(response, 'text').mockRejectedValueOnce(new TypeError('network error'));
       fetchMock.mockResolvedValueOnce(response);
@@ -270,7 +253,6 @@ describe('when forge does not answer', () => {
   );
 
   it('says a proxy error on a write may have let the change through', async () => {
-    setPref('me', 'maya');
     fetchMock.mockResolvedValueOnce(new Response('<html>Gateway Time-out</html>', { status: 504 }));
     await expect(Api.decideGate('g1', { status: 'approved' })).rejects.toMatchObject({
       status: 504,

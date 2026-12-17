@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
+import { useCan, useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
 import { STATIONS } from '../api/types';
 import type { PullRequest, Station, Ticket } from '../api/types';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
@@ -11,7 +11,7 @@ import { Markdown } from '../components/Markdown';
 import { PipelineFlow } from '../components/PipelineFlow';
 import { Avatar, PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
 import { openable } from '../lib/artifacts';
-import { columnName, isSettled, mergesOnMove, moveOf, type Move } from '../lib/board';
+import { columnName, isSettled, mergesOnMove, moveOf, withoutGate, type Move } from '../lib/board';
 import { ago, cx } from '../lib/format';
 import { toast } from '../lib/toast';
 
@@ -287,23 +287,36 @@ function useTicketMenu(ticket: Ticket) {
 function Actions({ ticket }: { ticket: Ticket }) {
   const { menu, dialog, busy, close, pick, onMove, onMerge } = useTicketMenu(ticket);
   const [armed, setArmed] = useState(false);
-  const move: Move | undefined = moveOf(ticket);
+  const canWrite: boolean = useCan('tickets:write');
+  const canDelete: boolean = useCan('tickets:delete');
+  const canDecide: boolean = useCan('gates:decide');
+  const move: Move | undefined = moveOf(canDecide ? ticket : withoutGate(ticket));
   return (
     <>
-      <details ref={menu} className="relative ml-auto" onToggle={() => setArmed(false)}>
-        <summary
-          aria-label="Ticket actions"
-          className="btn btn-sm cursor-pointer list-none px-2.5 [&::-webkit-details-marker]:hidden"
-        >
-          <span aria-hidden="true" className="tracking-widest">
-            •••
-          </span>
-        </summary>
-        <div className="bg-panel absolute right-0 z-10 mt-1.5 grid min-w-44 rounded-xl p-[5px] [box-shadow:var(--shadow-card),var(--shadow-lift-lg)]">
-          <TicketMenuItems ticket={ticket} move={move} busy={busy} onPick={pick} onMove={onMove} />
-          <DeleteItem ticket={ticket} armed={armed} onArm={() => setArmed(true)} />
-        </div>
-      </details>
+      {(canWrite || canDelete) && (
+        <details ref={menu} className="relative ml-auto" onToggle={() => setArmed(false)}>
+          <summary
+            aria-label="Ticket actions"
+            className="btn btn-sm cursor-pointer list-none px-2.5 [&::-webkit-details-marker]:hidden"
+          >
+            <span aria-hidden="true" className="tracking-widest">
+              •••
+            </span>
+          </summary>
+          <div className="bg-panel absolute right-0 z-10 mt-1.5 grid min-w-44 rounded-xl p-[5px] [box-shadow:var(--shadow-card),var(--shadow-lift-lg)]">
+            {canWrite && (
+              <TicketMenuItems
+                ticket={ticket}
+                move={move}
+                busy={busy}
+                onPick={pick}
+                onMove={onMove}
+              />
+            )}
+            {canDelete && <DeleteItem ticket={ticket} armed={armed} onArm={() => setArmed(true)} />}
+          </div>
+        </details>
+      )}
       {isEdit(dialog) && <EditTicketDialog ticket={ticket} onClose={close} />}
       {isCancel(dialog) && <CancelDialog ticket={ticket} onClose={close} />}
       {isMerge(dialog) && (
@@ -366,6 +379,8 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 export function Component() {
   const { id = '' } = useParams();
   const ticket = useTicket(id);
+  const { gate } = ticket;
+  const canDecide: boolean = useCan('gates:decide');
   // Follows the ticket as forge moves it, until a station is picked here or in a link (?station=).
   const [params, setParams] = useSearchParams();
   const picked = STATIONS.find((s) => s === params.get('station'));
@@ -385,9 +400,9 @@ export function Component() {
         </nav>
         <h1 className="text-display font-bold text-balance">{ticket.title}</h1>
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
-          {ticket.gate ? (
+          {gate && canDecide ? (
             <span className="bg-human/8 rounded-full px-2.5 py-1">
-              <NeedsPerson kind={ticket.gate.kind} onDecide={decide} />
+              <NeedsPerson kind={gate.kind} onDecide={decide} />
             </span>
           ) : (
             <span className="bg-panel2 rounded-full px-2.5 py-1">
@@ -414,18 +429,20 @@ export function Component() {
         ticket={ticket}
         selected={station}
         onSelect={pick}
-        onDecide={decide}
+        onDecide={canDecide ? decide : undefined}
         footer={
-          ticket.gate && (
+          gate && (
             <div className="border-line bg-human/5 flex flex-wrap items-center gap-3 border-t px-5 py-2.5">
               <p className="text-body mr-auto">
-                {ticket.gate.kind === 'plan_approval'
-                  ? 'The plan is waiting for your approval.'
-                  : 'The code is waiting for your review.'}
+                {gate.kind === 'plan_approval' ? 'The plan' : 'The code'} is waiting for{' '}
+                {canDecide ? 'your' : 'an approver’s'}{' '}
+                {gate.kind === 'plan_approval' ? 'approval' : 'review'}.
               </p>
-              <button type="button" className="btn btn-pri" onClick={decide}>
-                Decide
-              </button>
+              {canDecide && (
+                <button type="button" className="btn btn-pri" onClick={decide}>
+                  Decide
+                </button>
+              )}
             </div>
           )
         }

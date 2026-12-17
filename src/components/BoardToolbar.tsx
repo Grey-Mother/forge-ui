@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PRIORITIES, RISK_LEVELS, type Priority, type TicketSummary } from '../api/types';
 import * as Board from '../lib/board';
+import { useDismiss } from '../lib/dismiss';
 import { cx } from '../lib/format';
 import { useShortcut } from '../lib/shortcut';
 import { Avatar, Icon, PriorityTag, Tag } from './ui';
@@ -33,7 +34,6 @@ export function BoardToolbar({
   shown,
   filter,
   onFilter,
-  me,
   pipeline,
   onPipeline,
   onNew,
@@ -42,22 +42,28 @@ export function BoardToolbar({
   tickets: TicketSummary[];
   /** How many tickets are left after the filter. */
   shown: number;
-  me: string;
   pipeline: boolean;
   onPipeline: (on: boolean) => void;
-  onNew: () => void;
+  /** Left out for someone who can only read. */
+  onNew?: () => void;
   counts: Record<Board.ColumnId, number>;
 }) {
   return (
     <div className="border-line border-b">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 px-3.5 py-3">
-        <button type="button" className="btn btn-pri" onClick={onNew}>
-          <Icon name="plus" />
-          New ticket
-          <kbd className="border-bg/30 text-bg/70 rounded border px-1 font-mono text-micro">N</kbd>
-        </button>
-        <span className="bg-line h-5 w-px" />
-        <ScopeSwitch tickets={tickets} me={me} filter={filter} onFilter={onFilter} />
+        {onNew && (
+          <>
+            <button type="button" className="btn btn-pri" onClick={onNew}>
+              <Icon name="plus" />
+              New ticket
+              <kbd className="border-bg/30 text-bg/70 rounded border px-1 font-mono text-micro">
+                N
+              </kbd>
+            </button>
+            <span className="bg-line h-5 w-px" />
+          </>
+        )}
+        <ScopeSwitch tickets={tickets} filter={filter} onFilter={onFilter} />
         <FilterMenu tickets={tickets} filter={filter} onFilter={onFilter} />
         <Search filter={filter} onFilter={onFilter} />
         <div className="ml-auto flex items-center gap-4 max-xl:ml-0">
@@ -71,25 +77,17 @@ export function BoardToolbar({
 }
 
 /** All, active, waiting for a person, or yours. */
-function ScopeSwitch({
-  tickets,
-  me,
-  filter,
-  onFilter,
-}: Filtering & { tickets: TicketSummary[]; me: string }) {
+function ScopeSwitch({ tickets, filter, onFilter }: Filtering & { tickets: TicketSummary[] }) {
   const waiting: number = tickets.filter(Board.isWaiting).length;
   return (
     <div role="group" aria-label="Show" className="views">
       {Board.SCOPES.map((scope) => {
         const on: boolean = filter.scope === scope;
-        const nameless: boolean = scope === 'mine' && !me;
         return (
           <button
             key={scope}
             type="button"
             aria-pressed={on}
-            disabled={nameless}
-            title={nameless ? 'Set your name in Settings first' : undefined}
             onClick={() => onFilter((f) => ({ ...f, scope }))}
             // NOTE: only the pressed button carries the name, so its pill slides to the next one.
             style={{ viewTransitionName: on ? 'scope-pill' : undefined }}
@@ -237,26 +235,6 @@ function Progress({ counts }: { counts: Record<Board.ColumnId, number> }) {
       ))}
     </div>
   );
-}
-
-/** Closes what `box` holds on a press outside it or on Escape, while it is open. */
-function useDismiss(open: boolean, close: () => void) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (e.target instanceof Node && !box.current?.contains(e.target)) close();
-    };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
-    document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open, close]);
-
-  return box;
 }
 
 /** One Filter button, also on F: owner, tag, priority, risk and closed tickets in a popover. */

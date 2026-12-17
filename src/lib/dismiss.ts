@@ -1,0 +1,32 @@
+import { useEffect, useRef } from 'react';
+
+/**
+ * Closes what `box` holds on a press outside it, on Escape, or when the focus moves on out of it,
+ * while it is open. Escape gives the focus back to the button that opened it.
+ */
+export function useDismiss(open: boolean, close: () => void) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const held = box.current;
+    if (!open || !held) return;
+    const isOutside = (target: EventTarget | null): boolean =>
+      target instanceof Node && !held.contains(target);
+    const onDown = (e: PointerEvent) => isOutside(e.target) && close();
+    const onLeave = (e: FocusEvent) => isOutside(e.relatedTarget) && close();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      held.querySelector<HTMLElement>('[aria-expanded]')?.focus();
+      close();
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    held.addEventListener('focusout', onLeave);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+      held.removeEventListener('focusout', onLeave);
+    };
+  }, [open, close]);
+
+  return box;
+}

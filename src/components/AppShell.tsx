@@ -1,24 +1,27 @@
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, isRouteErrorResponse, useRouteError } from 'react-router';
-import { useTicketsQuietly } from '../api/queries';
-import { cx } from '../lib/format';
+import { isSignedOut } from '../api';
+import { useCan, useSession, useTicketsQuietly } from '../api/queries';
 import { setPref, usePref } from '../lib/prefs';
 import { useToast } from '../lib/toast';
+import { AccountMenu } from './AccountMenu';
 import { CommandBar } from './CommandBar';
-import { Avatar, Icon } from './ui';
+import { Icon } from './ui';
 
 const NAV = [
   { to: '/', label: 'Board' },
   { to: '/tickets', label: 'Tickets' },
   { to: '/artifacts', label: 'Artifacts' },
   { to: '/agents', label: 'Agents' },
+  { to: '/people', label: 'People' },
   { to: '/settings', label: 'Settings' },
 ] as const;
 
-/** Tickets waiting for a person, shown on the Board link. */
+/** Tickets waiting for a person, shown on the Board link of someone who can decide them. */
 function NeedsYou() {
+  const canDecide: boolean = useCan('gates:decide');
   const waiting = useTicketsQuietly().filter((t) => t.status === 'waiting').length;
-  if (!waiting) return null;
+  if (!waiting || !canDecide) return null;
   return (
     <span
       className="bg-human/15 text-human rounded-full px-1.5 font-mono text-micro"
@@ -26,23 +29,6 @@ function NeedsYou() {
     >
       {waiting}
     </span>
-  );
-}
-
-/** Who forge sees you as (X-User-Id). Set in Settings. */
-function Me() {
-  const me = usePref('me');
-  return (
-    <Link
-      to="/settings"
-      title="Who forge sees you as"
-      className="hover:bg-panel2 flex items-center gap-2 rounded-full py-0.5 pr-2.5 pl-0.5 transition-colors"
-    >
-      <Avatar name={me} />
-      <span className={cx('truncate text-caption max-xl:hidden', me ? 'text-muted' : 'text-human')}>
-        {me || 'Who are you?'}
-      </span>
-    </Link>
   );
 }
 
@@ -69,14 +55,14 @@ function ThemeToggle() {
 function Toaster() {
   const message = useToast();
   return (
+    // NOTE: always in the page, or a screen reader misses the first message.
     <div
       role="status"
-      className={cx(
-        'bg-ink text-bg fixed bottom-5 left-1/2 z-50 max-w-[min(520px,92vw)] -translate-x-1/2 rounded-lg px-3 py-2 text-body shadow-lg',
-        !message && 'hidden',
-      )}
+      className="pointer-events-none fixed bottom-5 left-1/2 z-50 max-w-[min(520px,92vw)] -translate-x-1/2"
     >
-      {message}
+      {message && (
+        <p className="bg-ink text-bg rounded-lg px-3 py-2 text-body shadow-lg">{message}</p>
+      )}
     </div>
   );
 }
@@ -128,7 +114,7 @@ export function AppShell() {
             alt=""
             className="shadow-card rounded-full [image-rendering:pixelated]"
           />
-          <span className="text-subtitle font-semibold">
+          <span className="text-subtitle font-semibold max-sm:sr-only">
             Grey Mother
             <span className="text-muted text-subtitle font-mono font-normal">_forge</span>
           </span>
@@ -148,8 +134,8 @@ export function AppShell() {
         </nav>
         <div className="ml-auto flex shrink-0 items-center gap-3">
           <SearchTrigger onOpen={() => setSearching(true)} />
-          <Me />
           <ThemeToggle />
+          <AccountMenu />
         </div>
       </header>
       <main className="pb-6">
@@ -166,6 +152,14 @@ export function AppShell() {
 /** A page failed, most often because forge did not answer. The shell stays up. */
 export function PageError() {
   const error = useRouteError();
+  const { error: session } = useSession();
+  const wasOut = useRef(false);
+  useEffect(() => {
+    // NOTE: a page that failed because nobody was signed in loads again once someone is.
+    if (isSignedOut(session)) wasOut.current = true;
+    else if (!session && wasOut.current) window.location.reload();
+  }, [session]);
+
   return (
     <div className="grid max-w-[60ch] gap-3 p-6">
       <h1 className="text-display font-bold">This page could not load</h1>

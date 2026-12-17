@@ -55,7 +55,8 @@ services:
       KAFKA_HOST: kafka:9092
       PIPELINE_CONFIG_PATH: /etc/forge/pipeline.yaml
       # Fake, so nothing here can reach the real GitHub. An approved merge fails.
-      CLUSTER: local # allows the plain http URL
+      CLUSTER: local # allows the plain http URL, and AUTH_DISABLED
+      AUTH_DISABLED: 'true' # everyone is an admin, so there is no Google client to set up
       GITHUB_API_URL: http://localhost:1
       GITHUB_APP_ID: 1
       GITHUB_ORG: forge-local

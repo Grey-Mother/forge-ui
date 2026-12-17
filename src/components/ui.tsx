@@ -24,7 +24,8 @@ type IconName =
   | 'pr'
   | 'merged'
   | 'corner'
-  | 'alert';
+  | 'alert'
+  | 'people';
 
 const PATHS: Record<IconName, ReactNode> = {
   plus: <path d="M8 3v10M3 8h10" />,
@@ -86,6 +87,12 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M4.5 5v6M4.5 5.5c0 2 2 2.5 5.5 2.5" />
     </>
   ),
+  people: (
+    <>
+      <circle cx="6" cy="5.5" r="2.5" />
+      <path d="M1.8 13.5a4.2 4.2 0 0 1 8.4 0M10.6 3.3a2.5 2.5 0 0 1 0 4.4M11.8 9.6a4.2 4.2 0 0 1 2.4 3.9" />
+    </>
+  ),
   corner: <path d="M5 3v6.5a1.5 1.5 0 0 0 1.5 1.5H12M9.5 8.5 12 11l-2.5 2.5" />,
 };
 
@@ -112,7 +119,16 @@ export function Icon({
   );
 }
 
-export function Avatar({ name, size = 22 }: { name?: string; size?: number }) {
+export function Avatar({
+  name,
+  size = 22,
+  pending = false,
+}: {
+  name?: string;
+  size?: number;
+  /** Someone who has not been here yet: only a dashed outline. */
+  pending?: boolean;
+}) {
   const style = { width: size, height: size, fontSize: size * 0.45 };
   if (!name)
     return (
@@ -131,8 +147,12 @@ export function Avatar({ name, size = 22 }: { name?: string; size?: number }) {
       style={{
         ...style,
         color,
-        background: `color-mix(in srgb, ${color} 18%, transparent)`,
-        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color} 35%, transparent)`,
+        ...(pending
+          ? { border: `1px dashed color-mix(in srgb, ${color} 65%, transparent)` }
+          : {
+              background: `color-mix(in srgb, ${color} 18%, transparent)`,
+              boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color} 35%, transparent)`,
+            }),
       }}
       className="grid shrink-0 place-items-center rounded-full font-mono font-semibold"
     >

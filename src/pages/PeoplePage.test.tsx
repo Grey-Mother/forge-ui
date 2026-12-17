@@ -1,0 +1,222 @@
+import { QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { InviteUser, Role, UpdateUser, User } from '../api/types';
+import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
+import { Component as PeoplePage } from './PeoplePage';
+
+const person = (name: string, over: Partial<User> = {}): User => ({
+  id: `u-${name.toLowerCase()}`,
+  email: `${name.toLowerCase()}@example.com`,
+  name: `${name} Levi`,
+  role: 'member',
+  status: 'active',
+  invited_by: 'maya@example.com',
+  created: '2026-12-02T10:00:00.000Z',
+  modified: '2026-12-02T10:00:00.000Z',
+  ...over,
+});
+
+const unnamed = (name: string, over: Partial<User>): User => {
+  const user: User = person(name, over);
+  delete user.name;
+
+  return user;
+};
+
+const PEOPLE: User[] = [
+  person('Maya', { name: 'Maya Cohen', role: 'admin' }),
+  person('Noa', { role: 'approver' }),
+  unnamed('sam', { status: 'invited' }),
+  person('Jonas', { status: 'disabled', role: 'approver' }),
+];
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const taken = () => json({ description: 'Already there' }, 409);
+
+/** A forge with these people: an email it knows is refused, and a change answers with the person. */
+function renderPeople({
+  role = 'admin',
+  people = PEOPLE,
+  refusal,
+}: { role?: Role; people?: User[]; refusal?: () => Response } = {}) {
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    const url = String(input);
+    const body = init?.body
+      ? (JSON.parse(String(init.body)) as InviteUser & UpdateUser)
+      : undefined;
+    if (url.endsWith('/users/me')) return Promise.resolve(json(meAs(role)));
+    if (body && refusal) return Promise.resolve(refusal());
+    if (init?.method === 'POST')
+      return Promise.resolve(
+        people.some(({ email }) => email === body?.email)
+          ? taken()
+          : json(unnamed(String(body?.email).split('@')[0]!, { status: 'invited' }), 201),
+      );
+    if (init?.method === 'PATCH') {
+      const user = people.find(({ id }) => url.endsWith(id))!;
+      // NOTE: forge takes a restored person back as invited.
+      const status = body?.status === 'active' ? 'invited' : (body?.status ?? user.status);
+      return Promise.resolve(json({ ...user, ...body, status }));
+    }
+    return Promise.resolve(json({ data: people, metadata: { total: people.length } }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  return render(
+    <QueryClientProvider client={signedIn(role)}>
+      <PeoplePage />
+      <ToastProbe />
+    </QueryClientProvider>,
+  );
+}
+
+const row = async (name: string) => within(await screen.findByRole('row', { name: RegExp(name) }));
+const press = async (name: string | RegExp) =>
+  userEvent.click((await screen.findAllByRole('button', { name }))[0]!);
+
+async function invite(emails: string, role?: string) {
+  await press('Invite people');
+  await userEvent.type(screen.getByLabelText('Work emails, one per line'), emails);
+  if (role) await userEvent.click(screen.getByRole('radio', { name: RegExp(`^${role}`) }));
+  await press('Invite');
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('People', () => {
+  it('lists who has access, and keeps the removed apart', async () => {
+    renderPeople();
+    expect(await screen.findByText('3 people, 1 invited')).toBeInTheDocument();
+    expect(screen.getByText('Removed (1)')).toBeInTheDocument();
+    expect((await row('Maya Cohen')).getByText('You')).toBeInTheDocument();
+    expect((await row('sam@example.com')).getByText('Invited')).toBeInTheDocument();
+  });
+
+  it('gives an admin no way to change their own access', async () => {
+    renderPeople();
+    const mine = await row('Maya Cohen');
+    expect(mine.queryByRole('button')).not.toBeInTheDocument();
+    expect(mine.getAllByText('You can’t change your own access.')).not.toHaveLength(0);
+  });
+
+  it.each<Role>(['viewer', 'member', 'approver'])('only shows the list to a %s', async (role) => {
+    renderPeople({ role });
+    await row('Noa Levi');
+    expect(screen.getByText('Only admins can change this. Ask Maya Cohen.')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('says why people could not load', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(json({ description: 'Not today' }, 403))),
+    );
+    render(
+      <QueryClientProvider client={signedIn()}>
+        <PeoplePage />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not today');
+  });
+});
+
+describe('Inviting', () => {
+  it('asks for an address and a role before it sends anything', async () => {
+    renderPeople();
+    await invite('maya@example');
+    expect(screen.getByText('Check this address: maya@example')).toBeInTheDocument();
+    expect(screen.getByText('Choose a role.')).toBeInTheDocument();
+    expect(writes()).toEqual([]);
+  });
+
+  it('invites each address once and hands over the address to share', async () => {
+    renderPeople();
+    await invite('Ada@example.com, lia@example.com ada@example.com', 'Viewer');
+    expect(await screen.findByRole('heading', { name: '2 people invited' })).toHaveFocus();
+    expect(writes().map(({ body }) => body)).toEqual([
+      { email: 'ada@example.com', role: 'viewer' },
+      { email: 'lia@example.com', role: 'viewer' },
+    ]);
+    expect(screen.getByText(window.location.origin)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Write an email' })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/^mailto:ada%40example.com,lia%40example.com\?/),
+    );
+  });
+
+  it('says who is here already, and restores who was removed', async () => {
+    renderPeople();
+    await invite('noa@example.com sam@example.com jonas@example.com', 'Member');
+    await screen.findByRole('heading', { name: 'Nobody new was invited' });
+    expect(screen.getByText('Noa Levi already has access as Approver.')).toBeInTheDocument();
+    expect(screen.getByText('sam@example.com is already invited as Member.')).toBeInTheDocument();
+    await press('Restore as Member');
+    expect(await screen.findByText('Jonas Levi is invited again as Member.')).toBeInTheDocument();
+    expect(writes().at(-1)?.body).toEqual({ status: 'active', role: 'member' });
+  });
+
+  it('keeps what forge said about an address it did not take', async () => {
+    renderPeople({ refusal: () => json({ description: 'No such domain' }, 400) });
+    await invite('ada@example.com', 'Member');
+    expect(
+      await screen.findByText(/ada@example.com could not be invited. No such domain/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('says how trying again went, and starts the next invite clean', async () => {
+    let refusal = () => json({ description: 'Not now' }, 400);
+    renderPeople({ refusal: () => refusal() });
+    await invite('ada@example.com', 'Member');
+    await screen.findByText(/could not be invited/);
+    refusal = () => json({ description: 'Your role cannot do this' }, 403);
+    await press('Try again');
+    expect(await screen.findByText('Your role cannot do this')).toBeInTheDocument();
+    await press('Invite more');
+    expect(screen.queryByText('Your role cannot do this')).not.toBeInTheDocument();
+  });
+});
+
+describe('Changing access', () => {
+  it('changes a role', async () => {
+    renderPeople();
+    await press(/Change the role of Noa Levi/);
+    expect(screen.getByRole('radio', { name: /^Approver/ })).toHaveFocus();
+    await userEvent.click(screen.getByRole('radio', { name: /^Admin/ }));
+    await press('Save');
+    await waitFor(() => expect(toastText()).toBe('Noa Levi is now an Admin.'));
+    expect(writes()).toEqual([
+      { url: '/api/v1/users/u-noa', method: 'PATCH', body: { role: 'admin' } },
+    ]);
+  });
+
+  it('asks before it removes someone, with the safe answer focused', async () => {
+    renderPeople();
+    await press('Remove Noa Levi');
+    expect(screen.getByRole('button', { name: 'Keep access' })).toHaveFocus();
+    expect(writes()).toEqual([]);
+    await press('Remove Noa');
+    await waitFor(() => expect(toastText()).toBe('Noa Levi was removed.'));
+    expect(writes()[0]?.body).toEqual({ status: 'disabled' });
+  });
+
+  it('explains in the dialog why a permanent admin stays', async () => {
+    renderPeople({ refusal: () => json({ description: 'noa is set in ADMIN_EMAILS' }, 409) });
+    await press('Remove Noa Levi');
+    await press('Remove Noa');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'noa@example.com is a permanent admin.',
+    );
+  });
+
+  it('restores someone in one click', async () => {
+    renderPeople();
+    await row('Noa Levi');
+    await userEvent.click(screen.getByText('Removed (1)'));
+    await press('Restore as Approver: Jonas Levi');
+    expect(await screen.findByRole('dialog', { name: 'Share the address' })).toBeInTheDocument();
+    expect(toastText()).toBe('Jonas Levi is invited again.');
+  });
+});

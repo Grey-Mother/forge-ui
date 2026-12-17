@@ -1,10 +1,9 @@
 import type { FormEvent } from 'react';
 import { useNavigate } from 'react-router';
-import { useCreateTicket } from '../api/queries';
+import { useCan, useCreateTicket } from '../api/queries';
 import type { CreateTicket, Priority, RiskLevel, Ticket, TicketType } from '../api/types';
 import { PRIORITIES, RISK_LEVELS, TICKET_TYPES } from '../api/types';
 import { nudge } from '../lib/nudge';
-import { getPref, setPref, toUserId, usePref } from '../lib/prefs';
 import { toast } from '../lib/toast';
 import { Field, invalidIf, isInvalid, useProblems, type Invalid, type Problems } from './Field';
 import { Dialog } from './Dialog';
@@ -144,7 +143,7 @@ function TextFields({ defaults, problems }: { defaults: Defaults; problems: Prob
             defaultValue={defaults?.title}
             maxLength={TITLE_MAX}
             required
-            autoFocus
+            data-autofocus
             autoComplete="off"
             className="field w-full"
           />
@@ -204,6 +203,10 @@ function TextFields({ defaults, problems }: { defaults: Defaults; problems: Prob
 
 /** The ticket's choices: type, priority, and risk with its reason. */
 function ChoiceFields({ defaults, problems }: { defaults: Defaults; problems: Problems }) {
+  const canUngate: boolean = useCan('risks:ungate');
+  // NOTE: in forge's own pipeline R0 is the level with no gates: it merges with nobody's approval.
+  // Forge refuses any other such level itself. A ticket that has it already can keep it.
+  const isLocked = (r: RiskLevel): boolean => r === 'R0' && !canUngate && defaults?.risk !== r;
   return (
     <>
       <div className="grid gap-3.5 sm:grid-cols-3">
@@ -232,7 +235,9 @@ function ChoiceFields({ defaults, problems }: { defaults: Defaults; problems: Pr
             <select {...props} defaultValue={defaults?.risk ?? ''} className="field w-full">
               {!defaults?.risk && <option value="">not set</option>}
               {RISK_LEVELS.map((r) => (
-                <option key={r}>{r}</option>
+                <option key={r} value={r} disabled={isLocked(r)}>
+                  {isLocked(r) ? `${r} (approvers only)` : r}
+                </option>
               ))}
             </select>
           )}
@@ -305,18 +310,12 @@ function useCreateSubmit(onClose: () => void) {
     const fields: Record<string, string> = textFieldsOf(e.currentTarget);
     const form: Record<string, string> = { ...fields, status: statusOf(e.nativeEvent) };
     const body: CreateTicket | Invalid = toCreateTicket(form);
-    const me: string = getPref('me') || toUserId(fields.me ?? '');
-    if (isInvalid(body) || !me) {
-      const wrong: Problems = {
-        ...(!me && { me: 'Say who you are, so forge knows whose ticket it is.' }),
-        ...(isInvalid(body) && body.problems),
-      };
-      setProblems(wrong);
-      nudge(e.currentTarget, wrong);
+    if (isInvalid(body)) {
+      setProblems(body.problems);
+      nudge(e.currentTarget, body.problems);
       return;
     }
 
-    setPref('me', me);
     setProblems({});
     create.mutate(body, {
       onSuccess: (ticket) => {
@@ -367,7 +366,6 @@ function NewTicketButtons({
 
 export function NewTicketDialog({ onClose }: { onClose: () => void }) {
   const { problems, onInput, submit, pending } = useCreateSubmit(onClose);
-  const me = usePref('me');
   return (
     <Dialog title="New ticket" onClose={onClose}>
       <form onSubmit={submit} onInput={onInput} noValidate className="flex min-h-0 flex-col">
@@ -377,20 +375,6 @@ export function NewTicketDialog({ onClose }: { onClose: () => void }) {
             R0), and agents work on the repositories you name. Save to backlog keeps the ticket at
             intake until someone moves it to Plan.
           </p>
-          {!me && (
-            <Field name="me" label="Your name, kept in this browser" problems={problems}>
-              {(props) => (
-                <input
-                  {...props}
-                  required
-                  maxLength={100}
-                  autoComplete="username"
-                  spellCheck={false}
-                  className="field w-full"
-                />
-              )}
-            </Field>
-          )}
           <TicketFields problems={problems} />
         </div>
         <NewTicketButtons error={problems.form} pending={pending} onClose={onClose} />

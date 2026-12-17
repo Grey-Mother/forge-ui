@@ -3,19 +3,92 @@ import {
   useSuspenseQuery,
   useQueryClient,
   useIsMutating,
-  type QueryClient,
+  MutationCache,
+  QueryClient,
+  QueryCache,
   useMutation,
   useQuery,
 } from '@tanstack/react-query';
 import { moveOutcome, plainReason } from '../lib/board';
 import type { ColumnId, TicketAction } from '../lib/board';
+import { takePlace } from '../lib/returnTo';
 import { toast } from '../lib/toast';
 import * as api from './index';
-import type { DecideGate, Ticket, TicketSummary, UpdateTicket } from './types';
+import type {
+  DecideGate,
+  InviteUser,
+  Me,
+  Permission,
+  Role,
+  Ticket,
+  TicketSummary,
+  UpdateTicket,
+  UpdateUser,
+  User,
+} from './types';
+import type { InviteOutcome } from '../lib/people';
 
 // The orchestrator moves tickets on its own, so the board asks again every few seconds.
 const POLL_MS = 5000;
 const LIST_KEY = ['tickets'] as const;
+
+const ME_KEY = ['me'] as const;
+const USERS_KEY = ['users'] as const;
+/** How old what we know of the signed-in person may get before a page asks again. */
+const ME_STALE_MS: number = 60_000;
+const MAX_RETRIES: number = 1;
+
+const isSessionError = (error: unknown): boolean =>
+  api.isSignedOut(error) || api.isForbidden(error);
+
+/**
+ * The app's query client. Any answer can say that the session is over, or that the person may not
+ * do that any more, and both ask forge again who they are.
+ */
+export function createQueryClient(): QueryClient {
+  const checkSession = (error: Error) => {
+    if (isSessionError(error)) void client.invalidateQueries({ queryKey: ME_KEY });
+  };
+
+  const client: QueryClient = new QueryClient({
+    queryCache: new QueryCache({
+      // NOTE: not for that question itself, or a signed-out page would ask it without end.
+      onError: (error, { queryKey }) => queryKey[0] !== ME_KEY[0] && checkSession(error),
+    }),
+    mutationCache: new MutationCache({ onError: checkSession }),
+    defaultOptions: {
+      queries: {
+        staleTime: 2_000,
+        retry: (failures, error) => failures < MAX_RETRIES && !isSessionError(error),
+      },
+    },
+  });
+
+  return client;
+}
+
+/**
+ * Who is signed in. `data` stays after a session ends, with a 401 as `error`, so the page under
+ * the sign-in keeps what was typed into it.
+ */
+export const useSession = () =>
+  useQuery({
+    queryKey: ME_KEY,
+    queryFn: api.getMe,
+    staleTime: ME_STALE_MS,
+    // NOTE: not on the sign-in page, which has no data and would flash while it asks.
+    refetchOnWindowFocus: ({ state }) => !!state.data,
+  });
+
+/** Asks forge every few seconds whether the person is back, while the sign-in is over their page. */
+export const useWaitForSignIn = () =>
+  useQuery({ queryKey: ME_KEY, queryFn: api.getMe, refetchInterval: POLL_MS });
+
+export const useMe = (): Me | undefined => useSession().data;
+
+/** Whether the signed-in person's role lets them do it. Forge checks it again on every request. */
+export const useCan = (permission: Permission): boolean =>
+  useMe()?.permissions.includes(permission) ?? false;
 
 /** Every hook that changes a ticket carries this key, so the polls can tell one is in flight. */
 const TICKET_MUTATION = ['tickets', 'change'] as const;
@@ -262,6 +335,69 @@ export function useEditTicket() {
     mutationKey: TICKET_MUTATION,
     mutationFn: ({ id, body }: { id: string; body: UpdateTicket }) => api.updateTicket(id, body),
     onSettled: () => refreshAfterLast(qc),
+  });
+}
+
+/** Ends the session, then loads the app anew, so nothing one person read is left for the next. */
+export const useSignOut = () =>
+  useMutation({
+    mutationFn: api.signOut,
+    onSuccess: () => {
+      takePlace();
+      window.location.assign('/?signin=signed_out');
+    },
+  });
+
+export const useUsers = () => useQuery({ queryKey: USERS_KEY, queryFn: api.listUsers });
+
+/** How inviting one address went. Only a failed one is worth sending again. */
+async function inviteOne(invite: InviteUser): Promise<InviteOutcome> {
+  const { email } = invite;
+  try {
+    return { email, kind: 'invited', user: await api.inviteUser(invite) };
+  } catch (error) {
+    // NOTE: these say something about who asks, not about the address, so the whole invite fails.
+    if (isSessionError(error)) throw error;
+    const message: string = error instanceof Error ? error.message : 'It did not work.';
+
+    return { email, kind: api.isConflict(error) ? 'taken' : 'failed', message };
+  }
+}
+
+/**
+ * Invites each address with the same role, and says how each one went. Forge refuses an address it
+ * knows, also a removed person's, so those are looked up: what to do next depends on who it is.
+ */
+async function invitePeople({ emails, role }: { emails: string[]; role: Role }) {
+  const outcomes: InviteOutcome[] = await Promise.all(
+    emails.map((email) => inviteOne({ email, role })),
+  );
+  if (!outcomes.some(({ kind }) => kind === 'taken')) return outcomes;
+  // NOTE: without the list the others still went as they went; the taken ones then say only that.
+  const users: User[] = await api.listUsers().catch(() => []);
+
+  return outcomes.map((outcome) => ({
+    ...outcome,
+    user: outcome.user ?? users.find(({ email }) => email === outcome.email),
+  }));
+}
+
+/** The dialog shows how each address went, and any refusal, so there is no toast. */
+export function useInvitePeople() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: invitePeople,
+    onSettled: () => qc.invalidateQueries({ queryKey: USERS_KEY }),
+  });
+}
+
+export function useUpdateUser() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: UpdateUser }) => api.updateUser(id, body),
+    // NOTE: after a refusal too: someone else may have changed the person first.
+    // NOTE: who asked shows the refusal: a toast would sit behind a dialog.
+    onSettled: () => qc.invalidateQueries({ queryKey: USERS_KEY }),
   });
 }
 

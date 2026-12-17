@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { useTicketsQuietly } from '../api/queries';
+import { useCan, useTicketsQuietly } from '../api/queries';
 import type { TicketSummary } from '../api/types';
 import { matchesFilter } from '../lib/board';
 import { cx } from '../lib/format';
@@ -22,6 +22,7 @@ const MAX_TICKETS = 8;
 export function CommandBar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const tickets: TicketSummary[] = useTicketsQuietly();
+  const canWrite: boolean = useCan('tickets:write');
   const navigate = useNavigate();
   const [q, setQ] = useState('');
   const [at, setAt] = useState(0);
@@ -53,14 +54,18 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
       }));
     const dark: boolean = getPref('theme') === 'dark';
     const rest: Command[] = [
-      {
-        id: 'new',
-        group: 'Do',
-        label: 'New ticket',
-        hint: 'N',
-        icon: <Icon name="plus" />,
-        run: go('/?new'),
-      },
+      ...(canWrite
+        ? [
+            {
+              id: 'new',
+              group: 'Do',
+              label: 'New ticket',
+              hint: 'N',
+              icon: <Icon name="plus" />,
+              run: go('/?new'),
+            } as const,
+          ]
+        : []),
       {
         id: 'theme',
         group: 'Do',
@@ -98,6 +103,13 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
         run: go('/agents'),
       },
       {
+        id: 'people',
+        group: 'Go to',
+        label: 'People',
+        icon: <Icon name="people" />,
+        run: go('/people'),
+      },
+      {
         id: 'settings',
         group: 'Go to',
         label: 'Settings',
@@ -108,7 +120,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
     const needle: string = q.trim().toLowerCase();
     const named = rest.filter((c) => !needle || String(c.label).toLowerCase().includes(needle));
     return [...found, ...named];
-  }, [tickets, q, navigate]);
+  }, [tickets, q, navigate, canWrite]);
 
   const pick = (c: Command | undefined) => {
     if (!c) return;

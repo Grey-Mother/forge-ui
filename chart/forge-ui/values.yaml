@@ -32,22 +32,20 @@ forgeApi:
 
 # Opens the UI to browsers outside the cluster. Without it the UI is reached inside the cluster,
 # or with kubectl port-forward.
-# The chart adds no sign-in. Forge trusts X-User-Id and the UI passes on all of forge's API, so
-# whoever reaches this host can act as anyone: do not enable it before the ingress controller
-# asks for a sign-in on every path of the host. The README has a full example.
+# Forge signs people in, so it must be a version that does, with its PUBLIC_URL set to this host.
+# The README has a full example.
 ingress:
   enabled: false
   # Required when enabled: the host people open.
   host: ''
   className: ''
-  # The ingress controller's own settings for this host. It needs three, each named its own way:
-  #   - the sign-in in front of every path
+  # The ingress controller's own settings for this host. It needs two, each named its own way:
   #   - request bodies up to 10 MB, forge's limit; many controllers stop at 1 MB
   #   - 130 seconds to wait for an answer, since an approve that merges can take 120; many
   #     controllers give up after 60
   annotations: {}
   # Kubernetes Ingress tls entries, e.g. [{ hosts: [forge.example.com], secretName: forge-ui-tls }].
-  # Set it: the sign-in's cookie goes over this host.
+  # Set it: browsers keep the session cookie only over https.
   tls: []
 
 # What happens when the pod is asked to stop.
