@@ -53,7 +53,7 @@ function InviteForm({
   onClose,
 }: {
   /** The addresses it starts with. */
-  emails: string[];
+  emails?: string[];
   pending: boolean;
   refusal?: string;
   onInvite: (invite: Invite) => void;
@@ -86,7 +86,9 @@ function InviteForm({
             <textarea
               {...props}
               data-autofocus
-              defaultValue={start.join('\n')}
+              // NOTE: back from the result the dialog is already open, so it does not focus this.
+              autoFocus={!!start}
+              defaultValue={start?.join('\n')}
               rows={3}
               required
               autoComplete="off"
@@ -302,7 +304,7 @@ function InviteResult({
 export function InviteDialog({ onClose }: { onClose: () => void }) {
   const invite = useInvitePeople();
   const [result, setResult] = useState<{ outcomes: People.InviteOutcome[]; role: Role }>();
-  const [start, setStart] = useState<string[]>([]);
+  const [start, setStart] = useState<string[]>();
   const send = ({ emails, role }: Invite) =>
     invite.mutate(
       { emails, role },

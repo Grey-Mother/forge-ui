@@ -8,5 +8,5 @@ export function useStaysTrue(value: boolean): boolean {
   const [was, setWas] = useState(value);
   if (value && !was) setWas(true);
 
-  return value || was;
+  return was;
 }
