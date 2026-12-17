@@ -38,7 +38,9 @@ server {
   # Only what the pages use: not forge's docs or its metrics.
   location /api/ { return 404; }
   location = /api/health { proxy_pass ${FORGE_API_URL}/health; }
-  # Not logged: its query carries the one-time code of a sign-in.
+  # Its query carries the one-time code of a sign-in, so it stays out of the access log. The error log
+  # can still show it when forge does not answer; the code alone is useless without forge's secret
+  # and the cookie of the browser that asked for it.
   location = /api/v1/auth/callback {
     access_log off;
     proxy_pass ${FORGE_API_URL}/v1/auth/callback;

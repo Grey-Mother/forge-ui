@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 
 /**
  * Closes what `box` holds on a press outside it, on Escape, or when the focus moves on out of it,
@@ -11,6 +11,7 @@ export function useDismiss(open: boolean, close: () => void) {
     if (!open || !held) return;
     const isOutside = (target: EventTarget | null): boolean =>
       target instanceof Node && !held.contains(target);
+
     const onDown = (e: PointerEvent) => isOutside(e.target) && close();
     const onLeave = (e: FocusEvent) => isOutside(e.relatedTarget) && close();
     const onKey = (e: KeyboardEvent) => {
@@ -18,6 +19,7 @@ export function useDismiss(open: boolean, close: () => void) {
       held.querySelector<HTMLElement>('[aria-expanded]')?.focus();
       close();
     };
+
     document.addEventListener('pointerdown', onDown);
     document.addEventListener('keydown', onKey);
     held.addEventListener('focusout', onLeave);
@@ -29,4 +31,21 @@ export function useDismiss(open: boolean, close: () => void) {
   }, [open, close]);
 
   return box;
+}
+
+/**
+ * Closes a <dialog> on a click on its backdrop. Text selected in the dialog and let go outside it
+ * is a click on the dialog too, so the press must have been on the backdrop as well.
+ */
+export function useBackdrop(close: () => void) {
+  const pressed = useRef(false);
+  const onPointerDown = (e: ReactPointerEvent) => {
+    pressed.current = e.target === e.currentTarget;
+  };
+
+  const onClick = (e: MouseEvent) => {
+    if (pressed.current && e.target === e.currentTarget) close();
+  };
+
+  return { onPointerDown, onClick };
 }

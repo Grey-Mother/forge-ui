@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -40,8 +40,16 @@ function open(entry = '/') {
 
 const button = () => screen.findByRole('link', { name: 'Sign in with Google' });
 
+async function leaveForGoogle() {
+  const link = await button();
+  link.addEventListener('click', (e) => e.preventDefault());
+  await userEvent.click(link);
+  cleanup();
+}
+
 beforeEach(() => vi.stubGlobal('fetch', fetchMock));
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   fetchMock.mockReset();
   sessionStorage.clear();
@@ -62,11 +70,11 @@ describe('SessionGate', () => {
   });
 
   it.each([
-    ['no_access', 'This account has no access.'],
-    ['failed', 'Sign-in did not finish.'],
-    ['signed_out', 'You are signed out.'],
-    ['anything', 'Sign in to Grey Mother.'],
-  ])('says what happened for ?signin=%s', async (reason, heading) => {
+    { reason: 'no_access', heading: 'This account has no access.' },
+    { reason: 'failed', heading: 'Sign-in did not finish.' },
+    { reason: 'signed_out', heading: 'You are signed out.' },
+    { reason: 'anything', heading: 'Sign in to Grey Mother.' },
+  ])('says what happened for ?signin=$reason', async ({ reason, heading }) => {
     signedOut();
     open(`/?signin=${reason}`);
     expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
@@ -75,15 +83,25 @@ describe('SessionGate', () => {
   it('goes on to the page that was asked for before the sign-in, once', async () => {
     signedOut();
     open('/tickets/t1?tab=runs');
-    const link = await button();
-    link.addEventListener('click', (e) => e.preventDefault());
-    await userEvent.click(link);
-    document.body.innerHTML = '';
+    await leaveForGoogle();
+    // NOTE: a try that failed lands on the front page, and must not replace the page asked for.
+    open('/?signin=failed');
+    await leaveForGoogle();
 
     answer(meAs('member'));
     open('/');
     expect(await screen.findByText('/tickets/t1?tab=runs')).toBeInTheDocument();
     expect(sessionStorage).toHaveLength(0);
+  });
+
+  it('stays on a page the person opened themselves, and forgets the one before', async () => {
+    sessionStorage.setItem('return-to', '/tickets/t1');
+    answer(meAs('member'));
+    open('/people');
+    await screen.findByLabelText('Note');
+    await waitFor(() => expect(sessionStorage).toHaveLength(0));
+    await act(() => Promise.resolve());
+    expect(screen.getByText('/people')).toBeInTheDocument();
   });
 
   it('never goes to another site', async () => {
@@ -97,18 +115,33 @@ describe('SessionGate', () => {
     answer(meAs('member'));
     const client = open('/tickets');
     await userEvent.type(await screen.findByLabelText('Note'), 'half a sentence');
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     signedOut();
     await client.invalidateQueries({ queryKey: ['me'] });
-    expect(
-      await screen.findByRole('dialog', { name: 'You have been signed out' }),
-    ).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: 'You have been signed out' });
+    expect(fireEvent(dialog, new Event('cancel', { cancelable: true }))).toBe(false);
+    act(() => (dialog as HTMLDialogElement).close());
+    expect(dialog).toHaveAttribute('open');
     expect(await button()).toHaveAttribute('target', '_blank');
     expect(screen.getByLabelText('Note')).toHaveValue('half a sentence');
 
+    // NOTE: the sign-in is made in another tab, so only the poll can notice it.
     answer(meAs('member'));
-    await client.invalidateQueries({ queryKey: ['me'] });
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByLabelText('Note')).toHaveValue('half a sentence');
+  });
+
+  it('leaves for the signed-out page when the person signs out in another tab', async () => {
+    answer(meAs('member'));
+    open('/tickets');
+    await screen.findByLabelText('Note');
+    const assign = vi.fn();
+    vi.stubGlobal('location', { assign });
+    const otherTab = new BroadcastChannel('forge-ui:sign-out');
+    otherTab.postMessage('signed_out');
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/?signin=signed_out'));
+    otherTab.close();
   });
 
   it('does not take a forge that stops answering for a way back in', async () => {
@@ -124,14 +157,14 @@ describe('SessionGate', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
-  it('loads the app anew when another person signs in', async () => {
+  it('loads the app anew when another person signed in while this tab was away', async () => {
     answer(meAs('member'));
-    const client = open('/');
+    open('/');
     await screen.findByLabelText('Note');
     const assign = vi.fn();
     vi.stubGlobal('location', { assign });
     answer({ ...meAs('viewer'), id: 'u-noa' });
-    await client.invalidateQueries({ queryKey: ['me'] });
+    act(() => void window.dispatchEvent(new Event('visibilitychange')));
     await waitFor(() => expect(assign).toHaveBeenCalledWith('/'));
   });
 

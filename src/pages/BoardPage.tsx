@@ -28,6 +28,7 @@ import * as Board from '../lib/board';
 import { cx, ticketTransition } from '../lib/format';
 import { useHighlight } from '../lib/highlight';
 import { useShortcut } from '../lib/shortcut';
+import { useStaysTrue } from '../lib/staysTrue';
 import { toast } from '../lib/toast';
 
 const CARD = 'bg-panel shadow-card rounded-[10px] px-3 pt-3 pb-2.5';
@@ -76,6 +77,7 @@ function SortableCard({
     id: ticket.id,
     disabled: !canDrag,
   });
+
   const { attributes, listeners, setNodeRef, transform, transition } = sortable;
   const open = () => void navigate(`/tickets/${ticket.id}`);
   return (
@@ -630,13 +632,55 @@ function NoMatches({ onClear }: { onClear: () => void }) {
   );
 }
 
+/** The tickets as the board or as the pipeline, or the way out when none matches. */
+function BoardBody({
+  shown,
+  pipeline,
+  onClear,
+  ...view
+}: ColumnsView & { shown: TicketSummary[]; pipeline: boolean; onClear: () => void }) {
+  if (view.filtered && !shown.length) return <NoMatches onClear={onClear} />;
+  if (pipeline)
+    return (
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <PipelineTable tickets={shown} onDecide={view.onDecide} />
+      </div>
+    );
+
+  return (
+    <>
+      {view.canDrag && <DragHint active={view.board.active} />}
+      <DragColumns {...view} />
+    </>
+  );
+}
+
+function ledeFor(canWrite: boolean): string {
+  const moves: string =
+    'Forge moves a ticket from column to column as its agents plan, build and review it.';
+  const drags: string =
+    'Drag one to start it, to approve its plan or its review, or to order its column.';
+  const lede: string = canWrite ? `${moves} ${drags}` : moves;
+
+  return lede;
+}
+
+/** How much of the board is done, or how to put the first ticket on it. */
+function DoneLabel({ done, total, canAdd }: { done: number; total: number; canAdd: boolean }) {
+  const empty: string = canAdd ? 'no tickets yet · press N' : 'no tickets yet';
+  const share: number = Math.round((done / total) * 100);
+  return (
+    <span className="label tabular-nums">
+      {total ? `${done}/${total} done · ${share}%` : empty}
+    </span>
+  );
+}
+
 export function Component() {
   const all = useTickets();
   const me: string = useMe()?.email ?? '';
   const canWrite: boolean = useCan('tickets:write');
-  // NOTE: a role lowered while the dialog is open must not take the dialog, and its text, away.
-  const [couldWrite, setCouldWrite] = useState(canWrite);
-  if (canWrite && !couldWrite) setCouldWrite(true);
+  const couldWrite: boolean = useStaysTrue(canWrite);
   const canDecide: boolean = useCan('gates:decide');
   const tickets: TicketSummary[] = canDecide ? all : all.map(Board.withoutGate);
   const { filter, setFilter, pipeline, setPipeline } = useBoardView();
@@ -669,18 +713,8 @@ export function Component() {
   return (
     // NOTE: the board fits the screen under the nav; only the columns scroll.
     <div className="flex h-[calc(100dvh-54px-1.5rem)] min-h-[480px] flex-col">
-      <PageHeader
-        title="Who's building"
-        accent="what."
-        lede={`Forge moves a ticket from column to column as its agents plan, build and review it.${canWrite ? ' Drag one to start it, to approve its plan or its review, or to order its column.' : ''}`}
-      >
-        <span className="label tabular-nums">
-          {onBoard.length
-            ? `${counts.done}/${onBoard.length} done · ${Math.round((counts.done / onBoard.length) * 100)}%`
-            : onNew
-              ? 'no tickets yet · press N'
-              : 'no tickets yet'}
-        </span>
+      <PageHeader title="Who's building" accent="what." lede={ledeFor(canWrite)}>
+        <DoneLabel done={counts.done} total={onBoard.length} canAdd={canWrite} />
       </PageHeader>
       <div className="min-h-0 flex-1 px-6">
         <section
@@ -699,25 +733,17 @@ export function Component() {
           />
           {/* NOTE: only this part animates when the view changes; the rest of the page holds still. */}
           <div ref={body} className="board-body flex min-h-0 flex-1 flex-col">
-            {filtered && !shown.length ? (
-              <NoMatches onClear={() => setFilter(() => Board.NO_FILTER)} />
-            ) : pipeline ? (
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                <PipelineTable tickets={shown} onDecide={setDeciding} />
-              </div>
-            ) : (
-              <>
-                {canWrite && <DragHint active={board.active} />}
-                <DragColumns
-                  board={board}
-                  filtered={filtered}
-                  counts={counts}
-                  onDecide={setDeciding}
-                  onNew={onNew}
-                  canDrag={canWrite}
-                />
-              </>
-            )}
+            <BoardBody
+              shown={shown}
+              pipeline={pipeline}
+              onClear={() => setFilter(() => Board.NO_FILTER)}
+              board={board}
+              filtered={filtered}
+              counts={counts}
+              onDecide={setDeciding}
+              onNew={onNew}
+              canDrag={canWrite}
+            />
           </div>
         </section>
       </div>

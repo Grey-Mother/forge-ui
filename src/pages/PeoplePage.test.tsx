@@ -1,15 +1,15 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { InviteUser, Role, UpdateUser, User } from '../api/types';
+import { ChangeRoleDialog } from '../components/ChangeRoleDialog';
 import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
 import { Component as PeoplePage } from './PeoplePage';
 
-const person = (name: string, over: Partial<User> = {}): User => ({
+const unnamed = (name: string, over: Partial<User> = {}): User => ({
   id: `u-${name.toLowerCase()}`,
   email: `${name.toLowerCase()}@example.com`,
-  name: `${name} Levi`,
   role: 'member',
   status: 'active',
   invited_by: 'maya@example.com',
@@ -18,12 +18,11 @@ const person = (name: string, over: Partial<User> = {}): User => ({
   ...over,
 });
 
-const unnamed = (name: string, over: Partial<User>): User => {
-  const user: User = person(name, over);
-  delete user.name;
-
-  return user;
-};
+const person = (name: string, over: Partial<User> = {}): User => ({
+  ...unnamed(name),
+  name: `${name} Levi`,
+  ...over,
+});
 
 const PEOPLE: User[] = [
   person('Maya', { name: 'Maya Cohen', role: 'admin' }),
@@ -181,6 +180,49 @@ describe('Inviting', () => {
     await press('Invite more');
     expect(screen.queryByText('Your role cannot do this')).not.toBeInTheDocument();
   });
+
+  it('starts the next invite with the addresses that failed', async () => {
+    renderPeople({ refusal: () => json({ description: 'No such domain' }, 400) });
+    await invite('ada@example.com lia@example.com', 'Member');
+    await screen.findByRole('heading', { name: 'Nobody new was invited' });
+    await press('Invite more');
+    expect(screen.getByLabelText('Work emails, one per line')).toHaveValue(
+      'ada@example.com\nlia@example.com',
+    );
+  });
+
+  it('does not call an invite refused when forge’s answer never came', async () => {
+    renderPeople({ refusal: () => new Response('<html>Gateway Time-out</html>', { status: 504 }) });
+    await invite('ada@example.com', 'Member');
+    await screen.findByRole('heading', { name: 'It is not clear who was invited' });
+    expect(screen.getByRole('listitem')).toHaveTextContent(
+      "ada@example.com: Forge's proxy answered 504. It may have gone through. Reload to see.",
+    );
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('copies the address to share', async () => {
+    const user = userEvent.setup();
+    renderPeople();
+    await press('Share the address with sam@example.com');
+    expect(screen.getByRole('dialog', { name: 'Share the address' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe(window.location.origin);
+  });
+
+  it('keeps the dialog when text selected in it is let go outside', async () => {
+    const user = userEvent.setup();
+    renderPeople();
+    await press('Invite people');
+    const dialog = screen.getByRole('dialog', { name: 'Invite people' });
+    const field = screen.getByLabelText('Work emails, one per line');
+    await user.pointer([{ keys: '[MouseLeft>]', target: field }, { target: dialog }]);
+    await user.pointer({ keys: '[/MouseLeft]', target: dialog });
+    expect(dialog).toBeInTheDocument();
+    await user.click(dialog);
+    expect(dialog).not.toBeInTheDocument();
+  });
 });
 
 describe('Changing access', () => {
@@ -206,6 +248,31 @@ describe('Changing access', () => {
     expect(writes()[0]?.body).toEqual({ status: 'disabled' });
   });
 
+  it('gives the focus back to the button that opened a dialog', async () => {
+    renderPeople();
+    await press(/Change the role of Noa Levi/);
+    await press('Cancel');
+    expect(screen.getByRole('button', { name: /Change the role of Noa Levi/ })).toHaveFocus();
+  });
+
+  it('takes the focus to the heading when the button went with the removed person', async () => {
+    const people = [...PEOPLE];
+    renderPeople({ people });
+    await press('Remove Noa Levi');
+    people.splice(1, 1);
+    await press('Remove Noa');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const heading = screen.getByRole('heading', { name: /^Who has/ });
+    expect(heading.closest('[tabindex="-1"]')).toHaveFocus();
+  });
+
+  it('holds the dialog open while a role is being saved', () => {
+    const onClose = vi.fn();
+    render(<ChangeRoleDialog user={PEOPLE[1]!} busy onSave={vi.fn()} onClose={onClose} />);
+    fireEvent.submit(screen.getByRole('button', { name: 'Saving…' }).closest('form')!);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('explains in the dialog why a permanent admin stays', async () => {
     renderPeople({ refusal: () => json({ description: 'noa is set in ADMIN_EMAILS' }, 409) });
     await press('Remove Noa Levi');
@@ -220,7 +287,21 @@ describe('Changing access', () => {
     await row('Noa Levi');
     await userEvent.click(screen.getByText('Removed (1)'));
     await press('Restore as Approver: Jonas Levi');
-    expect(await screen.findByRole('dialog', { name: 'Share the address' })).toBeInTheDocument();
-    expect(toastText()).toBe('Jonas Levi is invited again.');
+    const says = { name: 'Jonas Levi is invited again' };
+    expect(await screen.findByRole('dialog', says)).toBeInTheDocument();
+    expect(toastText()).toBe('');
+  });
+
+  it('leaves the dialog that is open when someone is restored, and says it in a toast', async () => {
+    renderPeople();
+    await row('Noa Levi');
+    await userEvent.click(screen.getByText('Removed (1)'));
+    const restore = screen.getAllByRole('button', { name: /^Restore as/ })[0]!;
+    act(() => {
+      restore.click();
+      screen.getByRole('button', { name: 'Invite people' }).click();
+    });
+    await waitFor(() => expect(toastText()).toBe('Jonas Levi is invited again.'));
+    expect(screen.getByRole('dialog', { name: 'Invite people' })).toBeInTheDocument();
   });
 });

@@ -1,5 +1,5 @@
 import type { User } from '../api/types';
-import { nameOf } from '../lib/people';
+import { isInvited, nameOf } from '../lib/people';
 import { Dialog } from './Dialog';
 
 interface Words {
@@ -12,13 +12,14 @@ interface Words {
 /** What stops and what stays, for someone who has been here and for someone who never came. */
 function wordsFor(user: User): Words {
   const name: string = nameOf(user);
-  if (user.status === 'invited')
+  if (isInvited(user))
     return {
       title: 'Withdraw the invite?',
       text: `${user.email} won’t be able to sign in. You can restore it later.`,
       keep: 'Keep invite',
       go: 'Withdraw invite',
     };
+
   return {
     title: `Remove ${name}?`,
     text: 'They are signed out everywhere and can’t sign in again. Their tickets and decisions stay. You can restore them later.',

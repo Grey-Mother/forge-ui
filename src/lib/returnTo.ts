@@ -1,11 +1,12 @@
-// Forge sends people back to the app's front page after a sign-in. Where they were going is kept in
-// this tab until then.
+// NOTE: forge sends people back to the front page, so this tab keeps where they were going.
 const KEY = 'return-to';
 const HOME = '/';
 
+export const isHome = (path: string): boolean => path === HOME;
+
 export const keepPlace = (path: string): void => {
   // NOTE: a failed try lands on the front page, which must not replace where they were going.
-  if (path !== HOME) sessionStorage.setItem(KEY, path);
+  if (!isHome(path)) sessionStorage.setItem(KEY, path);
 };
 
 /** Where the person was going before they signed in, once. */
@@ -14,6 +15,7 @@ export function takePlace(): string | undefined {
   sessionStorage.removeItem(KEY);
   // NOTE: "//host" is another site to a browser.
   const isHere: boolean = !!path && /^\/(?![/\\])/.test(path);
+  const place: string | undefined = isHere && path ? path : undefined;
 
-  return isHere && path ? path : undefined;
+  return place;
 }

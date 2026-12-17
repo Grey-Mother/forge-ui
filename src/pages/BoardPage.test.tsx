@@ -371,6 +371,15 @@ it('lets a viewer who was made a member add a ticket, with no reload', async () 
   expect(dialog.getByRole('option', { name: /^R1/ })).toBeEnabled();
 });
 
+it('keeps a half-written ticket when the role is lowered meanwhile', async () => {
+  const client = renderBoard('/', 'member');
+  await userEvent.click(await screen.findByRole('button', { name: /New ticket/ }));
+  await userEvent.type(screen.getByRole('textbox', { name: 'Title' }), 'Half a title');
+  act(() => void client.setQueryData(['me'], meAs('viewer')));
+  await waitFor(() => expect(screen.queryAllByRole('button', { name: /New ticket/ })).toEqual([]));
+  expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Half a title');
+});
+
 it('closes the filter menu when the focus moves on, and gives it back on Escape', async () => {
   const user = userEvent.setup();
   renderBoard();

@@ -2,14 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { useInvitePeople, useUpdateUser } from '../api/queries';
 import type { Role, User } from '../api/types';
 import { nudge } from '../lib/nudge';
-import {
-  MAX_EMAIL,
-  ROLE_NAME,
-  isEmail,
-  nameOf,
-  readEmails,
-  type InviteOutcome,
-} from '../lib/people';
+import * as People from '../lib/people';
 import { Dialog } from './Dialog';
 import { Field, invalidIf, useProblems, type Invalid } from './Field';
 import { InvitationCard } from './InvitationCard';
@@ -22,21 +15,27 @@ interface Invite {
 
 /** What is wrong with the addresses, naming the first one that is. */
 function emailProblem(emails: string[]): string | undefined {
-  const bad: string | undefined = emails.find((email) => !isEmail(email));
-  const long: string | undefined = emails.find((email) => email.length > MAX_EMAIL);
-  if (!emails.length) return 'Enter a work email, like maya@example.com.';
-  if (bad) return `Check this address: ${bad}`;
-  if (long) return `This address is longer than ${MAX_EMAIL} characters: ${long}`;
-  return undefined;
+  const bad: string | undefined = emails.find((email) => !People.isEmail(email));
+  const long: string | undefined = emails.find((email) => email.length > People.MAX_EMAIL);
+  const check: string | undefined = bad && `Check this address: ${bad}`;
+  const shorten: string | undefined =
+    long && `This address is longer than ${People.MAX_EMAIL} characters: ${long}`;
+
+  const problem: string | undefined = emails.length
+    ? (check ?? shorten)
+    : 'Enter a work email, like maya@example.com.';
+
+  return problem;
 }
 
 function problemsOf(emails: string[], role?: Role): Invalid | undefined {
   const wrong: string | undefined = emailProblem(emails);
-
-  return invalidIf({
+  const invalid: Invalid | undefined = invalidIf({
     ...(wrong && { emails: wrong }),
     ...(!role && { role: 'Choose a role.' }),
   });
+
+  return invalid;
 }
 
 /** Why forge did not do it, in a dialog's footer. Always there, so a screen reader hears it. */
@@ -47,11 +46,14 @@ const Refusal = ({ children }: { children?: string }) => (
 );
 
 function InviteForm({
+  emails: start,
   pending,
   refusal,
   onInvite,
   onClose,
 }: {
+  /** The addresses it starts with. */
+  emails: string[];
   pending: boolean;
   refusal?: string;
   onInvite: (invite: Invite) => void;
@@ -62,7 +64,8 @@ function InviteForm({
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (pending) return;
-    const emails: string[] = readEmails(String(new FormData(e.currentTarget).get('emails')));
+    const pasted: string = String(new FormData(e.currentTarget).get('emails'));
+    const emails: string[] = People.readEmails(pasted);
     const invalid: Invalid | undefined = problemsOf(emails, role);
     setProblems(invalid?.problems ?? {});
     if (invalid) nudge(e.currentTarget, invalid.problems);
@@ -83,6 +86,7 @@ function InviteForm({
             <textarea
               {...props}
               data-autofocus
+              defaultValue={start.join('\n')}
               rows={3}
               required
               autoComplete="off"
@@ -140,7 +144,7 @@ function RestoreButtons({
             )
           }
         >
-          Restore as {ROLE_NAME[as]}
+          Restore as {People.ROLE_NAME[as]}
         </button>
       ))}
       {update.error && (
@@ -152,36 +156,11 @@ function RestoreButtons({
   );
 }
 
-/** Why someone was not invited, and what to do about it. */
-function Other({
-  outcome: { email, kind, user, message },
-  role,
-  busy,
-  onRetry,
-  onRestored,
-}: {
-  outcome: InviteOutcome;
-  role: Role;
-  busy: boolean;
-  onRetry: () => void;
-  onRestored: (user: User) => void;
-}): ReactNode {
-  if (kind === 'taken' && user?.status === 'disabled')
-    return (
-      <>
-        <span>{nameOf(user)} was removed.</span>
-        <RestoreButtons user={user} role={role} onRestored={onRestored} />
-      </>
-    );
-  if (kind === 'taken' && user)
-    return user.status === 'invited'
-      ? `${email} is already invited as ${ROLE_NAME[user.role]}.`
-      : `${nameOf(user)} already has access as ${ROLE_NAME[user.role]}.`;
+/** An address that can be sent again as it is: what came of it, and the button. */
+function TryAgain({ said, busy, onRetry }: { said: string; busy: boolean; onRetry: () => void }) {
   return (
     <>
-      <span>
-        {email} could not be invited. {message}
-      </span>
+      <span>{said}</span>
       <button
         type="button"
         className="btn btn-sm"
@@ -194,8 +173,54 @@ function Other({
   );
 }
 
-const headingOf = (count: number): string =>
-  count ? `${count} ${count === 1 ? 'person' : 'people'} invited` : 'Nobody new was invited';
+/** Why someone was not invited, and what to do about it. */
+function NotInvited({
+  outcome,
+  role,
+  onRestored,
+  ...again
+}: {
+  outcome: People.InviteOutcome;
+  role: Role;
+  busy: boolean;
+  onRetry: () => void;
+  onRestored: (user: User) => void;
+}): ReactNode {
+  const { email, user, message } = outcome;
+  const refused: string = `${email} could not be invited. ${message}`;
+  if (People.isUnsure(outcome)) return <TryAgain said={`${email}: ${message}`} {...again} />;
+  if (!People.isTaken(outcome)) return <TryAgain said={refused} {...again} />;
+  // NOTE: forge has the address, but who it is could not be read; trying again looks once more.
+  if (!user) return <TryAgain said={refused} {...again} />;
+  if (People.isRemoved(user))
+    return (
+      <>
+        <span>{People.nameOf(user)} was removed.</span>
+        <RestoreButtons user={user} role={role} onRestored={onRestored} />
+      </>
+    );
+
+  const roleName: string = People.ROLE_NAME[user.role];
+  const said: string = People.isInvited(user)
+    ? `${email} is already invited as ${roleName}.`
+    : `${People.nameOf(user)} already has access as ${roleName}.`;
+
+  return said;
+}
+
+const people = (count: number): string => (count === 1 ? 'person' : 'people');
+
+function headingOf(outcomes: People.InviteOutcome[]): string {
+  const count: number = outcomes.filter(People.wasInvited).length;
+  const some: string = `${count} ${people(count)} invited`;
+  const none: string = outcomes.some(People.isUnsure)
+    ? 'It is not clear who was invited'
+    : 'Nobody new was invited';
+
+  const heading: string = count ? some : none;
+
+  return heading;
+}
 
 function InviteResult({
   outcomes,
@@ -206,7 +231,7 @@ function InviteResult({
   onMore,
   onClose,
 }: {
-  outcomes: InviteOutcome[];
+  outcomes: People.InviteOutcome[];
   role: Role;
   busy: boolean;
   refusal?: string;
@@ -215,8 +240,8 @@ function InviteResult({
   onClose: () => void;
 }) {
   const [restored, setRestored] = useState<Record<string, User>>({});
-  const invited: string[] = outcomes.filter((o) => o.kind === 'invited').map((o) => o.email);
-  const others: InviteOutcome[] = outcomes.filter((o) => o.kind !== 'invited');
+  const invited: string[] = outcomes.filter(People.wasInvited).map(({ email }) => email);
+  const others: People.InviteOutcome[] = outcomes.filter((o) => !People.wasInvited(o));
   const heading = useRef<HTMLHeadingElement>(null);
   // NOTE: the form or the button that had the focus is gone, and this says how it went.
   useEffect(() => heading.current?.focus(), [outcomes, restored]);
@@ -229,7 +254,7 @@ function InviteResult({
           tabIndex={-1}
           className="text-title text-center font-semibold outline-none"
         >
-          {headingOf(invited.length)}
+          {headingOf(outcomes)}
         </h3>
         {invited.length > 0 && <InvitationCard emails={invited} role={role} />}
         {others.length > 0 && (
@@ -242,9 +267,9 @@ function InviteResult({
                   className="border-line flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b py-2.5 [overflow-wrap:anywhere]"
                 >
                   {back ? (
-                    `${nameOf(back)} is invited again as ${ROLE_NAME[back.role]}.`
+                    `${People.nameOf(back)} is invited again as ${People.ROLE_NAME[back.role]}.`
                   ) : (
-                    <Other
+                    <NotInvited
                       outcome={outcome}
                       role={role}
                       busy={busy}
@@ -276,7 +301,8 @@ function InviteResult({
 /** Inviting people, then handing out the address: forge sends no email. */
 export function InviteDialog({ onClose }: { onClose: () => void }) {
   const invite = useInvitePeople();
-  const [result, setResult] = useState<{ outcomes: InviteOutcome[]; role: Role }>();
+  const [result, setResult] = useState<{ outcomes: People.InviteOutcome[]; role: Role }>();
+  const [start, setStart] = useState<string[]>([]);
   const send = ({ emails, role }: Invite) =>
     invite.mutate(
       { emails, role },
@@ -306,6 +332,8 @@ export function InviteDialog({ onClose }: { onClose: () => void }) {
           onRetry={(email) => send({ emails: [email], role: result.role })}
           refusal={invite.error?.message}
           onMore={() => {
+            const left: People.InviteOutcome[] = result.outcomes.filter(People.canRetry);
+            setStart(left.map(({ email }) => email));
             invite.reset();
             setResult(undefined);
           }}
@@ -313,6 +341,7 @@ export function InviteDialog({ onClose }: { onClose: () => void }) {
         />
       ) : (
         <InviteForm
+          emails={start}
           pending={invite.isPending}
           refusal={invite.error?.message}
           onInvite={send}

@@ -13,8 +13,33 @@ it('reads addresses however they were pasted, each once', () => {
 });
 
 it.each([
-  ['maya@example.com', true],
-  ['maya', false],
-  ['maya@example', false],
-  ['a@b@example.com', false],
-])('tells whether %s is an email', (text, ok) => expect(isEmail(text)).toBe(ok));
+  { text: '"maya@example.com"\nnoa@example.com', emails: ['maya@example.com', 'noa@example.com'] },
+  {
+    text: '"maya@example.com", "noa@example.com"',
+    emails: ['maya@example.com', 'noa@example.com'],
+  },
+  {
+    text: '"maya.example.com", "noa@example.com"',
+    emails: ['maya.example.com', 'noa@example.com'],
+  },
+  { text: '"maya@example.com" <noa@example.com>', emails: ['maya@example.com', 'noa@example.com'] },
+  {
+    text: 'noa@example.com Maya <maya@example.com>',
+    emails: ['noa@example.com', 'maya@example.com'],
+  },
+])('drops no address from $text', ({ text, emails }) => expect(readEmails(text)).toEqual(emails));
+
+it.each([
+  { text: 'maya@example.com', ok: true },
+  { text: "maya.o'hara+forge@mail.example-1.com", ok: true },
+  { text: 'maya', ok: false },
+  { text: 'maya@example', ok: false },
+  { text: 'a@b@example.com', ok: false },
+  { text: 'maya@example.com.', ok: false },
+  { text: 'mailto:maya@example.com', ok: false },
+  { text: '(maya@example.com', ok: false },
+  { text: 'maya@example.com)', ok: false },
+  { text: 'maya@exa_mple.com', ok: false },
+])('tells whether $text is an email forge takes: $ok', ({ text, ok }) =>
+  expect(isEmail(text)).toBe(ok),
+);

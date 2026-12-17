@@ -182,14 +182,12 @@ describe('when forge does not answer', () => {
     {
       name: 'a write',
       send: () => Api.deleteTicket('t1'),
-      message:
-        'Forge did not answer in 30 seconds. The board will show whether the change went through.',
+      message: 'Forge did not answer in 30 seconds. It may have gone through. Reload to see.',
     },
     {
       name: 'a gate decision',
       send: () => Api.decideGate('g1', { status: 'approved' }),
-      message:
-        'Forge did not answer in 120 seconds. The board will show whether the change went through.',
+      message: 'Forge did not answer in 120 seconds. It may have gone through. Reload to see.',
     },
   ])('gives up on $name and says what that means', async ({ send, message }) => {
     fetchMock.mockRejectedValueOnce(TIMEOUT());
@@ -237,8 +235,7 @@ describe('when forge does not answer', () => {
       name: 'a write',
       send: () => Api.decideGate('g1', { status: 'approved' }),
       type: Api.TimedOutError,
-      message:
-        "Forge's answer could not be read. The board will show whether the change went through.",
+      message: "Forge's answer could not be read. It may have gone through. Reload to see.",
     },
   ])(
     'says a body cut off after a 2xx on $name is not a refusal',
@@ -256,7 +253,7 @@ describe('when forge does not answer', () => {
     fetchMock.mockResolvedValueOnce(new Response('<html>Gateway Time-out</html>', { status: 504 }));
     await expect(Api.decideGate('g1', { status: 'approved' })).rejects.toMatchObject({
       status: 504,
-      message: "Forge's proxy answered 504. The board will show whether the change went through.",
+      message: "Forge's proxy answered 504. It may have gone through. Reload to see.",
     });
   });
 

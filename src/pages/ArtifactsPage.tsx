@@ -15,6 +15,7 @@ import {
 import { ago, cx } from '../lib/format';
 import { Field, isInvalid, useProblems } from '../components/Field';
 import { nudge } from '../lib/nudge';
+import { useStaysTrue } from '../lib/staysTrue';
 import { toast } from '../lib/toast';
 
 const TYPE_COLOR = {
@@ -212,6 +213,7 @@ function Row({ artifact, canDelete }: { artifact: Artifact; canDelete: boolean }
 
 export function Component() {
   const canAdd: boolean = useCan('artifacts:write');
+  const couldAdd: boolean = useStaysTrue(canAdd);
   const canDelete: boolean = useCan('artifacts:delete');
   const [params, setParams] = useSearchParams();
   const typeParam = params.get('type');
@@ -246,7 +248,7 @@ export function Component() {
         lede="References to plans, designs, data sets and other links. Forge keeps the link, never the content."
       />
       <div className="grid gap-3 px-6 pb-8">
-        {canAdd && <NewArtifact type={type ?? ''} />}
+        {couldAdd && <NewArtifact type={type ?? ''} />}
         <div className="flex flex-wrap items-center gap-2">
           <div role="group" aria-label="Type" className="flex flex-wrap gap-1.5">
             {(['', ...ARTIFACT_TYPES] as const).map((t) => (

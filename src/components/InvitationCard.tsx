@@ -14,7 +14,10 @@ function draftTo(emails: string[]): string {
     `You can now sign in to Grey Mother: ${window.location.origin}\n\nUse Google with the email address this was sent to.`,
   );
 
-  return `mailto:${emails.map(encodeURIComponent).join(',')}?subject=${subject}&body=${body}`;
+  const to: string = emails.map(encodeURIComponent).join(',');
+  const draft: string = `mailto:${to}?subject=${subject}&body=${body}`;
+
+  return draft;
 }
 
 function CopyLink() {
@@ -45,7 +48,7 @@ function CopyLink() {
         onClick={() => void copy()}
       >
         {copied && <Icon name="check" />}
-        {copied ? 'Copied' : 'Copy link'}
+        {copied ? COPIED : 'Copy link'}
       </button>
       <span
         role="status"

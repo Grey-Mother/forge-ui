@@ -1,6 +1,14 @@
 import { isConflict } from '../api';
 import { ROLES, type Role, type User } from '../api/types';
 
+export const isActive = ({ status }: User): boolean => status === 'active';
+export const isInvited = ({ status }: User): boolean => status === 'invited';
+export const isRemoved = ({ status }: User): boolean => status === 'disabled';
+export const isAdmin = ({ role }: User): boolean => role === 'admin';
+
+/** What to say of a failure that gives no reason. */
+export const NO_REASON: string = 'It did not work.';
+
 /** What each role adds to the one before it. */
 export const ROLE_DOES: Record<Role, string> = {
   viewer: 'Sees everything. Can’t change anything.',
@@ -23,8 +31,11 @@ export const aRole = (role: Role): string =>
 /** What a role does when the others are not next to it to compare with. */
 export function fullRole(role: Role): string {
   const below: Role | undefined = ROLES[ROLES.indexOf(role) - 1];
+  const full: string = below
+    ? `Does what ${aRole(below)} does. ${ROLE_DOES[role]}`
+    : ROLE_DOES[role];
 
-  return below ? `Does what ${aRole(below)} does. ${ROLE_DOES[role]}` : ROLE_DOES[role];
+  return full;
 }
 
 /** What to call a person: their name once they signed in, their email until then. */
@@ -41,27 +52,56 @@ export const accessRefusal = (error: Error, { email }: Pick<User, 'email'>): str
 
 /** The longest email forge takes. */
 export const MAX_EMAIL: number = 100;
-const EMAIL: RegExp = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+// NOTE: forge's own check, plus a dot in the domain, so what it always refuses is said in the form.
+const EMAIL: RegExp =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
 export const isEmail = (text: string): boolean => EMAIL.test(text);
+
+/** What looks like an address in a person's name, where one can end up in a paste. */
+function addressesIn(name: string): string {
+  const found: string[] = name.split(/[\s,;"]+/).filter((part) => part.includes('@'));
+  const spaced: string = ` ${found.join(' ')} `;
+
+  return spaced;
+}
 
 /**
  * The addresses in a text as people paste it: with commas, semicolons, spaces or line breaks
  * between them, and "Maya Cohen <maya@example.com>" as mail apps copy it. Each once, in lower case.
+ * Only names are left out: what may be an address stays, for the form to check.
  */
 export function readEmails(text: string): string[] {
-  const bare: string = text.replace(/"[^"]*"/g, ' ').replace(/[^,;\n<]*<([^<>]*)>/g, ' $1 ');
+  const bare: string = text
+    // NOTE: quoted text is a name only in front of an address; otherwise it is what was pasted.
+    .replace(/"([^"]*)"(\s*<)?/g, (_, quoted, isName) =>
+      isName ? `${addressesIn(quoted)}<` : ` ${quoted} `,
+    )
+    .replace(/([^,;\n<]*)<([^<>]*)>/g, (_, name, address) => `${addressesIn(name)}${address} `);
+
   const parts: string[] = bare.toLowerCase().split(/[\s,;]+/);
   const emails: string[] = [...new Set(parts.filter(Boolean))];
 
   return emails;
 }
 
-/** How inviting one address went. `user` is who has that address in forge now, when it is known. */
+/**
+ * How inviting one address went; `unsure` when forge's answer never came. `user` is who has that
+ * address in forge now, when it is known.
+ */
 export interface InviteOutcome {
   email: string;
-  kind: 'invited' | 'taken' | 'failed';
+  kind: 'invited' | 'taken' | 'failed' | 'unsure';
   user?: User;
   /** Forge's reason, when it refused. */
   message?: string;
 }
+
+export const wasInvited = ({ kind }: InviteOutcome): boolean => kind === 'invited';
+export const isTaken = ({ kind }: InviteOutcome): boolean => kind === 'taken';
+export const isUnsure = ({ kind }: InviteOutcome): boolean => kind === 'unsure';
+const hasFailed = ({ kind }: InviteOutcome): boolean => kind === 'failed';
+
+/** Whether the address is worth sending again, corrected or not. */
+export const canRetry = (outcome: InviteOutcome): boolean =>
+  hasFailed(outcome) || isUnsure(outcome);

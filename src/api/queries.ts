@@ -11,7 +11,8 @@ import {
 } from '@tanstack/react-query';
 import { moveOutcome, plainReason } from '../lib/board';
 import type { ColumnId, TicketAction } from '../lib/board';
-import { takePlace } from '../lib/returnTo';
+import { NO_REASON, isTaken, type InviteOutcome } from '../lib/people';
+import { leaveEverywhere } from '../lib/signIn';
 import { toast } from '../lib/toast';
 import * as api from './index';
 import type {
@@ -26,12 +27,10 @@ import type {
   UpdateUser,
   User,
 } from './types';
-import type { InviteOutcome } from '../lib/people';
 
 // The orchestrator moves tickets on its own, so the board asks again every few seconds.
 const POLL_MS = 5000;
 const LIST_KEY = ['tickets'] as const;
-
 const ME_KEY = ['me'] as const;
 const USERS_KEY = ['users'] as const;
 /** How old what we know of the signed-in person may get before a page asks again. */
@@ -76,8 +75,9 @@ export const useSession = () =>
     queryKey: ME_KEY,
     queryFn: api.getMe,
     staleTime: ME_STALE_MS,
+    // NOTE: always, however fresh: another person may have signed in from another tab since.
     // NOTE: not on the sign-in page, which has no data and would flash while it asks.
-    refetchOnWindowFocus: ({ state }) => !!state.data,
+    refetchOnWindowFocus: ({ state }) => (state.data ? 'always' : false),
   });
 
 /** Asks forge every few seconds whether the person is back, while the sign-in is over their page. */
@@ -338,29 +338,45 @@ export function useEditTicket() {
   });
 }
 
-/** Ends the session, then loads the app anew, so nothing one person read is left for the next. */
+/** Ends the session, then loads every tab anew: nothing one person read is left for the next. */
 export const useSignOut = () =>
-  useMutation({
-    mutationFn: api.signOut,
-    onSuccess: () => {
-      takePlace();
-      window.location.assign('/?signin=signed_out');
-    },
-  });
+  useMutation({ mutationFn: api.signOut, onSuccess: leaveEverywhere });
 
 export const useUsers = () => useQuery({ queryKey: USERS_KEY, queryFn: api.listUsers });
 
-/** How inviting one address went. Only a failed one is worth sending again. */
+/** What forge's refusal of one address, or its silence, means for that address. */
+function refusedInvite(email: string, error: unknown): InviteOutcome {
+  const message: string = error instanceof Error ? error.message : NO_REASON;
+  const refused: InviteOutcome = { email, kind: 'failed', message };
+  if (api.isConflict(error)) return { ...refused, kind: 'taken' };
+  if (api.mayHaveChanged(error)) return { ...refused, kind: 'unsure' };
+
+  return refused;
+}
+
 async function inviteOne(invite: InviteUser): Promise<InviteOutcome> {
   const { email } = invite;
   try {
-    return { email, kind: 'invited', user: await api.inviteUser(invite) };
+    const user: User = await api.inviteUser(invite);
+
+    return { email, kind: 'invited', user };
   } catch (error) {
     // NOTE: these say something about who asks, not about the address, so the whole invite fails.
     if (isSessionError(error)) throw error;
-    const message: string = error instanceof Error ? error.message : 'It did not work.';
+    const outcome: InviteOutcome = refusedInvite(email, error);
 
-    return { email, kind: api.isConflict(error) ? 'taken' : 'failed', message };
+    return outcome;
+  }
+}
+
+async function knownUsers(): Promise<User[]> {
+  try {
+    const users: User[] = await api.listUsers();
+
+    return users;
+  } catch {
+    // NOTE: the others still went as they went; the taken ones then say only that.
+    return [];
   }
 }
 
@@ -368,18 +384,25 @@ async function inviteOne(invite: InviteUser): Promise<InviteOutcome> {
  * Invites each address with the same role, and says how each one went. Forge refuses an address it
  * knows, also a removed person's, so those are looked up: what to do next depends on who it is.
  */
-async function invitePeople({ emails, role }: { emails: string[]; role: Role }) {
+async function invitePeople({
+  emails,
+  role,
+}: {
+  emails: string[];
+  role: Role;
+}): Promise<InviteOutcome[]> {
   const outcomes: InviteOutcome[] = await Promise.all(
     emails.map((email) => inviteOne({ email, role })),
   );
-  if (!outcomes.some(({ kind }) => kind === 'taken')) return outcomes;
-  // NOTE: without the list the others still went as they went; the taken ones then say only that.
-  const users: User[] = await api.listUsers().catch(() => []);
 
-  return outcomes.map((outcome) => ({
+  if (!outcomes.some(isTaken)) return outcomes;
+  const users: User[] = await knownUsers();
+  const known: InviteOutcome[] = outcomes.map((outcome) => ({
     ...outcome,
     user: outcome.user ?? users.find(({ email }) => email === outcome.email),
   }));
+
+  return known;
 }
 
 /** The dialog shows how each address went, and any refusal, so there is no toast. */

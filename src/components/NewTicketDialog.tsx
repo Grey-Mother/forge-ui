@@ -16,6 +16,8 @@ const isPriority = (value?: string): value is Priority => PRIORITIES.some((p) =>
 const isRiskLevel = (value?: string): value is RiskLevel => RISK_LEVELS.some((r) => r === value);
 const TITLE_MAX: number = 300;
 const TAG_MAX: number = 100;
+/** In forge's own pipeline this level has no gates: it merges with nobody's approval. */
+const isUngated = (level: RiskLevel): boolean => level === 'R0';
 const isRepository = (name: string): boolean => /^[\w.-]+\/[\w.-]+$/.test(name);
 const isTagTooLong = (tag: string): boolean => tag.length > TAG_MAX;
 
@@ -204,9 +206,8 @@ function TextFields({ defaults, problems }: { defaults: Defaults; problems: Prob
 /** The ticket's choices: type, priority, and risk with its reason. */
 function ChoiceFields({ defaults, problems }: { defaults: Defaults; problems: Problems }) {
   const canUngate: boolean = useCan('risks:ungate');
-  // NOTE: in forge's own pipeline R0 is the level with no gates: it merges with nobody's approval.
-  // Forge refuses any other such level itself. A ticket that has it already can keep it.
-  const isLocked = (r: RiskLevel): boolean => r === 'R0' && !canUngate && defaults?.risk !== r;
+  // NOTE: a ticket that has it already can keep it.
+  const isLocked = (r: RiskLevel): boolean => isUngated(r) && !canUngate && defaults?.risk !== r;
   return (
     <>
       <div className="grid gap-3.5 sm:grid-cols-3">

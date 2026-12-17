@@ -9,17 +9,30 @@ import { InvitationCard } from '../components/InvitationCard';
 import { InviteDialog } from '../components/InviteDialog';
 import { Avatar, Icon, PageHeader } from '../components/ui';
 import { cx } from '../lib/format';
-import { ROLE_NAME, aRole, accessRefusal, nameOf } from '../lib/people';
+import {
+  NO_REASON,
+  ROLE_NAME,
+  aRole,
+  accessRefusal,
+  isActive,
+  isAdmin,
+  isInvited,
+  isRemoved,
+  nameOf,
+} from '../lib/people';
+import { hasOpenDialog } from '../lib/shortcut';
 import { toast } from '../lib/toast';
-
-const isRemoved = (user: User): boolean => user.status === 'disabled';
-const isInvited = (user: User): boolean => user.status === 'invited';
 
 const day = (iso: string): string =>
   new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** The dialog that is open, and the person it is about. */
-type Open = { kind: 'invite' } | { kind: 'role' | 'remove' | 'share'; user: User };
+type Open =
+  | { kind: 'invite' }
+  | { kind: 'role' | 'remove'; user: User }
+  | { kind: 'share'; user: User; restored?: boolean };
+
+const invitedAgain = (user: User): string => `${nameOf(user)} is invited again`;
 
 function Badge({ children }: { children: ReactNode }) {
   return (
@@ -96,6 +109,7 @@ function RowActions({ user, onOpen, onRestore, busy }: Omit<RowProps, 'me'>) {
       </button>
     );
   }
+
   const remove: string = isInvited(user) ? 'Withdraw invite' : 'Remove';
   return (
     <>
@@ -132,6 +146,7 @@ function Row({ user, me, onOpen, onRestore, busy }: RowProps) {
   ) : (
     <RowActions user={user} onOpen={onOpen} onRestore={onRestore} busy={busy} />
   );
+
   // NOTE: on a phone there is room for two columns, so the last two go under the person.
   return (
     <tr>
@@ -221,97 +236,229 @@ function Group({ about, ...table }: TableProps & { about: string }) {
   );
 }
 
+const ONLY_ADMINS: string = 'Only admins can change this.';
+
 /** Who someone without the permission can ask: the admins who can sign in. */
 function whoToAsk(users: User[]): string {
-  const admins: string[] = users
-    .filter(({ role, status }) => role === 'admin' && status === 'active')
-    .map(nameOf);
-  if (!admins.length) return 'Only admins can change this.';
-
+  const admins: string[] = users.filter((user) => isActive(user) && isAdmin(user)).map(nameOf);
+  if (!admins.length) return ONLY_ADMINS;
   const names: string = new Intl.ListFormat('en', { type: 'disjunction' }).format(admins);
-  return `Only admins can change this. Ask ${names}.`;
+  const ask: string = `${ONLY_ADMINS} Ask ${names}.`;
+
+  return ask;
 }
 
-/** Changing people from the list: what is in flight, and what to say when it is done. */
-function useChanges(onDone: () => void, onShare: (user: User) => void) {
+function ledeFor(canManage: boolean, users?: User[]): string {
+  if (canManage) return 'Invite people and choose what they can do.';
+  if (!users) return ONLY_ADMINS;
+  const lede: string = whoToAsk(users);
+
+  return lede;
+}
+
+/**
+ * Changing people from the list. A refused change shows in its dialog, as `update.error`; a refused
+ * restore has no dialog, so it shows in a toast.
+ */
+function useChanges(onDone: () => void, onRestored: (user: User) => void) {
   const update = useUpdateUser();
-  const change = (user: User, body: UpdateUser, said: (after: User) => string) =>
-    update.mutate(
-      { id: user.id, body },
-      {
-        onSuccess: (after) => {
-          toast(said(after));
-          onDone();
-        },
-      },
-    );
-  // NOTE: the promise, not mutate's callbacks: restoring a second person would drop the first's.
+  const change = async (user: User, body: UpdateUser, said: (after: User) => string) => {
+    try {
+      const after: User = await update.mutateAsync({ id: user.id, body });
+      const done: string = said(after);
+      toast(done);
+      onDone();
+    } catch {
+      // NOTE: the dialog stays open, and says why.
+    }
+  };
+
   const restore = async (user: User) => {
     try {
-      onShare(await update.mutateAsync({ id: user.id, body: { status: 'active' } }));
-      toast(`${nameOf(user)} is invited again.`);
+      const restored: User = await update.mutateAsync({ id: user.id, body: { status: 'active' } });
+      onRestored(restored);
     } catch (error) {
-      toast(error instanceof Error ? accessRefusal(error, user) : 'It did not work.');
+      const reason: string = error instanceof Error ? accessRefusal(error, user) : NO_REASON;
+      toast(reason);
     }
   };
 
   return { update, change, restore };
 }
 
+/** Takes the focus to the page's heading when what had it before a dialog is gone. */
+function useFocusAfterDialog(open: boolean) {
+  const heading = useRef<HTMLDivElement>(null);
+  const hadDialog = useRef(false);
+  useEffect(() => {
+    // NOTE: a removed person's row takes its buttons along.
+    if (hadDialog.current && !open && document.activeElement === document.body)
+      heading.current?.focus();
+
+    hadDialog.current = open;
+  }, [open]);
+
+  return heading;
+}
+
+/** Everyone in their lists: who has access, who is only invited and who was removed. */
+function PeopleLists(row: Omit<TableProps, 'caption' | 'users'>) {
+  const { data: users, error, isPending, refetch } = useUsers();
+  if (isPending)
+    return (
+      <p role="status" className="text-muted p-4 text-body">
+        Loading people…
+      </p>
+    );
+
+  if (!users)
+    return (
+      <div role="alert" className="panel grid justify-items-start gap-3 p-5 text-body">
+        <p className="font-semibold">People could not load.</p>
+        <p className="text-muted">{error.message}</p>
+        <button type="button" className="btn" onClick={() => void refetch()}>
+          Try again
+        </button>
+      </div>
+    );
+
+  const invited: User[] = users.filter(isInvited);
+  const removed: User[] = users.filter(isRemoved);
+
+  return (
+    <>
+      <Group
+        caption="Have access"
+        about="They have signed in."
+        users={users.filter(isActive)}
+        {...row}
+      />
+      {invited.length > 0 && (
+        <Group
+          caption="Pending invites"
+          about="They can sign in, but have not yet."
+          since="Invited"
+          users={invited}
+          {...row}
+        />
+      )}
+      {removed.length > 0 && (
+        <details className="panel overflow-hidden">
+          <summary className="text-muted hover:text-ink cursor-pointer px-3.5 py-3 text-body select-none">
+            Removed ({removed.length})
+          </summary>
+          <div className="border-line border-t">
+            <PeopleTable caption="Removed people" users={removed} {...row} />
+          </div>
+        </details>
+      )}
+    </>
+  );
+}
+
+/** The address to hand to someone invited. After a restore, the title says that it worked. */
+function ShareDialog({
+  user,
+  restored = false,
+  onClose,
+}: {
+  user: User;
+  restored?: boolean;
+  onClose: () => void;
+}) {
+  const title: string = restored ? invitedAgain(user) : 'Share the address';
+  return (
+    <Dialog title={title} asks={restored} onClose={onClose} className="w-[min(480px,94vw)]">
+      <div className="overflow-y-auto p-5">
+        <InvitationCard emails={[user.email]} role={user.role} />
+      </div>
+    </Dialog>
+  );
+}
+
+function PeopleDialogs({
+  open,
+  update,
+  change,
+  onClose,
+}: Pick<ReturnType<typeof useChanges>, 'update' | 'change'> & {
+  open: Open;
+  onClose: () => void;
+}) {
+  const refusalFor = (user: User): string | undefined =>
+    update.error ? accessRefusal(update.error, user) : undefined;
+
+  switch (open.kind) {
+    case 'invite':
+      return <InviteDialog onClose={onClose} />;
+    case 'share':
+      return <ShareDialog user={open.user} restored={open.restored} onClose={onClose} />;
+    case 'role':
+      return (
+        <ChangeRoleDialog
+          user={open.user}
+          busy={update.isPending}
+          refusal={refusalFor(open.user)}
+          onClose={onClose}
+          onSave={(role) =>
+            void change(
+              open.user,
+              { role },
+              (after) => `${nameOf(after)} is now ${aRole(after.role)}.`,
+            )
+          }
+        />
+      );
+    case 'remove':
+      return (
+        <ConfirmRemoveDialog
+          user={open.user}
+          busy={update.isPending}
+          refusal={refusalFor(open.user)}
+          onClose={onClose}
+          onConfirm={() =>
+            void change(open.user, { status: 'disabled' }, () =>
+              isInvited(open.user)
+                ? 'The invite was withdrawn.'
+                : `${nameOf(open.user)} was removed.`,
+            )
+          }
+        />
+      );
+    default: {
+      const unknown: never = open;
+
+      return unknown;
+    }
+  }
+}
+
 export function Component() {
   const me = useMe();
   const canManage: boolean = useCan('users:manage');
-  const { data: users, error, isPending, refetch } = useUsers();
+  const { data: users } = useUsers();
   const [open, setOpen] = useState<Open>();
+  const heading = useFocusAfterDialog(!!open);
   const close = () => setOpen(undefined);
-  const { update, change, restore } = useChanges(close, (user) =>
+  const { update, change, restore } = useChanges(close, (user) => {
     // NOTE: the answer can come while another dialog is open, with text in it.
-    setOpen((now) => now ?? { kind: 'share', user }),
-  );
+    if (hasOpenDialog()) toast(`${invitedAgain(user)}.`);
+    else setOpen({ kind: 'share', user, restored: true });
+  });
+
   const openDialog = (next: Open) => {
     update.reset();
     setOpen(next);
   };
 
-  const heading = useRef<HTMLDivElement>(null);
-  const hadDialog = useRef(false);
-  useEffect(() => {
-    // NOTE: a removed person's row takes its buttons along, so the focus goes to the page's heading.
-    if (hadDialog.current && !open && document.activeElement === document.body)
-      heading.current?.focus();
-    hadDialog.current = !!open;
-  }, [open]);
-
   if (!me) return null;
-  const here: User[] = users?.filter(({ status }) => status === 'active') ?? [];
-  const invited: User[] = users?.filter(isInvited) ?? [];
-  const removed: User[] = users?.filter(isRemoved) ?? [];
   const busyId: string | undefined = update.isPending ? update.variables.id : undefined;
-  const row = {
-    me,
-    onOpen: canManage ? openDialog : undefined,
-    onRestore: (user: User) => void restore(user),
-    busyId,
-  };
-  const about: User | undefined = open && 'user' in open ? open.user : undefined;
-  const refusal: string | undefined =
-    about && update.error ? accessRefusal(update.error, about) : undefined;
 
   return (
     <>
       <title>People · Grey Mother</title>
       <div ref={heading} tabIndex={-1} className="outline-none">
-        <PageHeader
-          title="Who has"
-          accent="access."
-          lede={
-            canManage
-              ? 'Invite people and choose what they can do.'
-              : users
-                ? whoToAsk(here)
-                : 'Only admins can change this.'
-          }
-        >
+        <PageHeader title="Who has" accent="access." lede={ledeFor(canManage, users)}>
           {canManage && (
             <button
               type="button"
@@ -325,77 +472,14 @@ export function Component() {
         </PageHeader>
       </div>
       <div className="grid gap-4 px-6 pb-10 max-sm:px-3">
-        {isPending ? (
-          <p role="status" className="text-muted p-4 text-body">
-            Loading people…
-          </p>
-        ) : !users ? (
-          <div role="alert" className="panel grid justify-items-start gap-3 p-5 text-body">
-            <p className="font-semibold">People could not load.</p>
-            <p className="text-muted">{error?.message}</p>
-            <button type="button" className="btn" onClick={() => void refetch()}>
-              Try again
-            </button>
-          </div>
-        ) : (
-          <>
-            <Group caption="Have access" about="They have signed in." users={here} {...row} />
-            {invited.length > 0 && (
-              <Group
-                caption="Pending invites"
-                about="They can sign in, but have not yet."
-                since="Invited"
-                users={invited}
-                {...row}
-              />
-            )}
-            {removed.length > 0 && (
-              <details className="panel overflow-hidden">
-                <summary className="text-muted hover:text-ink cursor-pointer px-3.5 py-3 text-body select-none">
-                  Removed ({removed.length})
-                </summary>
-                <div className="border-line border-t">
-                  <PeopleTable caption="Removed people" users={removed} {...row} />
-                </div>
-              </details>
-            )}
-          </>
-        )}
+        <PeopleLists
+          me={me}
+          onOpen={canManage ? openDialog : undefined}
+          onRestore={(user) => void restore(user)}
+          busyId={busyId}
+        />
       </div>
-      {open?.kind === 'invite' && <InviteDialog onClose={close} />}
-      {open?.kind === 'share' && (
-        <Dialog title="Share the address" onClose={close} className="w-[min(480px,94vw)]">
-          <div className="overflow-y-auto p-5">
-            <InvitationCard emails={[open.user.email]} role={open.user.role} />
-          </div>
-        </Dialog>
-      )}
-      {open?.kind === 'role' && (
-        <ChangeRoleDialog
-          user={open.user}
-          busy={update.isPending}
-          refusal={refusal}
-          onClose={close}
-          onSave={(role) =>
-            change(open.user, { role }, (after) => `${nameOf(after)} is now ${aRole(after.role)}.`)
-          }
-        />
-      )}
-      {open?.kind === 'remove' && (
-        <ConfirmRemoveDialog
-          user={open.user}
-          busy={update.isPending}
-          refusal={refusal}
-          onClose={close}
-          onConfirm={() =>
-            change(open.user, { status: 'disabled' }, () =>
-              isInvited(open.user)
-                ? 'The invite was withdrawn.'
-                : `${nameOf(open.user)} was removed.`,
-            )
-          }
-        />
-      )}
+      {open && <PeopleDialogs open={open} update={update} change={change} onClose={close} />}
     </>
   );
 }

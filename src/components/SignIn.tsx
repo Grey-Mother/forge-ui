@@ -1,10 +1,9 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { SIGN_IN_URL } from '../api';
 import { useWaitForSignIn } from '../api/queries';
+import type { SignInReason } from '../lib/signIn';
 import { Dialog } from './Dialog';
 import { Seal } from './Engraving';
-
-export type SignInReason = 'no_access' | 'failed' | 'signed_out';
 
 interface Words {
   title: string;
@@ -40,7 +39,7 @@ const SAYS: Record<SignInReason | 'welcome', Words> = {
   },
 };
 
-// The "G" as Google's branding guidelines have it; only its size may change.
+// NOTE: the "G" as Google's branding guidelines have it; only its size may change.
 function GoogleMark() {
   return (
     <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
