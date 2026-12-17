@@ -354,17 +354,20 @@ function PullRequests({ ticket }: { ticket: Ticket }) {
   );
 }
 
+/** Whether a plan run is still to come or under way. */
+const willPlan = ({ station, status }: Ticket): boolean =>
+  (station === 'intake' || station === 'plan') && (status === 'ready' || status === 'in_progress');
+
 /** The repositories the build may change. The plan names them, so there are none before it ran. */
 function Repositories({ ticket }: { ticket: Ticket }) {
-  const isOver: boolean = ticket.status === 'done' || ticket.status === 'cancelled';
-  const willPlan: boolean = !isOver && (ticket.station === 'intake' || ticket.station === 'plan');
-
   return (
     <section aria-label="Repositories" className="panel">
       <h2 className={PANEL_TITLE}>repositories · {ticket.repositories.length}</h2>
       <div className="px-4 py-3">
         {!ticket.repositories.length && (
-          <p className="text-muted text-body">{willPlan ? 'The plan picks them.' : 'None.'}</p>
+          <p className="text-muted text-body">
+            {willPlan(ticket) ? 'The plan picks them.' : 'None.'}
+          </p>
         )}
         <Folded
           items={ticket.repositories}

@@ -163,6 +163,7 @@ it('folds a long description and the tail of a long list', async () => {
 it.each([
   { station: 'plan', status: 'in_progress', text: 'The plan picks them.' },
   { station: 'plan', status: 'cancelled', text: 'None.' },
+  { station: 'plan', status: 'failed', text: 'None.' },
   { station: 'build', status: 'in_progress', text: 'None.' },
 ] as const)(
   'says "$text" for no repositories at $station, $status',
