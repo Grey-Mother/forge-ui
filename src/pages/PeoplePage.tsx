@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useCan, useMe, useUpdateUser, useUsers } from '../api/queries';
 import type { Me, UpdateUser, User } from '../api/types';
 import { ConfirmRemoveDialog } from '../components/ConfirmRemoveDialog';
@@ -37,7 +37,6 @@ function Person({ user, me, added }: { user: User; me: Me; added: ReactNode }) {
         <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-subtitle font-semibold [overflow-wrap:anywhere]">
           {nameOf(user)}
           {user.id === me.id && <Badge>You</Badge>}
-          {isInvited(user) && <Badge>Invited</Badge>}
         </p>
         {user.name && (
           <p className="text-muted text-caption font-normal [overflow-wrap:anywhere]">
@@ -169,20 +168,24 @@ function Row({ user, me, onOpen, onRestore, busy }: RowProps) {
 
 const HEAD = 'th text-ink';
 
-function PeopleTable({
-  caption,
-  users,
-  busyId,
-  ...row
-}: Omit<RowProps, 'user' | 'busy'> & { caption: string; users: User[]; busyId?: string }) {
+type TableProps = Omit<RowProps, 'user' | 'busy'> & {
+  caption: string;
+  users: User[];
+  busyId?: string;
+  /** What the date of each person says. */
+  since?: string;
+};
+
+function PeopleTable({ caption, users, busyId, since = 'Added', ...row }: TableProps) {
   return (
-    <table className="w-full border-collapse">
+    // NOTE: fixed, so the columns of the lists under each other line up.
+    <table className="w-full border-collapse sm:table-fixed">
       <caption className="sr-only">{caption}</caption>
       <thead>
         <tr>
-          <th className={HEAD}>Person</th>
-          <th className={HEAD}>Role</th>
-          <th className={`${HEAD} max-sm:hidden`}>Added</th>
+          <th className={`${HEAD} sm:w-[42%]`}>Person</th>
+          <th className={`${HEAD} sm:w-[16%]`}>Role</th>
+          <th className={`${HEAD} max-sm:hidden`}>{since}</th>
           {row.onOpen && (
             <th className={`${HEAD} max-sm:hidden`}>
               <span className="sr-only">Actions</span>
@@ -196,6 +199,25 @@ function PeopleTable({
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** One list in its own panel, under its name, how many are in it and what they have in common. */
+function Group({ about, ...table }: TableProps & { about: string }) {
+  const id: string = useId();
+  return (
+    <section aria-labelledby={id} className="panel overflow-hidden">
+      <div className="border-dim flex flex-wrap items-baseline gap-x-2.5 border-b-3 border-double px-3.5 py-3">
+        <h2 id={id} className="text-subtitle font-semibold">
+          {table.caption}{' '}
+          <span className="text-muted font-mono text-caption font-normal tabular-nums">
+            {table.users.length}
+          </span>
+        </h2>
+        <p className="text-muted text-caption">{about}</p>
+      </div>
+      <PeopleTable {...table} />
+    </section>
   );
 }
 
@@ -261,9 +283,9 @@ export function Component() {
   }, [open]);
 
   if (!me) return null;
-  const here: User[] = users?.filter((user) => !isRemoved(user)) ?? [];
+  const here: User[] = users?.filter(({ status }) => status === 'active') ?? [];
+  const invited: User[] = users?.filter(isInvited) ?? [];
   const removed: User[] = users?.filter(isRemoved) ?? [];
-  const invited: number = here.filter(isInvited).length;
   const busyId: string | undefined = update.isPending ? update.variables.id : undefined;
   const row = {
     me,
@@ -317,14 +339,16 @@ export function Component() {
           </div>
         ) : (
           <>
-            <section aria-label="People with access" className="panel overflow-hidden">
-              <PeopleTable caption="People with access" users={here} {...row} />
-              <p className="border-dim text-muted -mt-px flex flex-wrap gap-x-2 border-t-3 border-double px-3 py-3 text-caption tabular-nums">
-                {here.length === 1
-                  ? 'Nobody else is here yet.'
-                  : `${here.length} people${invited ? `, ${invited} invited` : ''}`}
-              </p>
-            </section>
+            <Group caption="Have access" about="They have signed in." users={here} {...row} />
+            {invited.length > 0 && (
+              <Group
+                caption="Pending invites"
+                about="They can sign in, but have not yet."
+                since="Invited"
+                users={invited}
+                {...row}
+              />
+            )}
             {removed.length > 0 && (
               <details className="panel overflow-hidden">
                 <summary className="text-muted hover:text-ink cursor-pointer px-3.5 py-3 text-body select-none">
