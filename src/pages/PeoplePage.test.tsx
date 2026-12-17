@@ -86,12 +86,16 @@ async function invite(emails: string, role?: string) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('People', () => {
-  it('lists who has access, and keeps the removed apart', async () => {
+  it('keeps who has access, who is only invited and who was removed apart', async () => {
     renderPeople();
-    expect(await screen.findByText('3 people, 1 invited')).toBeInTheDocument();
+    const list = async (name: RegExp) => within(await screen.findByRole('region', { name }));
+    const here = await list(/^Have access 2/);
+    const pending = await list(/^Pending invites 1/);
+    expect(here.getByText('Noa Levi')).toBeInTheDocument();
+    expect(here.queryByText('sam@example.com')).not.toBeInTheDocument();
+    expect(pending.getByText('sam@example.com')).toBeInTheDocument();
     expect(screen.getByText('Removed (1)')).toBeInTheDocument();
     expect((await row('Maya Cohen')).getByText('You')).toBeInTheDocument();
-    expect((await row('sam@example.com')).getByText('Invited')).toBeInTheDocument();
   });
 
   it('gives an admin no way to change their own access', async () => {
