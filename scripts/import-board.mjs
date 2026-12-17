@@ -224,7 +224,8 @@ export function mapTicket(ticket, { number, now, pipeline, prefix = 'GM', uuid =
       dod: dodOf(ticket),
       project_id: null,
       pipeline_id: uuid(),
-      user_id: who.toLowerCase() || 'unassigned',
+      // The board keeps who claimed a ticket, not who created it.
+      user_id: 'import',
       station,
       auto_approve: false,
       pipeline,

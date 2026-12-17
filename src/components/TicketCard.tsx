@@ -2,7 +2,7 @@ import type { TicketSummary } from '../api/types';
 import { isClosed, isWaiting } from '../lib/board';
 import { ago, cx } from '../lib/format';
 import { NeedsPerson } from './GateDialog';
-import { Avatar, PrChip, PriorityTag, RiskBadge, StatusBadge, StatusIcon, Tag } from './ui';
+import { PrChip, PriorityTag, RiskBadge, StatusBadge, StatusIcon, Tag } from './ui';
 
 interface CardProps {
   ticket: TicketSummary;
@@ -49,9 +49,9 @@ function CardCue({ ticket, onDecide }: CardProps) {
 function CardFoot({ ticket, onDecide }: CardProps) {
   return (
     <div className="border-line mt-2.5 flex items-center justify-between gap-2 border-t pt-2">
-      <span className="text-muted flex min-w-0 items-center gap-1.5 text-caption">
-        <Avatar name={ticket.user_id} />
-        <span className="truncate">{ticket.user_id}</span>
+      {/* NOTE: no avatar, which on a card reads as the person assigned to it. */}
+      <span className="text-muted truncate text-caption" title={`Created by ${ticket.user_id}`}>
+        by {ticket.user_id}
       </span>
       <CardCue ticket={ticket} onDecide={onDecide} />
     </div>

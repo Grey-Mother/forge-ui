@@ -62,7 +62,7 @@ export function Component() {
       <div className="grid max-w-[760px] gap-4 px-6 pb-10">
         <Section
           title="You"
-          note="Sent to forge as X-User-Id on every request, and saved as the owner of tickets you submit. Kept in this browser. Forge has no sign-in yet, so anyone can use any name."
+          note="Sent to forge as X-User-Id on every request, and saved as the creator of tickets you submit. Kept in this browser. Forge has no sign-in yet, so anyone can use any name."
         >
           <form onSubmit={save} className="flex flex-wrap items-center gap-2">
             <input

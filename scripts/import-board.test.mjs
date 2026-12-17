@@ -40,7 +40,7 @@ const runs = (m) => m.stations.map((r) => `${r.name} ${r.status}`);
 const gates = (m) => m.gates.map((g) => `${g.kind} ${g.status}`);
 
 describe('mapTicket', () => {
-  it('keeps the key, owner, part and times, and sets what forge sets on create', () => {
+  it('keeps the key, part and times, and sets what forge sets on create', () => {
     // Unpadded, as forge writes keys, so tickets_key_unique refuses a key forge already gave out.
     expect(mapTicket(ticket(), options).ticket).toMatchObject({
       key: 'GM-7',
@@ -48,7 +48,7 @@ describe('mapTicket', () => {
       description: 'Limit every endpoint.',
       type: 'triage',
       origin: 'import',
-      user_id: 'maya',
+      user_id: 'import',
       tags: ['forge-backend'],
       priority: 'high',
       risk_level: null,
@@ -102,7 +102,7 @@ describe('mapTicket', () => {
     const { ticket: t } = mapTicket(ticket({ desc: ' ', who: '', part: '', prio: '' }), options);
     expect(t).toMatchObject({
       description: 'Rate limit the API',
-      user_id: 'unassigned',
+      user_id: 'import',
       tags: [],
       priority: null,
       repositories: ['Grey-Mother/forge'],
@@ -332,7 +332,7 @@ describe('designs', () => {
   };
   const uuid = () => 'a1';
 
-  it('become design artifacts, with times in epoch ms and import as the owner', () => {
+  it('become design artifacts, with times in epoch ms and import as the creator', () => {
     expect(mapDesign(design, { now: NOW, uuid })).toEqual({
       id: 'a1',
       type: 'design',

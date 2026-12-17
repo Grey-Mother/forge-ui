@@ -397,7 +397,7 @@ export const isSettled = (t: Pick<TicketSummary, 'status'>): boolean =>
 
 export const PRIORITY_LEVEL: Record<Priority, number> = { critical: 3, high: 3, medium: 2, low: 1 };
 
-/** All tickets, the ones forge or a person is on now, the ones that wait for a person, or yours. */
+/** All tickets, those forge or a person is on now, those waiting for a person, or created by you. */
 export const SCOPES = ['all', 'active', 'waiting', 'mine'] as const;
 export type Scope = (typeof SCOPES)[number];
 const isScope = (value: string | null): value is Scope => SCOPES.some((s) => s === value);

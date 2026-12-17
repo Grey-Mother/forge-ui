@@ -9,11 +9,11 @@ const SCOPE_LABEL: Record<Board.Scope, string> = {
   all: 'All',
   active: 'Active',
   waiting: 'Needs a person',
-  mine: 'Mine',
+  mine: 'By me',
 };
 
 const FACET_LABEL: Record<Board.Facet, string> = {
-  user: 'owner',
+  user: 'creator',
   tag: 'tag',
   priority: 'priority',
   risk: 'risk',
@@ -70,7 +70,7 @@ export function BoardToolbar({
   );
 }
 
-/** All, active, waiting for a person, or yours. */
+/** All, active, waiting for a person, or created by you. */
 function ScopeSwitch({
   tickets,
   me,
@@ -259,7 +259,7 @@ function useDismiss(open: boolean, close: () => void) {
   return box;
 }
 
-/** One Filter button, also on F: owner, tag, priority, risk and closed tickets in a popover. */
+/** One Filter button, also on F: creator, tag, priority, risk and closed tickets in a popover. */
 function FilterMenu({ tickets, filter, onFilter }: Filtering & { tickets: TicketSummary[] }) {
   const [open, setOpen] = useState(false);
   const [close] = useState(() => () => setOpen(false));
