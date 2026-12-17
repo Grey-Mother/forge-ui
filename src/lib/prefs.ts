@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from 'react';
 
-// Per-browser preferences.
 type Pref = 'theme';
 const key = (p: Pref) => `forge-ui:${p}`;
 const listeners = new Set<() => void>();

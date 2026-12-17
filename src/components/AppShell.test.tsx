@@ -1,13 +1,15 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
-import { signedIn } from '../test/helpers';
-import { AppShell } from './AppShell';
+import { meAs, signedIn } from '../test/helpers';
+import { AppShell, PageError } from './AppShell';
+import { Dialog } from './Dialog';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   document.head.innerHTML = '';
 });
 
@@ -82,4 +84,79 @@ it.each([
   renderShell('/tickets', client);
   const nav = within(screen.getByRole('navigation', { name: 'Main' }));
   expect(nav.getAllByRole('link')[0]).toHaveAccessibleName(name);
+});
+
+const fetchMock = vi.fn<typeof fetch>();
+const answer = (body: unknown, status = 200) =>
+  fetchMock.mockImplementation(() =>
+    Promise.resolve(new Response(JSON.stringify(body), { status })),
+  );
+
+const search = () => screen.queryByRole('dialog', { name: 'Search forge' });
+
+/** The shell, signed in and with no tickets, and another dialog open over it when `dialog`. */
+function renderWithDialog(dialog = false) {
+  answer({ data: [], metadata: { total: 0 } });
+  vi.stubGlobal('fetch', fetchMock);
+  render(
+    <QueryClientProvider client={signedIn()}>
+      <MemoryRouter>
+        <AppShell />
+        {dialog && (
+          <Dialog title="New ticket" onClose={vi.fn()}>
+            <input aria-label="Title" />
+          </Dialog>
+        )}
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+it('opens and closes the search with Ctrl+K', async () => {
+  renderWithDialog();
+  await userEvent.keyboard('{Control>}k{/Control}');
+  expect(search()).toBeInTheDocument();
+  await userEvent.keyboard('{Control>}k{/Control}');
+  expect(search()).not.toBeInTheDocument();
+});
+
+it('does not open the search over another dialog', async () => {
+  renderWithDialog(true);
+  await userEvent.keyboard('{Control>}k{/Control}');
+  expect(search()).not.toBeInTheDocument();
+});
+
+it('loads a page that failed while signed out again once someone is signed in', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.stubGlobal('fetch', fetchMock);
+  const Broken = () => {
+    throw new Error('Sign in first');
+  };
+
+  const client = signedIn();
+  const router = createMemoryRouter([
+    { errorElement: <PageError />, children: [{ index: true, element: <Broken /> }] },
+  ]);
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText('Sign in first')).toBeInTheDocument();
+  const reload = vi.fn();
+  vi.stubGlobal('location', { reload });
+
+  // NOTE: react-query tells the page a moment after the answer, so each one gets time to show.
+  const askAgain = () =>
+    act(async () => {
+      await client.invalidateQueries({ queryKey: ['me'] });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+
+  answer({ description: 'Sign in' }, 401);
+  await askAgain();
+  expect(reload).not.toHaveBeenCalled();
+  answer(meAs('member'));
+  await askAgain();
+  expect(reload).toHaveBeenCalledOnce();
 });

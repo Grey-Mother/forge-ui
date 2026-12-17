@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, isRouteErrorResponse, useRouteError } from 'reac
 import { isSignedOut } from '../api';
 import { useCan, useSession, useTicketsQuietly } from '../api/queries';
 import { setPref, usePref } from '../lib/prefs';
+import { hasOpenDialog } from '../lib/shortcut';
 import { useToast } from '../lib/toast';
 import { AccountMenu } from './AccountMenu';
 import { CommandBar } from './CommandBar';
@@ -97,7 +98,8 @@ export function AppShell() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey)) return;
       e.preventDefault();
-      setSearching((on) => !on);
+      // NOTE: over another dialog it would lead away from the page, and from what is typed there.
+      setSearching((on) => !on && !hasOpenDialog());
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);

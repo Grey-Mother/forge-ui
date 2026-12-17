@@ -12,10 +12,17 @@ function strand(n: number): string {
     const turn: number = (i * 2 * Math.PI) / POINTS;
     const r: number = 48 + 7 * Math.sin(WAVES * turn + phase);
 
-    return `${(60 + r * Math.cos(turn)).toFixed(2)} ${(60 + r * Math.sin(turn)).toFixed(2)}`;
+    const x: string = (60 + r * Math.cos(turn)).toFixed(2);
+    const y: string = (60 + r * Math.sin(turn)).toFixed(2);
+    const point: string = `${x} ${y}`;
+
+    return point;
   };
 
-  return `M${Array.from({ length: POINTS }, (_, i) => at(i)).join('L')}Z`;
+  const points: string = Array.from({ length: POINTS }, (_, i) => at(i)).join('L');
+  const path: string = `M${points}Z`;
+
+  return path;
 }
 
 const RING: string[] = Array.from({ length: STRANDS }, (_, n) => strand(n));
@@ -40,8 +47,7 @@ export function Seal() {
   );
 }
 
-// Struck like hallmarks: one outline per role, so it reads without its colour.
-// A diamond already means a gate on the pipeline, so the approver has an octagon.
+// NOTE: a diamond already means a gate on the pipeline, so the approver has an octagon.
 const MARK: Record<Role, ReactNode> = {
   viewer: <circle cx="9" cy="9" r="7.3" />,
   member: <rect x="2" y="2" width="14" height="14" rx="3" />,
@@ -52,11 +58,11 @@ const MARK: Record<Role, ReactNode> = {
 };
 
 /** The role's mark. Its name always stands beside it, so a screen reader skips it. */
-export function RoleMark({ role, size = 16 }: { role: Role; size?: number }) {
+export function RoleMark({ role }: { role: Role }) {
   return (
     <svg
-      width={size}
-      height={size}
+      width="16"
+      height="16"
       viewBox="0 0 18 18"
       fill="none"
       stroke="currentColor"

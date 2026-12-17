@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useBackdrop } from '../lib/dismiss';
 import { cx } from '../lib/format';
 import { Icon } from './ui';
 
@@ -93,15 +94,16 @@ export function Dialog({
     else onClose?.();
   };
 
+  const backdrop = useBackdrop(() => !held && onClose?.());
+
   return (
     // The click handler only closes on the backdrop; keyboard users have Escape and the Close button.
-    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
     <dialog
       ref={ref}
       aria-labelledby={titleId}
       onClose={close}
       onCancel={(e) => held && e.preventDefault()}
-      onClick={(e) => e.target === e.currentTarget && !held && onClose?.()}
+      {...backdrop}
       className={cx('w-[min(680px,94vw)]', className)}
     >
       <div className="flex max-h-[calc(100dvh-32px)] flex-col">

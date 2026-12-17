@@ -21,8 +21,9 @@ export function ChangeRoleDialog({
   const [role, setRole] = useState(user.role);
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     if (role === user.role) onClose();
-    else if (!busy) onSave(role);
+    else onSave(role);
   };
 
   return (

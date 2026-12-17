@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useCan, useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
-import type { Ticket } from '../api/types';
+import type { OpenGate, Ticket } from '../api/types';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
 import { Dialog } from '../components/Dialog';
 import { EditTicketDialog } from '../components/EditTicketDialog';
@@ -378,6 +378,68 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** Under the pipeline: what the open gate waits for, and the button for someone who can decide. */
+function GateFooter({
+  gate,
+  mergeError,
+  canDecide,
+  onDecide,
+}: {
+  gate: OpenGate;
+  mergeError?: string;
+  canDecide: boolean;
+  onDecide: () => void;
+}) {
+  const isPlan: boolean = gate.kind === 'plan_approval';
+  const waiting: string = `${isPlan ? 'The plan' : 'The code'} is waiting for ${canDecide ? 'your' : 'an approver’s'} ${isPlan ? 'approval' : 'review'}.`;
+  const failed: string = `The merge failed: ${mergeError}. Fix it on GitHub, then ${canDecide ? 'approve' : 'an approver approves'} again.`;
+  return (
+    <div className="border-line bg-human/5 flex flex-wrap items-center gap-3 border-t px-5 py-2.5">
+      <p className="text-body mr-auto min-w-0 [overflow-wrap:anywhere]">
+        {mergeError && !isPlan ? failed : waiting}
+      </p>
+      {canDecide && (
+        <button type="button" className="btn btn-pri" onClick={onDecide}>
+          Decide
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Where the ticket is: its status, or the open gate for someone who can decide it. */
+function State({ ticket, onDecide }: { ticket: Ticket; onDecide?: () => void }) {
+  return ticket.gate && onDecide ? (
+    <span className="bg-human/8 rounded-full px-2.5 py-1">
+      <NeedsPerson kind={ticket.gate.kind} onDecide={onDecide} />
+    </span>
+  ) : (
+    <span className="bg-panel2 rounded-full px-2.5 py-1">
+      <StatusBadge status={ticket.status} />
+    </span>
+  );
+}
+
+/** The rest of what forge has on the ticket, folded away. */
+function Details({ ticket }: { ticket: Ticket }) {
+  return (
+    <details className="panel">
+      <summary className={SUMMARY}>details</summary>
+      <dl className="border-line grid gap-2 border-t px-4 py-3">
+        <Fact label="type">{ticket.type}</Fact>
+        <Fact label="origin">{ticket.origin}</Fact>
+        {ticket.risk?.reason && <Fact label="risk">{ticket.risk.reason}</Fact>}
+        <Fact label="created">{dateTime(ticket.created)}</Fact>
+        <Fact label="changed">{dateTime(ticket.modified)}</Fact>
+        <Fact label="auto approve">{ticket.auto_approve ? 'yes' : 'no'}</Fact>
+        <Fact label="config">{ticket.pipeline.config.slice(0, 12)}</Fact>
+        <Fact label="id">{ticket.id}</Fact>
+        <Fact label="pipeline">{ticket.pipeline.id}</Fact>
+      </dl>
+    </details>
+  );
+}
+
 export function Component() {
   const { id = '' } = useParams();
   const ticket = useTicket(id);
@@ -407,15 +469,7 @@ export function Component() {
         </nav>
         <h1 className="text-display font-bold text-balance">{ticket.title}</h1>
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
-          {gate && canDecide ? (
-            <span className="bg-human/8 rounded-full px-2.5 py-1">
-              <NeedsPerson kind={gate.kind} onDecide={decide} />
-            </span>
-          ) : (
-            <span className="bg-panel2 rounded-full px-2.5 py-1">
-              <StatusBadge status={ticket.status} />
-            </span>
-          )}
+          <State ticket={ticket} onDecide={canDecide ? decide : undefined} />
           <span className="text-muted flex items-center gap-1.5 text-caption">
             created by
             <Avatar name={ticket.user_id} size={18} />
@@ -439,18 +493,12 @@ export function Component() {
         onPick={pick}
         footer={
           gate && (
-            <div className="border-line bg-human/5 flex flex-wrap items-center gap-3 border-t px-5 py-2.5">
-              <p className="text-body mr-auto min-w-0 [overflow-wrap:anywhere]">
-                {mergeError && gate.kind === 'code_review'
-                  ? `The merge failed: ${mergeError}. Fix it on GitHub, then ${canDecide ? 'approve' : 'an approver approves'} again.`
-                  : `${gate.kind === 'plan_approval' ? 'The plan' : 'The code'} is waiting for ${canDecide ? 'your' : 'an approver’s'} ${gate.kind === 'plan_approval' ? 'approval' : 'review'}.`}
-              </p>
-              {canDecide && (
-                <button type="button" className="btn btn-pri" onClick={decide}>
-                  Decide
-                </button>
-              )}
-            </div>
+            <GateFooter
+              gate={gate}
+              mergeError={mergeError}
+              canDecide={canDecide}
+              onDecide={decide}
+            />
           )
         }
       />
@@ -479,20 +527,7 @@ export function Component() {
 
           <Repositories ticket={ticket} />
 
-          <details className="panel">
-            <summary className={SUMMARY}>details</summary>
-            <dl className="border-line grid gap-2 border-t px-4 py-3">
-              <Fact label="type">{ticket.type}</Fact>
-              <Fact label="origin">{ticket.origin}</Fact>
-              {ticket.risk?.reason && <Fact label="risk">{ticket.risk.reason}</Fact>}
-              <Fact label="created">{dateTime(ticket.created)}</Fact>
-              <Fact label="changed">{dateTime(ticket.modified)}</Fact>
-              <Fact label="auto approve">{ticket.auto_approve ? 'yes' : 'no'}</Fact>
-              <Fact label="config">{ticket.pipeline.config.slice(0, 12)}</Fact>
-              <Fact label="id">{ticket.id}</Fact>
-              <Fact label="pipeline">{ticket.pipeline.id}</Fact>
-            </dl>
-          </details>
+          <Details ticket={ticket} />
 
           <details className="border-line rounded-xl border border-dashed">
             <summary className={SUMMARY}>coming with forge</summary>
