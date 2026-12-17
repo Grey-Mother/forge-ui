@@ -160,6 +160,26 @@ it('folds a long description and the tail of a long list', async () => {
   expect(dod.getByText('six').closest('details')).not.toHaveAttribute('open');
 });
 
+it.each([
+  { station: 'plan', status: 'in_progress', text: 'The plan picks them.' },
+  { station: 'plan', status: 'cancelled', text: 'None.' },
+  { station: 'build', status: 'in_progress', text: 'None.' },
+] as const)(
+  'says "$text" for no repositories at $station, $status',
+  async ({ station, status, text }) => {
+    renderTicket({ station, status, repositories: [] });
+    const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
+
+    expect(panel.getByText(text)).toBeInTheDocument();
+  },
+);
+
+it('shows no plan approval as passed on an R0 ticket that was planned', async () => {
+  renderTicket({ risk: { level: 'R0' } });
+
+  expect(await screen.findByRole('img', { name: 'Plan approval: skipped' })).toBeInTheDocument();
+});
+
 it('asks twice before deleting', async () => {
   const user = userEvent.setup();
   renderTicket();

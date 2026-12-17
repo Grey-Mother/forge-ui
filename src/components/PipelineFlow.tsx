@@ -40,7 +40,9 @@ function gateState(ticket: Ticket, steps: Step[], i: number): GateState {
   const gate = GATES[STATIONS[i]!]!;
   if (ticket.gate?.kind === gate.kind) return 'open';
   if (steps[i]!.state === 'pending') return 'ahead';
-  // NOTE: no plan run means the plan, and its approval, were skipped (an R0 ticket).
+  // NOTE: R0 has no gates, even when its plan ran to pick the repositories.
+  if (ticket.risk?.level === 'R0') return 'skipped';
+  // NOTE: no plan run means the plan, and its approval, were skipped.
   return gate.kind === 'plan_approval' && steps[i - 1]!.state === 'skipped' ? 'skipped' : 'passed';
 }
 

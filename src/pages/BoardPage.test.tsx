@@ -312,6 +312,7 @@ it("submits without a name, and shows forge's refusal in the dialog", async () =
   vi.mocked(fetch).mockImplementation(() =>
     Promise.resolve(new Response(JSON.stringify({ description: 'Not now' }), { status: 400 })),
   );
+
   await user.click(dialog.getByRole('button', { name: 'Save to backlog' }));
   await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('Not now'));
   expect(dialog.getByRole('textbox', { name: 'Title' })).toHaveValue('T');

@@ -159,6 +159,7 @@ async function send<T>(
   // writes do not.
   if (!user && init.method && !allowAnonymous)
     throw new ApiError(0, 'Say who you are in Settings first.');
+
   const wait: Wait = { ms: timeoutMs, isWrite: !!init.method };
   const headers: Record<string, string> = {
     'X-Request-Id': crypto.randomUUID(),
