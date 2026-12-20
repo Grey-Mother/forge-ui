@@ -481,3 +481,504 @@
     animation: none !important;
   }
 }
+
+/* The Agents page: a loop's agents round a slowly turning ring. `--rot` is the ring's turn,
+   written each frame by the page; `--ring` its size. */
+@layer components {
+  .orbit-stage {
+    --k: 1;
+    --ring: calc(380px * var(--k));
+    position: relative;
+    /* The agents turn under the pointer: a click or drag must not select their names. */
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    display: grid;
+    place-items: center;
+    min-height: calc(530px * var(--k));
+    overflow: hidden;
+  }
+  .orbit-stage::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(
+        circle at 50% 50%,
+        color-mix(in srgb, var(--color-claude) 8%, transparent),
+        transparent 55%
+      ),
+      radial-gradient(circle at 1px 1px, var(--color-line) 1px, transparent 0) 0 0 / 22px 22px;
+    mask-image: radial-gradient(ellipse 62% 70% at 50% 50%, #000 55%, transparent 100%);
+  }
+  .orbit-ring {
+    --rot: 0deg;
+    position: relative;
+    width: var(--ring);
+    height: var(--ring);
+  }
+  .orbit-ring::after {
+    content: '';
+    position: absolute;
+    inset: calc(-36px * var(--k));
+    border: 1px solid var(--color-line);
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .orbit-map {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+    transform: rotate(var(--rot));
+  }
+  .orbit-track {
+    fill: none;
+    stroke: var(--color-dim);
+    stroke-width: 1.5;
+    stroke-dasharray: 5 5;
+  }
+  /* The ring draws itself in from the worker, clockwise, a spark at its tip. */
+  .orbit-draw {
+    fill: none;
+    stroke: white;
+    stroke-width: 12;
+    stroke-dasharray: 100;
+    animation: orbit-draw 1.6s linear both;
+  }
+  @keyframes orbit-draw {
+    from {
+      stroke-dashoffset: 100;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  .orbit-tip {
+    fill: var(--color-claude);
+    animation: orbit-tip 1.6s linear both;
+  }
+  @keyframes orbit-tip {
+    from {
+      transform: rotate(0deg);
+      opacity: 1;
+    }
+    95% {
+      opacity: 1;
+    }
+    to {
+      transform: rotate(360deg);
+      opacity: 0;
+    }
+  }
+  .orbit-center {
+    position: absolute;
+    inset: 26%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    text-align: center;
+  }
+  .orbit-title {
+    font-size: min(30px, calc(22px * var(--k)));
+    font-weight: 500;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+  }
+  .orbit-at {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 0;
+    height: 0;
+    z-index: 1;
+    /* Agents glide to their new place when one is dragged, added or removed. */
+    transition: transform 0.32s var(--ease-out-soft);
+  }
+  .orbit-at.held {
+    z-index: 10;
+    transition: none;
+  }
+  .orbit-at > * {
+    position: absolute;
+    left: 0;
+    top: 0;
+    translate: -50% -50%;
+  }
+  .orbit-at > .orbit-agent {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    width: max(96px, calc(132px * var(--k)));
+    translate: -50% calc(max(44px, 56px * var(--k)) / -2);
+  }
+  /* Where the loop starts: its worker, and in the plan loop, where every ticket starts. */
+  .orbit-start {
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    translate: -50% 0;
+    margin-bottom: calc(-4px * var(--k));
+    padding: 1px 8px;
+    border: 1px solid color-mix(in srgb, var(--color-claude) 35%, transparent);
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--color-claude) 10%, var(--color-bg));
+    color: var(--color-claude);
+    font: 500 clamp(9px, calc(10px * var(--k)), 12px) var(--font-mono);
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .orbit-arrive {
+    animation: orbit-arrive 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+  @keyframes orbit-arrive {
+    from {
+      scale: 0.4;
+      opacity: 0;
+    }
+  }
+  .orbit-hit {
+    display: grid;
+    place-items: center;
+    width: max(44px, calc(56px * var(--k)));
+    height: max(44px, calc(56px * var(--k)));
+    border-radius: 50%;
+  }
+  .orbit-hit:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--color-claude) 70%, transparent);
+    outline-offset: -2px;
+  }
+  .orbit-label {
+    max-width: 100%;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--color-bg) 92%, transparent);
+    font-size: clamp(11px, calc(12px * var(--k)), 15px);
+    font-weight: 500;
+    line-height: 1.35;
+    text-align: center;
+    text-wrap: balance;
+    transition: opacity 0.2s;
+  }
+  .orbit-ghost {
+    opacity: 0.4;
+    pointer-events: none;
+    animation: orbit-arrive 0.2s ease-out;
+  }
+  .orbit-ghost .orbit-blob {
+    filter: saturate(0.8);
+  }
+  .orbit-arrow {
+    display: grid;
+    place-items: center;
+    width: calc(18px * var(--k));
+    height: calc(18px * var(--k));
+    border-radius: 50%;
+    background: var(--color-bg);
+    color: var(--color-soft);
+  }
+  .orbit-arrow svg {
+    width: 55%;
+    height: 55%;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  /* The tickets in the loop circle it, outside the ring. */
+  .orbit-comets {
+    position: absolute;
+    inset: 0;
+    animation: orbit-turn 22s linear infinite;
+  }
+  .orbit-comet {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px 0 4px;
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--color-bg) 40%, transparent);
+    backdrop-filter: blur(8px);
+    box-shadow:
+      0 0 0 1px var(--color-line),
+      0 4px 12px -8px rgb(0 0 0 / 0.12);
+    color: var(--color-muted);
+    font: 500 11px var(--font-mono);
+    white-space: nowrap;
+    scale: min(1, var(--k) * 1.3);
+    animation: orbit-turn 22s linear infinite reverse;
+  }
+  .orbit-comet:hover {
+    color: var(--color-ink);
+  }
+  .orbit-comet-dot {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #faefc6;
+    color: #7a5d10;
+    font-size: 10px;
+  }
+  .orbit-comet-dot.waiting {
+    background: color-mix(in srgb, var(--color-human) 18%, var(--color-bg));
+    color: var(--color-human);
+  }
+  .orbit-blob {
+    width: max(24px, calc(32px * var(--k)));
+    height: max(24px, calc(32px * var(--k)));
+    border-radius: 50%;
+    background: var(--color-claude);
+    transition:
+      width 0.24s var(--ease-out-soft),
+      height 0.24s var(--ease-out-soft),
+      opacity 0.3s;
+    animation:
+      orbit-morph 2.8s ease-in-out infinite,
+      orbit-inhale 3.4s ease-in-out infinite;
+  }
+  .orbit-blob.big {
+    width: max(29px, calc(38px * var(--k)));
+    height: max(29px, calc(38px * var(--k)));
+  }
+  .orbit-blob.off {
+    opacity: 0.3;
+  }
+  .orbit-add .orbit-blob {
+    display: grid;
+    place-items: center;
+    width: max(24px, calc(30px * var(--k)));
+    height: max(24px, calc(30px * var(--k)));
+    color: white;
+    opacity: 0.9;
+  }
+  .orbit-add .orbit-blob.big {
+    width: max(29px, calc(36px * var(--k)));
+    height: max(29px, calc(36px * var(--k)));
+  }
+  .orbit-add svg {
+    transition: rotate 0.4s cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  .orbit-add:hover svg,
+  .orbit-add:focus-visible svg {
+    rotate: 90deg;
+  }
+  .orbit-blob.lead {
+    background: color-mix(in srgb, var(--color-claude) 78%, #7a2a10);
+  }
+  @keyframes orbit-morph {
+    0%,
+    100% {
+      border-radius: 52% 48% 50% 50% / 50% 52% 48% 50%;
+    }
+    25% {
+      border-radius: 60% 40% 55% 45% / 45% 58% 42% 55%;
+    }
+    50% {
+      border-radius: 44% 56% 40% 60% / 58% 42% 58% 42%;
+    }
+    75% {
+      border-radius: 56% 44% 62% 38% / 42% 55% 45% 58%;
+    }
+  }
+  @keyframes orbit-inhale {
+    0%,
+    100% {
+      scale: 0.95;
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-claude) 0%, transparent);
+    }
+    50% {
+      scale: 1.06;
+      box-shadow: 0 0 0 6px color-mix(in srgb, var(--color-claude) 14%, transparent);
+    }
+  }
+  .orbit-card {
+    position: relative;
+    overflow: hidden;
+    border-radius: 16px;
+    padding: 1.5px;
+    box-shadow: 0 20px 44px -24px color-mix(in srgb, var(--color-claude) 45%, transparent);
+  }
+  .orbit-card::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 200%;
+    aspect-ratio: 1;
+    translate: -50% -50%;
+    opacity: 0.75;
+    background: conic-gradient(
+      from 0deg,
+      color-mix(in srgb, var(--color-claude) 15%, transparent),
+      var(--color-claude) 18%,
+      color-mix(in srgb, var(--color-claude) 15%, transparent) 36% 64%,
+      color-mix(in srgb, var(--color-claude) 65%, white) 82%,
+      color-mix(in srgb, var(--color-claude) 15%, transparent)
+    );
+    animation: orbit-turn 7s linear infinite;
+  }
+  @keyframes orbit-turn {
+    to {
+      rotate: 360deg;
+    }
+  }
+  .orbit-row {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    min-height: 28px;
+  }
+  .orbit-node {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 44px;
+  }
+  .orbit-halo {
+    animation: orbit-halo 2.6s ease-in-out infinite;
+  }
+  @keyframes orbit-halo {
+    0%,
+    100% {
+      box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-claude) 14%, transparent);
+    }
+    50% {
+      box-shadow: 0 0 0 7px color-mix(in srgb, var(--color-claude) 8%, transparent);
+    }
+  }
+  .orbit-spine,
+  .orbit-dot {
+    display: none;
+  }
+  @media (width >= 64rem) {
+    .orbit-spine {
+      display: block;
+      position: absolute;
+      left: 21px;
+      top: 18px;
+      bottom: 18px;
+      width: 2px;
+      border-radius: 2px;
+      background: var(--color-line);
+    }
+    .orbit-dot {
+      display: block;
+      position: absolute;
+      left: 19px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--color-claude);
+      animation: orbit-down 6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+    }
+  }
+  @keyframes orbit-down {
+    0% {
+      top: 16px;
+      opacity: 0;
+    }
+    10%,
+    90% {
+      opacity: 1;
+    }
+    100% {
+      top: calc(100% - 20px);
+      opacity: 0;
+    }
+  }
+  .orbit-nudge {
+    display: inline-block;
+    animation: orbit-nudge 3.6s ease-in-out infinite;
+  }
+  @keyframes orbit-nudge {
+    50% {
+      translate: -2px 0;
+    }
+  }
+
+  /* The worker can't move: dragged, it shakes its head and says why. */
+  .orbit-shake {
+    animation: orbit-shake 0.45s ease-in-out;
+  }
+  @keyframes orbit-shake {
+    20%,
+    60% {
+      translate: -5px 0;
+    }
+    40%,
+    80% {
+      translate: 5px 0;
+    }
+  }
+  /* The picked agent, parked on the ring's right, tied to its card by a dashed line. */
+  .orbit-leash,
+  .orbit-leash-end {
+    position: absolute;
+    top: 50%;
+    /* The ring's own dash: 5 on, 5 off, at the ring's scale (its map is 400 wide, the ring 380). */
+    --dash: calc(4.75px * var(--k, 1));
+    height: 1.5px;
+    background: repeating-linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--color-claude) 55%, transparent) 0 var(--dash),
+        transparent 0 calc(2 * var(--dash))
+      )
+      right / calc(2 * var(--dash)) 100%;
+    pointer-events: none;
+    animation: orbit-leash 0.3s 0.35s ease-out both;
+  }
+  .orbit-leash {
+    left: calc(50% + var(--ring) / 2 + max(16px, 22px * var(--k)));
+    right: 0;
+  }
+  .orbit-leash-end {
+    right: 100%;
+    width: 1.25rem;
+  }
+  @keyframes orbit-leash {
+    from {
+      opacity: 0;
+    }
+  }
+
+  /* An agent's on/off switch. */
+  .orbit-switch {
+    position: relative;
+    flex: none;
+    width: 30px;
+    height: 18px;
+    border-radius: 999px;
+    background: var(--color-dim);
+    transition: background-color 0.2s;
+  }
+  .orbit-switch::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: white;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+    transition: translate 0.2s var(--ease-out-soft);
+  }
+  [aria-checked='true'] > .orbit-switch {
+    background: var(--color-ok);
+  }
+  [aria-checked='true'] > .orbit-switch::after {
+    translate: 12px 0;
+  }
+}
