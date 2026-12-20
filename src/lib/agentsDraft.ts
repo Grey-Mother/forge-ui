@@ -80,7 +80,7 @@ export interface Change {
 }
 
 const byName = (list: Member[], name: string) => list.find((m) => m.agent.name === name);
-const isOff = (m: Member, skill: string): boolean => m.off?.includes(skill) ?? false;
+export const isOff = (m: Member, skill: string): boolean => m.off?.includes(skill) ?? false;
 const kept = (list: Member[], other: Member[]): string =>
   list
     .filter((m) => byName(other, m.agent.name))
@@ -137,7 +137,11 @@ export function undo(base: Loops, draft: Loops, change: Change): Loops {
   };
 
   if (change.kind === 'add') now = now.filter((m) => m.agent.name !== change.name);
-  if (change.kind === 'remove' && b) now = grouped([...now, b].sort((x, y) => at(x) - at(y)));
+  if (change.kind === 'remove' && b) {
+    // Back after the agent it followed, so the loop's other moves stay.
+    const i: number = now.findLastIndex((m) => at(m) < at(b));
+    now = grouped(now.toSpliced(i + 1, 0, b));
+  }
   if (change.kind === 'order') now = grouped(now.slice().sort((x, y) => at(x) - at(y)));
   if (change.kind === 'prompt' && b)
     edit((m) => ({ ...m, agent: { ...m.agent, system_prompt: b.agent.system_prompt } }));
@@ -169,9 +173,9 @@ function stepOf(change: Change, now: Member[]): string {
   const list = m ? `\`${LIST[m.role]}\`` : 'list';
   switch (change.kind) {
     case 'add':
-      return `Add ${name}, a new ${m ? NOUN[m.role] : 'agent'} titled "${m?.agent.title}": define it with the description and system prompt below and list it in the station's ${list}${m?.on ? '' : ', and in its `off`'}.`;
+      return `Add ${name}, a new ${m ? NOUN[m.role] : 'agent'} titled "${m?.agent.title}": define it with the description and system prompt below and list it in the station's ${list}${m?.on ? '' : ', and in its `off`'}${m ? `, so the ${LIST[m.role]} read ${code(now.filter((x) => x.role === m.role).map((x) => x.agent.name))}` : ''}.`;
     case 'remove':
-      return `Take ${name} out of the station.`;
+      return `Take ${name} out of the station, and out of its \`off\` if it is listed there.`;
     case 'order':
       return `List ${(['check', 'advise'] as const)
         .map(

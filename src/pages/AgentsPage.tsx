@@ -20,6 +20,7 @@ import { Icon, PageHeader } from '../components/ui';
 import {
   changesOf,
   grouped,
+  isOff,
   loopsOf,
   move,
   nameOf,
@@ -33,6 +34,7 @@ import {
   type Role,
 } from '../lib/agentsDraft';
 import { cx, plural } from '../lib/format';
+import { STATION_LABEL } from '../lib/pipeline';
 
 const ROLE: Record<Role, string> = {
   work: 'does the work',
@@ -40,7 +42,7 @@ const ROLE: Record<Role, string> = {
   advise: 'advises, never blocks',
 };
 
-const loopName = (key: Loop): string => `${key.charAt(0).toUpperCase()}${key.slice(1)} loop`;
+const loopName = (key: Loop): string => `${STATION_LABEL[key]} loop`;
 const onCount = (members: Member[]): number => members.filter((m) => m.on).length;
 
 /** How many check-and-fix rounds a run of the loop gets, when a check that is on can send work back. */
@@ -424,13 +426,13 @@ function Ring({
       <div ref={ring} className="orbit-ring">
         <OrbitPath />
         <Comets loop={loop} />
-        <div className="orbit-center">
+        <div className="orbit-center" aria-live="polite">
           {stuck ? (
             <>
               <span className="text-claude font-mono text-micro tracking-wide uppercase">
                 {title(stuck)} is the base agent
               </span>
-              <span role="status" className="text-body leading-snug font-medium text-balance">
+              <span className="text-body leading-snug font-medium text-balance">
                 It always runs first. Move the others round it.
               </span>
             </>
@@ -439,7 +441,7 @@ function Ring({
               <span className="text-claude font-mono text-micro tracking-wide uppercase">
                 Moving {dragged.agent.title}
               </span>
-              <span aria-live="polite" className="text-body leading-snug font-medium text-balance">
+              <span className="text-body leading-snug font-medium text-balance">
                 {`Between ${title(order[drag.to - 1])} and ${title(order[drag.to + 1]) ?? 'the end'}`}
               </span>
               {drag.role !== dragged.role && (
@@ -705,7 +707,7 @@ function AgentCard({
           <div className="flex flex-wrap items-center gap-1.5 font-mono text-micro">
             {agent.model && <span className="bg-panel2 rounded px-1.5 py-0.5">{agent.model}</span>}
             {agent.skills.map((s) => {
-              const off: boolean = member.off?.includes(s.name) ?? false;
+              const off: boolean = isOff(member, s.name);
               return (
                 <button
                   key={s.name}
@@ -749,6 +751,11 @@ function AgentCard({
                 ⌫
               </kbd>
               to remove
+              <span aria-hidden>·</span>
+              <kbd className="bg-panel2 text-muted rounded px-1.5 py-0.5 font-sans text-micro">
+                ← →
+              </kbd>
+              to move
             </>
           )}
           <button
@@ -981,6 +988,17 @@ export const Component = () => {
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && member && member.role !== 'work')
         remove(member.agent.name);
+      // Arrows move the picked agent one place, as a drag would; nothing goes before the worker.
+      const by: number | undefined = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[
+        e.key
+      ];
+      const onRing: boolean = e.target instanceof Element && !!e.target.closest('.orbit-stage');
+      if (by && onRing && member && member.role !== 'work') {
+        e.preventDefault();
+        const to: number = index + by;
+        if (to < 1) setStuck(members[0]?.agent.name);
+        else if (to < members.length) moveTo(member.agent.name, to);
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);

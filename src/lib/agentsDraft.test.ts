@@ -95,7 +95,10 @@ it('asks for every change in the ticket, with the full new prompts', () => {
   const t = ticketOf(changesOf(BASE, draft), draft, 'abcdef0123456789');
   expect(t.title).toBe('Change the pipeline: 3 changes in the build and review loops');
   expect(t.description).toContain('config `abcdef012345`');
-  expect(t.description).toContain("list it in the station's `checks`, and in its `off`.");
+  expect(t.description).toContain(
+    "list it in the station's `checks`, and in its `off`, so the checks read `b`, `a`, `x`.",
+  );
+  expect(t.description).not.toContain('out of its `off`');
   expect(t.description).toContain('List the checks as `b`, `a`, `x` and the advisors as `c`.');
   expect(t.description).toContain('````text\n```\ncode\n```\n````');
   expect(t.description).toContain('## The review station');
@@ -131,4 +134,16 @@ it('turns an agent dropped among the other kind into that kind, and undoes it', 
   expect(t).toContain('List the checks as `c`, `a`, `b`.');
   const back = changes.reduce((d, c) => undo(BASE, d, c), draft);
   expect(changesOf(BASE, back)).toEqual([]);
+});
+
+it("undoes a removal without undoing the loop's new order", () => {
+  const moved: Member[] = move(BASE.build!, 'b', 1); // builder, b, a, c
+  const draft: Loops = { ...BASE, build: moved.filter((m) => m.agent.name !== 'c') };
+  const removal = changesOf(BASE, draft).find((c) => c.kind === 'remove')!;
+  const back: Loops = undo(BASE, draft, removal);
+  expect(back.build!.map((m) => m.agent.name)).toEqual(['builder', 'b', 'a', 'c']);
+  expect(changesOf(BASE, back).map((c) => c.kind)).toEqual(['order']);
+  expect(ticketOf([removal], draft, 'abc').description).toContain(
+    'Take `c` out of the station, and out of its `off` if it is listed there.',
+  );
 });

@@ -174,6 +174,13 @@ it('adds a new agent from the ring, and removes one', async () => {
     screen.getByRole('button', { name: /^4\. Security checker, checks the work/ }),
   ).toBeVisible();
   await user.click(screen.getByRole('button', { name: /^2\. DoD checker/ }));
+  await user.click(screen.getByRole('button', { name: /^4\. Security checker/ }));
+  await user.keyboard('{ArrowRight}');
+  // Past the advisor, the last check becomes an advisor; it never goes before the worker.
+  expect(screen.getByRole('button', { name: /^5\. Security checker/ })).toBeVisible();
+  await user.keyboard('{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}');
+  expect(screen.getByRole('button', { name: /^2\. Security checker/ })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: /^3\. DoD checker/ }));
   await user.keyboard('{Delete}');
   expect(screen.queryByRole('button', { name: /DoD checker/ })).not.toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Draft' })).toHaveTextContent('2 unsaved changes');
