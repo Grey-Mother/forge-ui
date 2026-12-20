@@ -50,7 +50,7 @@ export function BoardToolbar({
 }) {
   return (
     <div className="border-line border-b">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 px-3.5 py-3">
+      <div className="flex flex-wrap items-center sm:relative gap-x-3 gap-y-2.5 px-3.5 py-3">
         <button type="button" className="btn btn-pri" onClick={onNew}>
           <Icon name="plus" />
           New ticket
@@ -69,6 +69,21 @@ export function BoardToolbar({
     </div>
   );
 }
+
+/** The white pill under a switch's pressed label. One name per switch, so it slides to the next one. */
+const Pill = ({ name }: { name: string }) => (
+  <i aria-hidden="true" className="views-pill" style={{ viewTransitionName: name }} />
+);
+
+/** A switch's label. Its own name keeps it in place, above the pill that slides under it. */
+const PillLabel = ({ name, children }: { name: string; children: ReactNode }) => (
+  <span
+    className="relative inline-flex items-center [view-transition-class:pill-label]"
+    style={{ viewTransitionName: name }}
+  >
+    {children}
+  </span>
+);
 
 /** All, active, waiting for a person, or created by you. */
 function ScopeSwitch({
@@ -91,13 +106,14 @@ function ScopeSwitch({
             disabled={nameless}
             title={nameless ? 'Set your name in Settings first' : undefined}
             onClick={() => onFilter((f) => ({ ...f, scope }))}
-            // NOTE: only the pressed button carries the name, so its pill slides to the next one.
-            style={{ viewTransitionName: on ? 'scope-pill' : undefined }}
           >
-            {SCOPE_LABEL[scope]}
-            {scope === 'waiting' && waiting > 0 && (
-              <span className="text-human ml-1.5 tabular-nums">{waiting}</span>
-            )}
+            {on && <Pill name="scope-pill" />}
+            <PillLabel name={`scope-${scope}`}>
+              {SCOPE_LABEL[scope]}
+              {scope === 'waiting' && waiting > 0 && (
+                <span className="text-human ml-1.5 tabular-nums">{waiting}</span>
+              )}
+            </PillLabel>
           </button>
         );
       })}
@@ -129,11 +145,12 @@ function ViewSwitch({
             aria-pressed={on}
             title={`${view.name} (V switches)`}
             onClick={() => !on && onPipeline(view.pipeline)}
-            className="gap-1.5"
-            style={{ viewTransitionName: on ? 'view-pill' : undefined }}
           >
-            <Icon name={view.icon} size={12} />
-            {view.name}
+            {on && <Pill name="view-pill" />}
+            <PillLabel name={`view-${view.name}`}>
+              <Icon name={view.icon} size={12} className="mr-1.5 shrink-0" />
+              {view.name}
+            </PillLabel>
           </button>
         );
       })}
@@ -269,7 +286,7 @@ function FilterMenu({ tickets, filter, onFilter }: Filtering & { tickets: Ticket
   useShortcut('f', () => setOpen(!open));
 
   return (
-    <div ref={box} className="relative">
+    <div ref={box} className="@4xl:relative">
       <button
         type="button"
         aria-expanded={open}
@@ -290,7 +307,7 @@ function FilterMenu({ tickets, filter, onFilter }: Filtering & { tickets: Ticket
         <div
           role="dialog"
           aria-label="Filter the board"
-          className="bg-bg animate-pop absolute top-full left-0 z-30 mt-2 grid w-[400px] gap-3.5 rounded-xl p-3.5 [box-shadow:var(--shadow-card),var(--shadow-lift-lg)] [view-transition-name:filter-menu]"
+          className="bg-bg animate-pop absolute top-full left-0 z-30 mt-2 grid w-[400px] @max-4xl:left-3.5 @max-4xl:max-w-[calc(100%-1.75rem)] max-sm:top-36 max-sm:bottom-3.5 max-sm:mt-0 max-sm:content-start max-sm:overflow-y-auto gap-3.5 rounded-xl p-3.5 [box-shadow:var(--shadow-card),var(--shadow-lift-lg)] [view-transition-name:filter-menu]"
         >
           {Board.FACETS.map((facet) => (
             <FacetGroup

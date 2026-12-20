@@ -10,6 +10,28 @@ export function ago(when?: number | string) {
   return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
+/** US dollars to the cent. A cost that would read as nothing says it is under one. */
+export function money(usd?: number): string {
+  if (usd === undefined) return '–';
+  return usd > 0 && usd < 0.01 ? '<$0.01' : USD.format(usd);
+}
+
+/** A time in full, as this browser writes it. */
+export const dateTime = (iso: string): string => new Date(iso).toLocaleString();
+
+/** How long something took: `42s`, `14m`, `1h 10m`, `3d 3h`. */
+export function duration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
+  return h % 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${h / 24}d`;
+}
+
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export const cx = (...parts: (string | false | null | undefined)[]) =>

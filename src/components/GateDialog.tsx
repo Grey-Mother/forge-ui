@@ -3,9 +3,10 @@ import { Link } from 'react-router';
 import { useDecideGate } from '../api/queries';
 import { GATE_DECISIONS } from '../api/types';
 import type { Artifact, GateDecision, GateKind, TicketSummary } from '../api/types';
-import { plainReason } from '../lib/board';
+import { moveOutcome, plainReason } from '../lib/board';
 import { ago, cx } from '../lib/format';
 import { nudge } from '../lib/nudge';
+import { GATE_LABEL } from '../lib/pipeline';
 import { toast } from '../lib/toast';
 import { Dialog } from './Dialog';
 import { Field, invalidIf, useProblems } from './Field';
@@ -36,7 +37,7 @@ const CHOICES: Record<GateKind, Record<GateDecision, Choice>> = {
     },
     changes_requested: {
       label: 'Request changes',
-      does: 'Your comment is kept. Fix the pull requests by hand and merge them on GitHub.',
+      does: 'The build agent fixes the same pull requests, with your comment in its task. Review then runs again.',
       done: 'changes requested on the code',
     },
     rejected: {
@@ -45,11 +46,6 @@ const CHOICES: Record<GateKind, Record<GateDecision, Choice>> = {
       done: 'rejected, its pull requests closed',
     },
   },
-};
-
-const GATE_NAME: Record<GateKind, string> = {
-  plan_approval: 'Plan approval',
-  code_review: 'Code review',
 };
 
 type Decided = Pick<TicketSummary, 'id' | 'key' | 'title' | 'gate' | 'pull_requests'> & {
@@ -111,8 +107,8 @@ export function NeedsPerson({ kind, onDecide }: { kind: GateKind; onDecide: () =
   return (
     <button
       type="button"
-      aria-label={`Needs a person: decide the ${GATE_NAME[kind].toLowerCase()}`}
-      title={`Decide the ${GATE_NAME[kind].toLowerCase()}`}
+      aria-label={`Needs a person: decide the ${GATE_LABEL[kind].toLowerCase()}`}
+      title={`Decide the ${GATE_LABEL[kind].toLowerCase()}`}
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => e.stopPropagation()}
       onClick={(e) => {
@@ -148,11 +144,17 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
       nudge(e.currentTarget, invalid.problems);
       return;
     }
+    // NOTE: forge takes an approve even when the merge then fails, so ask where the ticket is.
+    const merges: boolean = gate.kind === 'code_review' && choice === 'approved';
     decide.mutate(
-      { gateId: gate.id, body: { status: choice, ...(comment && { comment }) } },
       {
-        onSuccess: () => {
-          toast(`${ticket.key}: ${choices[choice].done}.`);
+        ...(merges && { ticketId: ticket.id }),
+        gateId: gate.id,
+        body: { status: choice, ...(comment && { comment }) },
+      },
+      {
+        onSuccess: (now) => {
+          toast(now ? moveOutcome(now, 'done') : `${ticket.key}: ${choices[choice].done}.`);
           onClose();
         },
         onError: (refusal: Error) => setProblems({ form: plainReason(refusal.message, ticket) }),
@@ -162,7 +164,7 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
 
   return (
     <Dialog
-      title={`${GATE_NAME[gate.kind]} · ${ticket.key}`}
+      title={`${GATE_LABEL[gate.kind]} · ${ticket.key}`}
       onClose={onClose}
       busy={decide.isPending}
       className="w-[min(560px,94vw)]"

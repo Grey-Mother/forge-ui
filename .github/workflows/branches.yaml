@@ -180,6 +180,15 @@ jobs:
             echo "::error::The chart rendered with forgeApi.url=forge:3000; it must fail, naming why."
             exit 1
           fi
+      - name: Refuses a company name that would break nginx's config or the page
+        run: |
+          for name in "Moody's" 'a$b' 'a"b'; do
+            if ! helm template forge-ui chart/forge-ui --set forgeApi.url=http://forge:3000 \
+              --set-string "companyName=$name" 2>&1 > /dev/null | grep -q 'companyName may have only'; then
+              echo "::error::The chart rendered with companyName=$name; it must fail, naming why."
+              exit 1
+            fi
+          done
 
   # Image names follow the reusable backend CI: <repo>/main:main, <repo>/branches:<branch-slug>.
   # tags.yaml adds <repo>/tags:<version>.

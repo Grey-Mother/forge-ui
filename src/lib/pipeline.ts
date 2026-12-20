@@ -1,4 +1,11 @@
-import type { RunStatus, Station, StationRecord, TicketStatus, TicketSummary } from '../api/types';
+import type {
+  GateKind,
+  RunStatus,
+  Station,
+  StationRecord,
+  TicketStatus,
+  TicketSummary,
+} from '../api/types';
 import { STATIONS } from '../api/types';
 
 export type StepState = 'pending' | 'skipped' | 'waiting' | 'cancelled' | RunStatus;
@@ -70,6 +77,11 @@ export const STATUS_LABEL: Record<TicketStatus, string> = {
   cancelled: 'Cancelled',
   failed: 'Failed',
   rolled_back: 'Rolled back',
+};
+
+export const GATE_LABEL: Record<GateKind, string> = {
+  plan_approval: 'Plan approval',
+  code_review: 'Code review',
 };
 
 export const STATION_LABEL: Record<Station, string> = {

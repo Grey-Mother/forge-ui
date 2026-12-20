@@ -32,10 +32,18 @@ export interface OpenGate {
 export const GATE_DECISIONS = ['approved', 'changes_requested', 'rejected'] as const;
 export type GateDecision = (typeof GATE_DECISIONS)[number];
 
+/** A gate the ticket came to. What a person decided is left out while it is open. */
+export interface Gate extends OpenGate {
+  status: 'open' | GateDecision;
+  decided_by?: string;
+  decided?: string;
+  comment?: string;
+}
+
 /** The body of PATCH /v1/gates/{id}. */
 export interface DecideGate {
   status: GateDecision;
-  /** Why. On a plan approval with changes requested, the next plan run's task carries it. */
+  /** Why. With changes requested, the task of the next plan or build run carries it. */
   comment?: string;
 }
 
@@ -61,6 +69,50 @@ export interface StationRecord {
   name: Station;
   status: RunStatus;
   attempt: number;
+  /** In US dollars; left out until the run's report sent one, and by a forge up to 1.3.0. */
+  cost_usd?: number;
+}
+
+/** What a run used. Forge keeps only the fields that fit, so any may be missing. */
+export interface RunUsage {
+  model?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  reasoning_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  cost?: number;
+}
+
+export type ReviewVerdict = 'approve' | 'request_changes' | 'comment';
+
+/**
+ * What forge checks of a run's result. The rest is the agent's own, so it may be anything, and so
+ * may all of it on a run from before forge 1.1.
+ */
+export interface RunResult {
+  artifacts?: Pick<Artifact, 'id' | 'type' | 'name' | 'url'>[];
+  pull_requests?: Pick<PullRequest, 'repo' | 'number' | 'url'>[];
+  reviews?: { repo: string; number: number; verdict: ReviewVerdict }[];
+  risk?: Risk;
+  [field: string]: unknown;
+}
+
+/** GET /v1/tickets/{id}/runs/{run_id}. A field without a value is left out. */
+export interface Run extends StationRecord {
+  ticket_id: string;
+  /** Why it did not succeed. */
+  error?: string;
+  result?: RunResult;
+  /** The agent's final message, in Markdown. */
+  summary?: string;
+  job_name?: string;
+  usage?: RunUsage;
+  created: string;
+  /** When its agent reported it was running. */
+  started?: string;
+  finished?: string;
+  modified: string;
 }
 
 /** A ticket as the list returns it: without its runs. */
@@ -79,7 +131,8 @@ export interface TicketSummary {
   priority?: Priority;
   dod: string[];
   project_id?: string;
-  pipeline_id: string;
+  /** Its own copy of the pipeline file it was created under; `config` is that file's sha256. */
+  pipeline: { id: string; config: string; version: number };
   /** Who created the ticket. Nobody is assigned to one: agents do the work, people decide gates. */
   user_id: string;
   station: Station;
@@ -88,8 +141,9 @@ export interface TicketSummary {
   pull_requests?: PullRequest[];
   /** The ticket's place in its board column, lowest first. */
   rank: number;
+  /** The sum of its runs' cost in US dollars; left out by a forge up to 1.3.0. */
+  cost_usd?: number;
   auto_approve: boolean;
-  config_version: number | null;
   /** ISO date-time */
   created: string;
   modified: string;
@@ -97,6 +151,8 @@ export interface TicketSummary {
 
 export interface Ticket extends TicketSummary {
   stations: StationRecord[];
+  /** Every gate it came to, the oldest first; left out by a forge up to 1.3.0. */
+  gates?: Gate[];
   /** The artifacts the ticket's runs produced, its plans among them. */
   artifacts?: Artifact[];
 }

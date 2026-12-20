@@ -1,0 +1,387 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import type { RunRead } from '../api/queries';
+import type { Artifact, PullRequest, ReviewVerdict, Run, RunUsage, Ticket } from '../api/types';
+import { openable } from '../lib/artifacts';
+import { ago, cx, dateTime, duration, money } from '../lib/format';
+import { isAgentOn, PASS_LABEL, type PassNode, type PassState } from '../lib/passes';
+import { FoldedMarkdown, Markdown } from './Markdown';
+import { STEP_COLOR } from './StationTrack';
+import { Icon } from './ui';
+
+export const PASS_COLOR: Record<PassState, string> = {
+  ...STEP_COLOR,
+  changes: 'var(--color-warn)',
+  rejected: 'var(--color-bad)',
+};
+
+const TICK_MS = 15_000;
+
+/** How long a run has been going, kept current while it is on screen. */
+function Elapsed({ since }: { since: string }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
+  return <>{duration(now - Date.parse(since))}</>;
+}
+
+/** How long a run took, or has been going; undefined when that is not known. */
+export function runTime(run: Run | undefined, state: PassState): ReactNode {
+  if (!run?.started) return undefined;
+  if (run.finished) return duration(Date.parse(run.finished) - Date.parse(run.started));
+  return isAgentOn(state) ? <Elapsed since={run.started} /> : undefined;
+}
+
+const VERDICT: Record<ReviewVerdict, { label: string; className: string }> = {
+  approve: { label: 'approves', className: 'text-ok' },
+  request_changes: { label: 'asks for changes', className: 'text-warn' },
+  comment: { label: 'comments', className: 'text-muted' },
+};
+
+const TOKENS: [keyof RunUsage, string][] = [
+  ['input_tokens', 'input'],
+  ['output_tokens', 'output'],
+  ['reasoning_tokens', 'reasoning'],
+  ['cache_read_tokens', 'cache read'],
+  ['cache_write_tokens', 'cache write'],
+];
+
+const textOf = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim() ? value : undefined;
+
+type Item = Record<string, unknown>;
+const isItem = (value: unknown): value is Item => typeof value === 'object' && value !== null;
+/** A list in a result. Forge 1.0 kept a result as sent, so it may be no list, or hold anything. */
+const itemsOf = (value: unknown): Item[] =>
+  Array.isArray(value) ? (value as unknown[]).filter(isItem) : [];
+
+/** A url from an agent: only an http(s) one becomes a link. */
+function OutLink({ href, children }: { href?: string; children: string }) {
+  const className = 'min-w-0 font-mono text-caption [overflow-wrap:anywhere]';
+  if (!href || !openable(href)) return <span className={className}>{children}</span>;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={cx(className, 'underline-offset-2 hover:underline')}
+    >
+      {children}
+    </a>
+  );
+}
+
+function Meta({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="label">{label}</dt>
+      <dd className="text-title font-semibold tabular-nums">{children}</dd>
+    </div>
+  );
+}
+
+function Part({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div>
+      <h4 className="label mb-1.5">{title}</h4>
+      {children}
+    </div>
+  );
+}
+
+function Disclosure({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details className="border-line rounded-lg border">
+      <summary className="label hover:text-ink cursor-pointer px-3 py-2 select-none">
+        {title}
+      </summary>
+      <div className="border-line border-t px-3 py-2.5">{children}</div>
+    </details>
+  );
+}
+
+type Pull = Pick<PullRequest, 'repo' | 'number' | 'url' | 'merged' | 'merge_error'>;
+const isSame = (a: { repo: string; number: number }, b: { repo: string; number: number }) =>
+  a.number === b.number && a.repo.toLowerCase() === b.repo.toLowerCase();
+
+/** The items of a result that name a pull request. */
+const pullsIn = (value: unknown): (Item & Pull)[] =>
+  itemsOf(value).flatMap((item) => {
+    const repo = textOf(item.repo);
+    return repo && typeof item.number === 'number'
+      ? [{ ...item, repo, number: item.number, url: textOf(item.url) ?? '' }]
+      : [];
+  });
+
+/** Pull requests, with how forge's merge of each went. */
+export function PullList({ pulls }: { pulls: Pull[] }) {
+  return (
+    <ul className="grid grid-cols-1 gap-1.5">
+      {pulls.map((p) => (
+        <li key={`${p.repo}#${p.number}`} className="text-body">
+          <span className="flex items-center gap-2">
+            <Icon name={p.merged ? 'merged' : 'pr'} size={13} className="text-muted shrink-0" />
+            <OutLink href={p.url}>{`${p.repo}#${p.number}`}</OutLink>
+            {p.merged && <span className="text-ok text-caption">merged</span>}
+          </span>
+          {p.merge_error && (
+            <p className="text-bad text-caption [overflow-wrap:anywhere]">
+              merge failed: {p.merge_error}
+            </p>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** References to what an agent made, such as a plan. */
+export function ArtifactList({ artifacts }: { artifacts: Pick<Artifact, 'name' | 'url'>[] }) {
+  return (
+    <ul className="grid grid-cols-1 gap-1.5">
+      {artifacts.map((a, i) => (
+        <li key={i} className="flex items-center gap-2 text-body">
+          <Icon name="artifact" size={13} className="text-muted shrink-0" />
+          <OutLink href={a.url}>{a.name}</OutLink>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Reviews({ run }: { run: Run }) {
+  const reviews = pullsIn(run.result?.reviews);
+  // The review agent's own notes, which forge never checks.
+  const notes = pullsIn(run.result?.details);
+  if (!reviews.length) return null;
+  return (
+    <Part title="reviews">
+      <ul className="grid grid-cols-1 gap-2.5">
+        {reviews.map((review) => {
+          const { repo, number } = review;
+          const note = notes.find((n) => isSame(n, review));
+          const summary = textOf(note?.summary);
+          const verdict = VERDICT[review.verdict as ReviewVerdict] ?? {
+            label: textOf(review.verdict) ?? 'no verdict',
+            className: 'text-muted',
+          };
+          return (
+            <li key={`${repo}#${number}`} className="grid grid-cols-1 gap-1 text-body">
+              <span className="flex flex-wrap items-center gap-2">
+                <OutLink
+                  href={textOf(note?.review_url) ?? `https://github.com/${repo}/pull/${number}`}
+                >
+                  {`${repo}#${number}`}
+                </OutLink>
+                <span className={cx('text-caption', verdict.className)}>{verdict.label}</span>
+              </span>
+              {summary && <Markdown>{summary}</Markdown>}
+            </li>
+          );
+        })}
+      </ul>
+    </Part>
+  );
+}
+
+function Usage({ run }: { run: Run }) {
+  const rows: [string, string | undefined][] = [
+    ['run id', run.id],
+    ['job', run.job_name],
+    ['requested', dateTime(run.created)],
+    ['started', run.started && dateTime(run.started)],
+    ['finished', run.finished && dateTime(run.finished)],
+    ...TOKENS.map(([field, label]): [string, string | undefined] => [
+      `${label} tokens`,
+      run.usage?.[field]?.toLocaleString('en-US'),
+    ]),
+  ];
+  return (
+    <Disclosure title="times, tokens and ids">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
+        {rows.map(
+          ([label, value]) =>
+            value && (
+              <div key={label} className="contents">
+                <dt className="label">{label}</dt>
+                <dd className="text-caption [overflow-wrap:anywhere] tabular-nums">{value}</dd>
+              </div>
+            ),
+        )}
+      </dl>
+    </Disclosure>
+  );
+}
+
+/** Everything forge has on the run, the parts people read first. */
+function RunBody({ run, ticket, isLatest }: { run: Run; ticket: Ticket; isLatest: boolean }) {
+  const { result } = run;
+  const plan = textOf(result?.plan_md);
+  // The ticket knows which of them merged since.
+  const pulls = pullsIn(result?.pull_requests).map(
+    (p): Pull => (isLatest && ticket.pull_requests?.find((t) => isSame(t, p))) || p,
+  );
+  const artifacts = itemsOf(result?.artifacts).map((a) => ({
+    name: textOf(a.name) ?? 'unnamed',
+    url: textOf(a.url) ?? '',
+  }));
+  const risk: unknown = result?.risk;
+  const level = isItem(risk) ? textOf(risk.level) : undefined;
+  return (
+    <>
+      {run.error && (
+        <p className="bg-bad/8 text-bad rounded-lg px-3 py-2 text-body [overflow-wrap:anywhere]">
+          {run.error}
+        </p>
+      )}
+      {run.summary && <FoldedMarkdown text={run.summary} />}
+      {level && isItem(risk) && (
+        <p className="text-body">
+          <span className="font-semibold">Rated the risk {level}:</span> {textOf(risk.reason)}
+        </p>
+      )}
+      <Reviews run={run} />
+      {pulls.length > 0 && (
+        <Part title="pull requests">
+          <PullList pulls={pulls} />
+        </Part>
+      )}
+      {artifacts.length > 0 && (
+        <Part title="artifacts">
+          <ArtifactList artifacts={artifacts} />
+        </Part>
+      )}
+      <div className="grid grid-cols-1 gap-2">
+        {plan && (
+          <Disclosure title="the plan">
+            <Markdown>{plan}</Markdown>
+          </Disclosure>
+        )}
+        <Usage run={run} />
+        {result && (
+          <Disclosure title="raw result">
+            <pre className="max-h-96 overflow-auto font-mono text-caption whitespace-pre-wrap">
+              {JSON.stringify(result, null, 2)}
+            </pre>
+          </Disclosure>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** A stop where no agent ran: what forge or a person did there. */
+function NoRun({ node, ticket }: { node: PassNode; ticket: Ticket }) {
+  const pulls = ticket.pull_requests ?? [];
+  if (node.state === 'skipped')
+    return <p className="text-muted text-body">This station was skipped, so it has no run.</p>;
+  return (
+    <>
+      <p className="text-muted text-body">
+        {node.station === 'intake'
+          ? `Opened ${ago(ticket.created)} via ${ticket.origin}. `
+          : 'Forge merges the pull requests. '}
+        Forge does this itself, no agent runs here.
+      </p>
+      {node.station === 'deploy' && pulls.length > 0 && <PullList pulls={pulls} />}
+    </>
+  );
+}
+
+function Unread({ ticket, read }: { ticket: Ticket; read?: RunRead }) {
+  if (read?.missing)
+    return (
+      <p className="text-muted text-body">
+        Forge has no details for this run.
+        {ticket.cost_usd === undefined && ' They need a forge newer than 1.3.0.'}
+      </p>
+    );
+  if (read?.error)
+    return <p className="text-bad text-body">Could not read this run: {read.error.message}</p>;
+  return <p className="text-muted text-body">Reading the run…</p>;
+}
+
+/** What is picked in the flow, under the flow: its pass, its name and how it stands. */
+export function Detail({
+  label,
+  where,
+  chip,
+  color,
+  children,
+}: {
+  label: string;
+  where: string;
+  chip: string;
+  color: string;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      aria-label={label}
+      className="grid min-w-0 grid-cols-1 content-start gap-4 px-5 py-4 [overflow-wrap:anywhere]"
+    >
+      <div className="flex items-start gap-3">
+        <div>
+          <p className="label">{where}</p>
+          <h3 className="text-title font-semibold">{label}</h3>
+        </div>
+        <span
+          className="text-ink ml-auto rounded-md px-2 py-1 text-caption font-semibold whitespace-nowrap"
+          style={{ background: `color-mix(in srgb, ${color} 18%, transparent)` }}
+        >
+          {chip}
+        </span>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** The picked stop: its run in full, as GET /v1/tickets/{id}/runs/{run_id} has it. */
+export function StopDetail({
+  ticket,
+  node,
+  read,
+  isLatest,
+}: {
+  ticket: Ticket;
+  node: PassNode;
+  read?: RunRead;
+  /** No later run of this station: the ticket's pull requests are this one's. */
+  isLatest: boolean;
+}) {
+  const run = read?.run;
+  return (
+    <Detail
+      label={node.label}
+      where={`pass ${node.pass + 1}`}
+      chip={PASS_LABEL[node.state]}
+      color={PASS_COLOR[node.state]}
+    >
+      {node.run ? (
+        <>
+          <dl className="flex flex-wrap gap-x-8 gap-y-2">
+            <Meta label="time">{runTime(run, node.state) ?? '–'}</Meta>
+            <Meta label="cost">{money(node.run.cost_usd)}</Meta>
+            <Meta label="model">{run?.usage?.model ?? '–'}</Meta>
+          </dl>
+          {isAgentOn(node.state) && (
+            <p className="text-muted text-body">
+              {node.state === 'running'
+                ? 'The agent is at work. What it made shows here once it is done.'
+                : 'Waiting for an agent to pick it up.'}
+            </p>
+          )}
+          {run ? (
+            <RunBody run={run} ticket={ticket} isLatest={isLatest} />
+          ) : (
+            <Unread ticket={ticket} read={read} />
+          )}
+        </>
+      ) : (
+        <NoRun node={node} ticket={ticket} />
+      )}
+    </Detail>
+  );
+}

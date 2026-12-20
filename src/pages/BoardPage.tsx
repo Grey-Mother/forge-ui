@@ -14,6 +14,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useTicketAction, useTickets, type TicketChange } from '../api/queries';
 import type { TicketSummary } from '../api/types';
@@ -89,8 +90,7 @@ function SortableCard({
       onKeyDown={keyHandler(open, dragging, listeners)}
       className={cx(
         CARD,
-        'animate-pop cursor-grab touch-none [view-transition-class:ticket] transition-[box-shadow,translate] duration-160 hover:-translate-y-[1.5px] hover:[box-shadow:var(--shadow-card),var(--shadow-lift)]',
-        Board.isWaiting(ticket) && 'ring-human/50 ring-1',
+        'cursor-grab touch-none [view-transition-class:ticket] transition-[box-shadow,translate] duration-160 hover:-translate-y-[1.5px] hover:[box-shadow:var(--shadow-card),var(--shadow-lift)]',
         sortable.isDragging && 'opacity-30',
       )}
     >
@@ -136,7 +136,7 @@ function Column({
       ref={setNodeRef}
       aria-label={column.name}
       className={cx(
-        'border-line flex min-h-0 w-[290px] shrink-0 flex-col gap-2.5 border-r p-3.5 transition-[opacity,background-color] last:border-r-0 @[1180px]:w-auto',
+        'border-line flex min-h-0 w-[290px] shrink-0 flex-col gap-2.5 border-r p-3.5 transition-[opacity,background-color] last:border-r-0 @[1120px]:w-auto',
         DROP_CLASS[drop],
       )}
       style={
@@ -248,11 +248,11 @@ interface DragBoard {
 function changeOf(
   { tickets, base, map }: DragBoard,
   ticket: TicketSummary,
+  settled: Board.ColumnMap,
   overId: string,
 ): TicketChange | string | undefined {
   const refusal: string | undefined = refusalOf(map, ticket, overId);
   if (refusal) return refusal;
-  const settled: Board.ColumnMap = settleOn(map, ticket.id, overId);
   const drop: Board.Drop | undefined = Board.dropOf(tickets, base, settled, ticket.id);
   const change: TicketChange | undefined = drop && { ticket, ...drop };
 
@@ -301,8 +301,11 @@ function ticketIn(byId: ById, id: Dnd.UniqueIdentifier): TicketSummary | undefin
 }
 
 /** The drag in progress: which ticket, and the columns as they look while it hovers. */
-function useDragPreview(byId: ById, base: Board.ColumnMap) {
+function useDragPreview(tickets: TicketSummary[], byId: ById, base: Board.ColumnMap) {
   const [preview, setPreview] = useState<Board.ColumnMap | null>(null);
+  // NOTE: a drop reaches the list a moment later. Until the list changes the columns stay as dropped,
+  // or the card would first fly back to where it came from.
+  const [dropped, setDropped] = useState<Pick<DragBoard, 'tickets' | 'map'>>();
   const [activeId, setActiveId] = useState<string | null>(null);
   const ticketOf = (id: Dnd.UniqueIdentifier): TicketSummary | undefined => ticketIn(byId, id);
   const endDrag = () => {
@@ -321,9 +324,13 @@ function useDragPreview(byId: ById, base: Board.ColumnMap) {
   };
 
   const active: TicketSummary | undefined = activeId ? byId.get(activeId) : undefined;
-  const columns: Board.ColumnMap = preview ?? base;
+  const landed: Board.ColumnMap | undefined =
+    dropped?.tickets === tickets ? dropped.map : undefined;
 
-  return { columns, active, ticketOf, endDrag, onDragStart, onDragOver };
+  const columns: Board.ColumnMap = preview ?? landed ?? base;
+  const settle = (map: Board.ColumnMap) => setDropped({ tickets, map });
+
+  return { columns, active, ticketOf, endDrag, settle, onDragStart, onDragOver };
 }
 
 /** Drag and drop on the board: the preview while dragging, and what a drop asks forge. */
@@ -332,16 +339,22 @@ function useBoardDrag(tickets: TicketSummary[], shown: TicketSummary[]) {
   const sensors: Dnd.SensorDescriptor<Dnd.SensorOptions>[] = useDragSensors();
   const byId: ById = new Map(tickets.map((t) => [t.id, t]));
   const base: Board.ColumnMap = Board.toColumns(shown);
-  const { ticketOf, endDrag, ...drag } = useDragPreview(byId, base);
+  const { ticketOf, endDrag, settle, ...drag } = useDragPreview(tickets, byId, base);
   const onDragEnd = ({ active: dragged, over }: Dnd.DragEndEvent) => {
     const ticket: TicketSummary | undefined = ticketOf(dragged.id);
     endDrag();
     if (!over || !ticket) return;
     const board: DragBoard = { tickets, base, map: drag.columns };
     const overId: string = String(over.id);
-    const change: TicketChange | string | undefined = changeOf(board, ticket, overId);
-    if (isRefusal(change)) toast(change);
-    else if (change) send(change);
+    const settled: Board.ColumnMap = settleOn(board.map, ticket.id, overId);
+    const change: TicketChange | string | undefined = changeOf(board, ticket, settled, overId);
+    if (isRefusal(change)) return toast(change);
+    if (!change) return;
+    // NOTE: a merge asks first, so its card goes back until the person confirms.
+    // NOTE: between two cards of one rank there is no rank to take, so there the card goes back too.
+    const moves: boolean = !!change.to || change.patch?.rank !== ticket.rank;
+    if (!mergesOn(change) && moves) settle(settled);
+    send(change);
   };
 
   const dnd: DndHandlers = {
@@ -414,12 +427,16 @@ function announcementsOf(byId: ById): Dnd.Announcements {
 const isOne = (count: number): boolean => count === 1;
 const isAny = (count: number): boolean => count > 0;
 
-function WaitingLine({ waiting }: { waiting: number }) {
+/** On the name's own line, so every column's header is as tall as the next. */
+function Waiting({ waiting }: { waiting: number }) {
   return (
-    <p className="text-human flex items-center gap-1.5 font-mono text-micro">
+    <span
+      title={`${waiting} ${isOne(waiting) ? 'needs' : 'need'} a person`}
+      className="text-human ml-auto flex items-center [&+button]:ml-0 gap-1.5 font-mono text-micro whitespace-nowrap"
+    >
       <i className="bg-human animate-breathe size-1.5 rounded-full" />
-      {waiting} {isOne(waiting) ? 'needs' : 'need'} a person
-    </p>
+      {waiting} waiting
+    </span>
   );
 }
 
@@ -437,11 +454,12 @@ function ColumnHeader({
   onNew?: () => void;
 }) {
   return (
-    <header className="border-line -mx-3.5 -mt-3.5 mb-1 grid gap-1 border-b px-5 pt-3.5 pb-3">
+    <header className="border-line -mx-3.5 -mt-3.5 mb-1 grid grid-cols-1 gap-1 border-b px-5 pt-3.5 pb-3">
       <div className="flex h-7 items-center gap-2">
         <ColumnIcon id={column.id} color={column.color} />
         <h2 className="text-subtitle font-semibold">{column.name}</h2>
         <span className="label tabular-nums">{shown}</span>
+        {isAny(waiting) && <Waiting waiting={waiting} />}
         {onNew && (
           <button
             type="button"
@@ -458,7 +476,6 @@ function ColumnHeader({
         <Icon name="corner" size={12} className="text-soft shrink-0" />
         <span className="truncate">{column.does}</span>
       </p>
-      {isAny(waiting) && <WaitingLine waiting={waiting} />}
     </header>
   );
 }
@@ -531,23 +548,27 @@ function DragColumns(view: ColumnsView) {
       collisionDetection={collision}
       accessibility={{ screenReaderInstructions: DRAG_HOW, announcements }}
     >
-      <div className="flex min-h-0 flex-1 overflow-x-auto @[1180px]:grid @[1180px]:grid-cols-5">
+      <div className="flex min-h-0 flex-1 overflow-x-auto @[1120px]:grid @[1120px]:grid-cols-5">
         {Board.COLUMNS.map((c) => (
           <DragColumn key={c.id} column={c} {...view} />
         ))}
       </div>
-      <Dnd.DragOverlay>
-        {board.active && (
-          <div
-            className={cx(
-              CARD,
-              'rotate-1 cursor-grabbing [box-shadow:var(--shadow-card),var(--shadow-lift-lg)]',
-            )}
-          >
-            <TicketCard ticket={board.active} />
-          </div>
-        )}
-      </Dnd.DragOverlay>
+      {/* NOTE: on the body, so no box of the board offsets or clips the card in the hand. */}
+      {createPortal(
+        <Dnd.DragOverlay>
+          {board.active && (
+            <div
+              className={cx(
+                CARD,
+                'cursor-grabbing [box-shadow:var(--shadow-card),var(--shadow-lift-lg)]',
+              )}
+            >
+              <TicketCard ticket={board.active} onDecide={view.onDecide} />
+            </div>
+          )}
+        </Dnd.DragOverlay>,
+        document.body,
+      )}
     </Dnd.DndContext>
   );
 }
@@ -631,6 +652,8 @@ export function Component() {
   );
   const filtered = shown.length !== onBoard.length;
   const all = Board.toColumns(onBoard);
+  // NOTE: not the Done column's count: a rolled back ticket sits there too.
+  const done: number = onBoard.filter((t) => t.status === 'done').length;
   const counts: Record<Board.ColumnId, number> = {
     backlog: all.backlog.length,
     plan: all.plan.length,
@@ -647,8 +670,8 @@ export function Component() {
   useShortcut('v', () => !board.active && setPipeline(!pipeline));
 
   return (
-    // NOTE: the board fits the screen under the nav; only the columns scroll.
-    <div className="flex h-[calc(100dvh-54px-1.5rem)] min-h-[480px] flex-col">
+    // NOTE: the board fits the screen (above the bottom bar on a phone); only the columns scroll.
+    <div className="flex h-[calc(100dvh-1.5rem)] min-h-[480px] flex-col max-sm:h-[calc(100dvh-5rem)]">
       <PageHeader
         title="Who's building"
         accent="what."
@@ -656,14 +679,14 @@ export function Component() {
       >
         <span className="label tabular-nums">
           {onBoard.length
-            ? `${counts.done}/${onBoard.length} done · ${Math.round((counts.done / onBoard.length) * 100)}%`
+            ? `${done}/${onBoard.length} done · ${Math.round((done / onBoard.length) * 100)}%`
             : 'no tickets yet · press N'}
         </span>
       </PageHeader>
       <div className="min-h-0 flex-1 px-6">
         <section
           aria-label="Ticket board"
-          className="stage animate-pop @container flex h-full flex-col overflow-hidden"
+          className="stage animate-pop @container relative flex h-full flex-col overflow-hidden"
         >
           <BoardToolbar
             tickets={tickets}

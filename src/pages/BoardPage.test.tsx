@@ -21,18 +21,21 @@ const ticket = (over: Partial<TicketSummary>): TicketSummary => ({
   repositories: ['example/api'],
   tags: ['api'],
   dod: ['Done'],
-  pipeline_id: 'p',
+  pipeline: { id: 'p1', config: '9f2c1e7ab04d5c63', version: 1 },
   user_id: 'maya',
   station: 'intake',
   rank: 0,
   auto_approve: false,
-  config_version: 1,
   created: '2026-12-08T10:15:00.000Z',
   modified: '2026-12-08T10:15:00.000Z',
   ...over,
 });
 const TICKETS = [
-  ticket({ key: 'GM-001', title: 'Dark theme' }),
+  ticket({
+    key: 'GM-001',
+    title: 'Dark theme',
+    description: 'Only **colours**\n\n- No new [pages](https://example.com)',
+  }),
   ticket({
     key: 'GM-002',
     title: 'Retry webhooks',
@@ -90,11 +93,18 @@ it("puts each ticket in the column of forge's station and status", async () => {
   renderBoard();
   expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
   expect((await column('Plan')).getByText('Retry webhooks')).toBeInTheDocument();
-  expect((await column('Plan')).getByText('1 needs a person')).toBeInTheDocument();
+  expect((await column('Plan')).getByTitle('1 needs a person')).toBeInTheDocument();
   expect((await column('Build')).getByText('Warm workers')).toBeInTheDocument();
   expect((await column('Review')).getByText('Rate limit the API')).toBeInTheDocument();
   // Done wherever forge left the station.
   expect((await column('Done')).getByText('API keys')).toBeInTheDocument();
+});
+
+it("shows a card's description as text, not as Markdown source", async () => {
+  renderBoard();
+  const card = (await column('Backlog')).getByText('colours').closest('p')!;
+  expect(card.textContent!.replace(/\s+/g, ' ').trim()).toBe('Only colours No new pages');
+  expect(card.querySelector('a, ul, p')).toBeNull();
 });
 
 it('opens a ticket from its card, by click or Enter', async () => {

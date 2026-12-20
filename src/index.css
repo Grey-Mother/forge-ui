@@ -48,7 +48,9 @@
 
   --ease-out-soft: cubic-bezier(0.23, 1, 0.32, 1);
 
-  --animate-pop: pop 0.24s var(--ease-out-soft) both;
+  /* Not "both": a finished pop would hold on to the transform, so a dragged card's neighbours could
+     not slide and the card in the hand would be placed from the stage's corner. */
+  --animate-pop: pop 0.24s var(--ease-out-soft) backwards;
   --animate-breathe: breathe 1.8s ease-in-out infinite;
   @keyframes pop {
     from {
@@ -198,11 +200,14 @@
     box-shadow: inset 0 0 0 1px var(--color-line);
   }
   .views > * {
-    @apply text-muted hover:text-ink inline-flex h-7 items-center rounded-[7px] px-[11px] font-mono text-caption transition-[color,background-color,box-shadow];
+    @apply text-muted hover:text-ink relative inline-flex h-7 items-center rounded-[7px] px-[11px] font-mono text-caption transition-colors;
   }
-  .views > [aria-pressed='true'],
-  .views > [aria-current='page'] {
-    @apply bg-bg text-ink shadow-card;
+  .views > [aria-pressed='true'] {
+    @apply text-ink;
+  }
+  .views-pill {
+    @apply bg-bg shadow-card absolute inset-0 rounded-[7px];
+    view-transition-class: pill;
   }
   /* The board's stage: one raised card that holds the toolbar and the lanes. */
   .stage {
@@ -349,15 +354,28 @@
 ::view-transition {
   pointer-events: none;
 }
-/* The open filter popover stays above the cards that glide under it. */
-::view-transition-group(filter-menu) {
+/* A switch's labels stay above its pill, and the open filter popover above everything that glides. */
+::view-transition-group(*.pill-label) {
   z-index: 1;
 }
-::view-transition-group(*.ticket),
-::view-transition-group(view-pill),
-::view-transition-group(scope-pill) {
+::view-transition-group(filter-menu) {
+  z-index: 2;
+}
+::view-transition-group(*.ticket) {
   animation-duration: 0.5s;
   animation-timing-function: cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+/* A switch's pill is one shape that slides and stretches: no cross-fade, and always full height. */
+::view-transition-group(*.pill) {
+  animation-duration: 0.28s;
+  animation-timing-function: cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+::view-transition-old(*.pill) {
+  display: none;
+}
+::view-transition-new(*.pill) {
+  animation: none;
+  height: 100%;
 }
 ::view-transition-old(*.ticket) {
   animation: vt-fade-out 0.16s ease-out both;
@@ -371,6 +389,8 @@
   object-fit: none;
   object-position: left top;
   overflow: clip;
+  /* A card's border and shadow are drawn outside its box: without this they blink off as it glides. */
+  overflow-clip-margin: 8px;
 }
 /* The tickets glide inside the board's edges. Browsers without nested groups let them pass over. */
 .board-body {
@@ -395,6 +415,17 @@
 [data-vt='filter']::view-transition-new(*) {
   animation-duration: 0.28s;
   animation-delay: 0s;
+}
+/* The columns themselves stay as they are, so they do not fade; a card that leaves is gone quickly,
+   before it shows through what takes its place. */
+[data-vt='filter']::view-transition-old(board-body) {
+  display: none;
+}
+[data-vt='filter']::view-transition-new(board-body) {
+  animation: none;
+}
+[data-vt='filter']::view-transition-old(*.ticket):only-child {
+  animation-duration: 0.12s;
 }
 /* A card that stays looks the same before and after, so it only moves: no cross-fade. */
 [data-vt='filter']::view-transition-old(*.ticket):not(:only-child) {
@@ -432,14 +463,8 @@
     flow-fill 0.7s var(--ease-out-soft) both,
     flow-dash 0.7s linear infinite;
 }
-.flow-node {
-  animation: flow-node 0.55s cubic-bezier(0.34, 1.4, 0.64, 1) both;
-}
 .flow-pop {
   animation: pop 0.5s var(--ease-out-soft) both;
-}
-.flow-comet {
-  animation: flow-comet 1.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }
 @keyframes flow-fill {
   from {
@@ -448,29 +473,7 @@
 }
 @keyframes flow-dash {
   to {
-    background-position-x: 14px;
-  }
-}
-@keyframes flow-node {
-  from {
-    opacity: 0;
-    transform: scale(0.5);
-  }
-}
-@keyframes flow-comet {
-  from {
-    left: 0;
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(0.6);
-  }
-  20%,
-  80% {
-    opacity: 1;
-  }
-  to {
-    left: 100%;
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(1);
+    background-position-x: 16px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

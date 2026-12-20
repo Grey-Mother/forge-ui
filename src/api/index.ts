@@ -192,6 +192,12 @@ export async function listTickets(): Promise<Types.TicketSummary[]> {
 export const getTicket = (id: string) =>
   request<Types.Ticket>(`/v1/tickets/${encodeURIComponent(id)}`);
 
+/** One run of the ticket, with its result, usage, cost and times. A forge up to 1.3.0 has none: 404. */
+export const getRun = (ticketId: string, runId: string) =>
+  request<Types.Run>(
+    `/v1/tickets/${encodeURIComponent(ticketId)}/runs/${encodeURIComponent(runId)}`,
+  );
+
 /** Submits a ticket, with or without a name. Forge starts it at once, unless its status is `ready`. */
 export const createTicket = (ticket: Types.CreateTicket) =>
   request<Types.Ticket>('/v1/tickets', {
