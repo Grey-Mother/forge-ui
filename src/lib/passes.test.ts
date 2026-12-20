@@ -132,6 +132,31 @@ describe('passNodes', () => {
     ]);
   });
 
+  it('puts a gate after its run by time, when a review agent sent the code back itself', () => {
+    const minute = (m: number): string => new Date(Date.UTC(2026, 11, 20, 10, m)).toISOString();
+    const gates: Gate[] = [
+      { id: 'g0', kind: 'code_review', status: 'approved', created: minute(50), decided_by: 'niv' },
+    ];
+    const stations = runs(
+      ['plan', 'succeeded'],
+      ['build', 'succeeded'],
+      ['review', 'succeeded'], // asked for changes itself, so no gate opened
+      ['build', 'succeeded'],
+      ['review', 'succeeded'],
+    );
+    const nodes = passNodes({ station: 'deploy', status: 'in_progress', gates, stations }, (id) =>
+      minute(Number(id.slice(1)) * 10),
+    );
+    const placed = nodes.filter((n) => n.gates.length);
+    expect(placed.map((n) => `${n.label}: ${n.gates.map((g) => g.id).join(' ')}`)).toEqual([
+      'Review #2: g0',
+    ]);
+    const review = nodes.find((n) => n.label === 'Review #1')!;
+    expect(review.state).toBe('succeeded');
+    const next = nodes[nodes.indexOf(review) + 1]!;
+    expect(loopReason(review, next)).toBe('Back to Build');
+  });
+
   it('shows what a person rejected at its gate as rejected', () => {
     const gates: Gate[] = [{ id: 'g', kind: 'plan_approval', status: 'rejected', created: '' }];
     const stations = runs(['plan', 'succeeded']);

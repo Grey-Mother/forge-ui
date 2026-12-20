@@ -50,18 +50,31 @@ function latestState(run: StationRecord, status: Ticket['status']): PassState {
   return run.status === 'requested' && status === 'done' ? 'skipped' : run.status;
 }
 
+/** When a run was created, once its full read is in. */
+export type CreatedOf = (runId: string) => string | undefined;
+
 /**
- * Puts each gate after the run it was opened for. Forge does not say which run that was, but a gate
- * that asked for changes is the last one of its run: the next gate of its kind is a later run's.
+ * Puts each gate after the run it was opened for: the latest run of its station created before it.
+ * Until the runs' times are in, it guesses: a gate that asked for changes is the last one of its
+ * run, so the next gate of its kind is a later run's.
  */
-function placeGates(nodes: PassNode[], gates: Gate[]): void {
+function placeGates(nodes: PassNode[], gates: Gate[], createdOf?: CreatedOf): void {
   for (const [station, kind] of Object.entries(GATE_AFTER)) {
     const ran = nodes.filter((n) => n.station === station && n.run);
+    const timed: boolean = !!createdOf && ran.every((n) => createdOf(n.run!.id));
+    const at = (n: PassNode): number => Date.parse(createdOf!(n.run!.id)!);
     const sentBack = ran.filter((n) => n.state === 'changes');
+    const guess = [...sentBack];
     for (const gate of gates.filter((g) => g.kind === kind)) {
-      (sentBack[0] ?? ran.at(-1))?.gates.push(gate);
-      if (gate.status === 'changes_requested') sentBack.shift();
+      const owner = timed ? ran.findLast((n) => at(n) <= Date.parse(gate.created)) : guess[0];
+      (owner ?? ran.at(-1))?.gates.push(gate);
+      if (gate.status === 'changes_requested') guess.shift();
     }
+    // NOTE: sent back with no person asking, as when a review agent asks for changes itself.
+    if (timed)
+      sentBack
+        .filter((n) => !n.gates.some((g) => g.status === 'changes_requested'))
+        .forEach((n) => (n.state = 'succeeded'));
   }
   const last = nodes.findLast((n) => n.run);
   if (last?.gates.at(-1)?.status === 'rejected') last.state = 'rejected';
@@ -72,7 +85,7 @@ function placeGates(nodes: PassNode[], gates: Gate[]): void {
  * starts a new pass. Forge does not say why it went back, but only two things do that: a run that
  * did not succeed is tried again, and a person asks for changes to one that did.
  */
-export function passNodes(ticket: Walked): PassNode[] {
+export function passNodes(ticket: Walked, createdOf?: CreatedOf): PassNode[] {
   const steps = stationSteps(ticket);
   const nodes: PassNode[] = [];
   let pass = 0;
@@ -114,13 +127,14 @@ export function passNodes(ticket: Walked): PassNode[] {
     add(station, skipped ? 'skipped' : state);
   });
 
-  placeGates(nodes, ticket.gates ?? []);
+  placeGates(nodes, ticket.gates ?? [], createdOf);
   return nodes;
 }
 
 /** Why the ticket went from `from` back to `to`, in a few words. */
 export function loopReason(from: PassNode, to: PassNode, error?: string): string {
   if (from.state === 'changes') return `Changes requested, back to ${STATION_LABEL[to.station]}`;
+  if (from.state === 'succeeded') return `Back to ${STATION_LABEL[to.station]}`;
   const ended = from.state === 'incomplete' ? 'Incomplete' : 'Failed';
   return `${ended}, tried again${error ? `: ${error}` : ''}`;
 }

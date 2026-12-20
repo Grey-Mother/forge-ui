@@ -23,10 +23,10 @@ function MdImage({ src, alt }: { src?: unknown; alt?: string }) {
 /** Past this length, or with this many list items or quotes inside each other, parsing hangs. */
 const MAX_CHARS = 100_000;
 const TOO_DEEP = /^[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*){50}/m;
+const hangs = (text: string): boolean => text.length > MAX_CHARS || TOO_DEEP.test(text);
 
 export function Markdown({ children, className }: { children: string; className?: string }) {
-  if (children.length > MAX_CHARS || TOO_DEEP.test(children))
-    return <p className={cx('whitespace-pre-wrap', className)}>{children}</p>;
+  if (hangs(children)) return <p className={cx('whitespace-pre-wrap', className)}>{children}</p>;
 
   return (
     <div className={cx('md', className)}>
@@ -39,6 +39,9 @@ export function Markdown({ children, className }: { children: string; className?
 
 /** Markdown as running text, for a line or two of it: no blocks, lists or links. */
 export const InlineMarkdown = memo(function InlineMarkdown({ children }: { children: string }) {
+  // NOTE: on the board, so one bad description would hang it for everyone with the ticket in view
+  if (hangs(children)) return children;
+
   return (
     <ReactMarkdown
       remarkPlugins={plugins}

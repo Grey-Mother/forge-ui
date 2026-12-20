@@ -56,7 +56,7 @@ The browser calls `/api` on its own origin, and a proxy passes that to forge, so
 | `pnpm dev` (`.env`) | `FORGE_API_URL` | `http://localhost:4500` |
 | Container           | `FORGE_API_URL` | `http://forge:3000`     |
 
-`COMPANY_NAME`, in the same two places, is whose forge this is: the logo's label reads "Grey Mother_acme" for `acme`, and "Grey Mother_forge" without one. Use only letters, digits, spaces and `. _ -`. The Helm chart refuses anything else; outside it nothing checks, and a quote or a `$` keeps nginx from starting.
+`COMPANY_NAME`, in the same two places, is whose forge this is: the logo's label reads "Grey Mother_acme" for `acme`, and "Grey Mother_forge" without one. Use only letters, digits, spaces and `. _ -`. The Helm chart refuses anything else; the container itself refuses a quote, `<`, `>`, `&`, `$`, `\`, `` ` ``, `;`, `{`, `}` or a line break, and does not start.
 
 All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new UUID) and `X-User-Id` (your name from Settings). The board and the ticket page ask forge again every 5 seconds, so a move by the orchestrator shows up without a reload.
 

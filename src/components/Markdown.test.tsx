@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { Markdown } from './Markdown';
+import { InlineMarkdown, Markdown } from './Markdown';
 
 it('links an image instead of loading it', () => {
   const { container } = render(<Markdown>![chart](https://example.com/p.png?d=1)</Markdown>);
@@ -18,6 +18,11 @@ it.each([
 ])('shows text that would hang the parser as it is: %s', (_, text) => {
   const { container } = render(<Markdown>{text}</Markdown>);
   expect(container.querySelector('ul, blockquote')).toBeNull();
+  expect(container).toHaveTextContent(/end$/);
+});
+
+it('shows text that would hang the parser as it is on a card too', () => {
+  const { container } = render(<InlineMarkdown>{'- '.repeat(2000) + 'end'}</InlineMarkdown>);
   expect(container).toHaveTextContent(/end$/);
 });
 
