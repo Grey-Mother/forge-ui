@@ -47,7 +47,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
             {t.title}
           </>
         ),
-        hint: t.user_id,
+        hint: `by ${t.user_id}`,
         icon: <StatusIcon status={t.status} />,
         run: go(`/tickets/${t.id}`),
       }));

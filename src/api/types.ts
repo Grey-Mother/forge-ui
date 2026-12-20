@@ -80,7 +80,7 @@ export interface TicketSummary {
   dod: string[];
   project_id?: string;
   pipeline_id: string;
-  /** The ticket owner */
+  /** Who created the ticket. Nobody is assigned to one: agents do the work, people decide gates. */
   user_id: string;
   station: Station;
   /** Present only while the ticket waits at an open gate. */

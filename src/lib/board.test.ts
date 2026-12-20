@@ -81,7 +81,7 @@ describe('filters', () => {
     expect(Board.readFilter(new URLSearchParams('scope=nonsense')).scope).toBe('all');
   });
 
-  it('matches owner, tag and search text', () => {
+  it('matches creator, tag and search text', () => {
     const t = ticket();
     expect(Board.matchesFilter(t, { user: ['maya'], tag: ['api'], q: 'RATE' })).toBe(true);
     expect(Board.matchesFilter(t, { q: 'gm-007' })).toBe(true);

@@ -150,7 +150,7 @@ it('hides closed tickets until asked', async () => {
   expect((await column('Plan')).getByText('Old idea')).toBeInTheDocument();
 });
 
-it('shows only active tickets, and filters by owner from the filter menu', async () => {
+it('shows only active tickets, and filters by creator from the filter menu', async () => {
   const user = userEvent.setup();
   renderBoard();
   await column('Backlog');
@@ -159,31 +159,33 @@ it('shows only active tickets, and filters by owner from the filter menu', async
   await user.click(screen.getByRole('button', { name: 'All' }));
   expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: /Filter/ }));
-  const owner = within(screen.getByRole('group', { name: 'owner' }));
-  await user.click(owner.getByRole('button', { name: /jonas/ }));
+  const creator = within(screen.getByRole('group', { name: 'creator' }));
+  await user.click(creator.getByRole('button', { name: /jonas/ }));
   expect(screen.getByText('Retry webhooks')).toBeInTheDocument();
   expect(screen.queryByText('Warm workers')).not.toBeInTheDocument();
-  // A second owner adds to the first.
-  await user.click(owner.getByRole('button', { name: /maya/ }));
+  // A second creator adds to the first.
+  await user.click(creator.getByRole('button', { name: /maya/ }));
   expect(screen.getByText('Warm workers')).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Remove the owner filter maya' }));
-  await user.click(screen.getByRole('button', { name: 'Remove the owner filter jonas' }));
-  expect(screen.queryByRole('button', { name: /Remove the owner filter/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Remove the creator filter maya' }));
+  await user.click(screen.getByRole('button', { name: 'Remove the creator filter jonas' }));
+  expect(
+    screen.queryByRole('button', { name: /Remove the creator filter/ }),
+  ).not.toBeInTheDocument();
 });
 
 it('keeps both of two filters picked before the first one shows', async () => {
   renderBoard();
   await column('Plan');
   fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
-  const owner = within(screen.getByRole('group', { name: 'owner' }));
-  const jonas = owner.getByRole('button', { name: /jonas/ });
-  const maya = owner.getByRole('button', { name: /maya/ });
+  const creator = within(screen.getByRole('group', { name: 'creator' }));
+  const jonas = creator.getByRole('button', { name: /jonas/ });
+  const maya = creator.getByRole('button', { name: /maya/ });
   act(() => {
     jonas.click();
     maya.click();
   });
-  expect(await screen.findByRole('button', { name: /owner filter jonas/ })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /owner filter maya/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: /creator filter jonas/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /creator filter maya/ })).toBeInTheDocument();
 });
 
 it('keeps the filter when V switches the view', async () => {
@@ -194,7 +196,9 @@ it('keeps the filter when V switches the view', async () => {
   const rows = within(await screen.findByRole('region', { name: 'All tickets by station' }));
   expect(rows.getByText('Retry webhooks')).toBeInTheDocument();
   expect(rows.queryByText('Dark theme')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Remove the owner filter jonas' })).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: 'Remove the creator filter jonas' }),
+  ).toBeInTheDocument();
 });
 
 it('offers a way out when nothing matches', async () => {

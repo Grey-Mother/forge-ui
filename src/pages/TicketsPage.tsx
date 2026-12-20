@@ -89,7 +89,7 @@ export function Component() {
             ))}
           </select>
           <select
-            aria-label="Owner"
+            aria-label="Created by"
             value={user}
             onChange={(e) => setUser(e.target.value)}
             className="field h-9 py-0"
@@ -108,7 +108,7 @@ export function Component() {
                   <th className="th rounded-tl-xl">Key</th>
                   <th className="th">Title</th>
                   <th className="th">Tags</th>
-                  <th className="th">Owner</th>
+                  <th className="th">Created by</th>
                   <th className="th">Station</th>
                   <th className="th">Status</th>
                   <th className="th">Priority</th>
