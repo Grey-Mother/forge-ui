@@ -495,11 +495,6 @@ function Ring({
                   type="button"
                   aria-pressed={on}
                   aria-label={`${i + 1}. ${m.agent.title}, ${ROLE[m.role]}${m.on ? '' : ', off'}`}
-                  title={
-                    m.role === 'work'
-                      ? 'The worker always runs first'
-                      : 'Drag round the ring to reorder'
-                  }
                   onClick={() => !wasDrag() && onPick(m.agent.name)}
                   onPointerDown={(e) => down(e, m)}
                   onPointerMove={over}
