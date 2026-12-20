@@ -445,6 +445,14 @@ describe('order', () => {
     );
   });
 
+  it('starts an R0 ticket without repositories into Plan, which picks them', () => {
+    const bare = ticket({ key: 'GM-9', risk: { level: 'R0' }, repositories: [] });
+    expect(Board.moveOf(bare)?.to).toBe('plan');
+    expect(Board.moveHint(bare)).toBe(
+      'Drop GM-9 on Plan to start it, or reorder it in its column.',
+    );
+  });
+
   it('approves the review on a drop in Done, and expects the ticket done on top', () => {
     const review = { id: 'g2', kind: 'code_review' as const, created: gate.created };
     const waiting = [

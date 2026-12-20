@@ -146,15 +146,20 @@ async function bodyOf<T>(response: Response, wait: Wait): Promise<T> {
 interface SendInit extends RequestInit {
   /** How long forge has to answer, body included. */
   timeoutMs?: number;
+  /** A write forge takes from someone who has not said who they are. */
+  allowAnonymous?: boolean;
 }
 
 async function send<T>(
   path: string,
-  { timeoutMs = REQUEST_TIMEOUT_MS, ...init }: SendInit = {},
+  { timeoutMs = REQUEST_TIMEOUT_MS, allowAnonymous = false, ...init }: SendInit = {},
 ): Promise<{ status: number; body: T }> {
   const user: string = toUserId(getPref('me'));
-  // Every ticket request needs both headers. Reads work before you say who you are; writes do not.
-  if (!user && init.method) throw new ApiError(0, 'Say who you are in Settings first.');
+  // Every ticket request needs both headers. Reads and a new ticket work before you say who you are; other
+  // writes do not.
+  if (!user && init.method && !allowAnonymous)
+    throw new ApiError(0, 'Say who you are in Settings first.');
+
   const wait: Wait = { ms: timeoutMs, isWrite: !!init.method };
   const headers: Record<string, string> = {
     'X-Request-Id': crypto.randomUUID(),
@@ -187,9 +192,13 @@ export async function listTickets(): Promise<Types.TicketSummary[]> {
 export const getTicket = (id: string) =>
   request<Types.Ticket>(`/v1/tickets/${encodeURIComponent(id)}`);
 
-/** Submits a ticket. Forge starts its pipeline at once, unless its status is `ready`. */
+/** Submits a ticket, with or without a name. Forge starts it at once, unless its status is `ready`. */
 export const createTicket = (ticket: Types.CreateTicket) =>
-  request<Types.Ticket>('/v1/tickets', { method: 'POST', body: JSON.stringify(ticket) });
+  request<Types.Ticket>('/v1/tickets', {
+    method: 'POST',
+    body: JSON.stringify(ticket),
+    allowAnonymous: true,
+  });
 
 /** Edits, reorders, starts or cancels a ticket. Forge answers with the whole ticket. */
 export async function updateTicket(id: string, body: Types.UpdateTicket): Promise<Types.Ticket> {

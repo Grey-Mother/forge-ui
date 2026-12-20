@@ -354,6 +354,41 @@ function PullRequests({ ticket }: { ticket: Ticket }) {
   );
 }
 
+/** Whether a plan run is still to come or under way. */
+const willPlan = ({ station, status }: Ticket): boolean =>
+  (station === 'intake' || station === 'plan') && (status === 'ready' || status === 'in_progress');
+
+/** The repositories the build may change. The plan names them, so there are none before it ran. */
+function Repositories({ ticket }: { ticket: Ticket }) {
+  return (
+    <section aria-label="Repositories" className="panel">
+      <h2 className={PANEL_TITLE}>repositories · {ticket.repositories.length}</h2>
+      <div className="px-4 py-3">
+        {!ticket.repositories.length && (
+          <p className="text-muted text-body">
+            {willPlan(ticket) ? 'The plan picks them.' : 'None.'}
+          </p>
+        )}
+        <Folded
+          items={ticket.repositories}
+          render={(repo) => (
+            <li key={repo}>
+              <a
+                href={`https://github.com/${repo}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-mono text-caption underline-offset-2 [overflow-wrap:anywhere] hover:underline"
+              >
+                {repo}
+              </a>
+            </li>
+          )}
+        />
+      </div>
+    </section>
+  );
+}
+
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[84px_minmax(0,1fr)] items-baseline gap-2">
@@ -453,26 +488,7 @@ export function Component() {
 
           <PullRequests ticket={ticket} />
 
-          <section aria-label="Repositories" className="panel">
-            <h2 className={PANEL_TITLE}>repositories · {ticket.repositories.length}</h2>
-            <div className="px-4 py-3">
-              <Folded
-                items={ticket.repositories}
-                render={(repo) => (
-                  <li key={repo}>
-                    <a
-                      href={`https://github.com/${repo}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-mono text-caption underline-offset-2 [overflow-wrap:anywhere] hover:underline"
-                    >
-                      {repo}
-                    </a>
-                  </li>
-                )}
-              />
-            </div>
-          </section>
+          <Repositories ticket={ticket} />
 
           <details className="panel">
             <summary className={SUMMARY}>details</summary>

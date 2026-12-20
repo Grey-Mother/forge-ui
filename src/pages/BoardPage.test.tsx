@@ -218,14 +218,12 @@ it('checks a new ticket against the contract before it is sent', () => {
   const form = {
     title: 'T',
     description: 'D',
-    repositories: 'example/api\nexample/web',
     dod: '- one\n- two',
   };
   expect(toCreateTicket(form)).toEqual({
     title: 'T',
     description: 'D',
     origin: 'ui',
-    repositories: ['example/api', 'example/web'],
     dod: ['one', 'two'],
   });
   expect(
@@ -238,9 +236,6 @@ it('checks a new ticket against the contract before it is sent', () => {
   expect(toCreateTicket({ ...form, status: 'ready' })).toMatchObject({ status: 'ready' });
   expect(toCreateTicket({ ...form, title: ' ' })).toEqual({
     problems: { title: 'Give the ticket a title.' },
-  });
-  expect(toCreateTicket({ ...form, repositories: 'not a repo' })).toMatchObject({
-    problems: { repositories: expect.stringMatching(/owner\/name/) },
   });
   expect(toCreateTicket({ ...form, title: '', dod: '' })).toEqual({
     problems: { title: 'Give the ticket a title.', dod: 'Add at least one done criterion.' },
@@ -291,7 +286,6 @@ it.each([
   await user.click(await screen.findByRole('button', { name: /New ticket/ }));
   await user.type(screen.getByRole('textbox', { name: 'Title' }), 'T');
   await user.type(screen.getByRole('textbox', { name: /Description/ }), 'D');
-  await user.type(screen.getByRole('textbox', { name: /Repositories/ }), 'example/api');
   await user.type(screen.getByRole('textbox', { name: /Done when/ }), 'one');
   await user.click(screen.getByRole('button', { name: button }));
   const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'POST');
@@ -300,14 +294,13 @@ it.each([
     title: 'T',
     description: 'D',
     origin: 'ui',
-    repositories: ['example/api'],
     dod: ['one'],
     status,
   });
   await waitFor(() => expect(toastText()).toBe(said));
 });
 
-it("asks who you are in the dialog, and shows forge's refusal there", async () => {
+it("submits without a name, and shows forge's refusal in the dialog", async () => {
   const user = userEvent.setup();
   setPref('me', '');
   renderBoard();
@@ -315,24 +308,16 @@ it("asks who you are in the dialog, and shows forge's refusal there", async () =
   const dialog = within(screen.getByRole('dialog', { name: 'New ticket' }));
   await user.type(dialog.getByRole('textbox', { name: 'Title' }), 'T');
   await user.type(dialog.getByRole('textbox', { name: /Description/ }), 'D');
-  await user.type(dialog.getByRole('textbox', { name: /Repositories/ }), 'example/api');
   await user.type(dialog.getByRole('textbox', { name: /Done when/ }), 'one');
-  await user.click(dialog.getByRole('button', { name: 'Save to backlog' }));
-  const name = dialog.getByRole('textbox', { name: /Your name/ });
-  expect(name).toHaveAccessibleDescription(/Say who you are/);
-  expect(name).toHaveFocus();
-
   vi.mocked(fetch).mockImplementation(() =>
-    Promise.resolve(
-      new Response(JSON.stringify({ description: 'No such repository' }), { status: 400 }),
-    ),
+    Promise.resolve(new Response(JSON.stringify({ description: 'Not now' }), { status: 400 })),
   );
-  await user.type(name, 'Maya');
+
   await user.click(dialog.getByRole('button', { name: 'Save to backlog' }));
-  await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('No such repository'));
+  await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('Not now'));
   expect(dialog.getByRole('textbox', { name: 'Title' })).toHaveValue('T');
   const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'POST');
-  expect(post?.[1]?.headers).toMatchObject({ 'X-User-Id': 'maya' });
+  expect(post?.[1]?.headers).toMatchObject({ 'X-User-Id': 'anonymous' });
 });
 
 it('keeps cards lean: a cue only for what needs attention, and no station track', async () => {

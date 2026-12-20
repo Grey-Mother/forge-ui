@@ -27,12 +27,14 @@ it('sends a fresh request id and the current user on every request', async () =>
   expect(call(1).headers['X-Request-Id']).not.toBe(call().headers['X-Request-Id']);
 });
 
-it('reads as anonymous before you say who you are, but does not write', async () => {
-  fetchMock.mockResolvedValue(json({ id: 't1' }));
+it('reads and submits a ticket as anonymous before you say who you are, but writes nothing else', async () => {
+  fetchMock.mockImplementation(() => Promise.resolve(json({ id: 't1' })));
   await Api.getTicket('t1');
-  expect(call().headers['X-User-Id']).toBe('anonymous');
+  await Api.createTicket({ title: 'T', description: 'D', origin: 'ui', dod: ['one'] });
+  expect(call(0).headers['X-User-Id']).toBe('anonymous');
+  expect(call(1).headers['X-User-Id']).toBe('anonymous');
   await expect(Api.deleteTicket('t1')).rejects.toThrow('Say who you are in Settings first.');
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
 it('pages through the list until it has every ticket', async () => {
@@ -67,7 +69,6 @@ it('posts a ticket as JSON and answers nothing for a 204', async () => {
     title: 'T',
     description: 'D',
     origin: 'ui' as const,
-    repositories: ['a/b'],
     dod: ['x'],
   };
   expect(await Api.createTicket(body)).toMatchObject({ key: 'GM-28' });

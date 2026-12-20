@@ -78,10 +78,11 @@ export interface Move {
   does: string;
 }
 
-type Movable = Pick<TicketSummary, 'station' | 'status' | 'gate' | 'risk'>;
+type Movable = Pick<TicketSummary, 'station' | 'status' | 'gate' | 'risk' | 'repositories'>;
 
 const isBacklog = (t: Movable): boolean => t.station === 'intake' && t.status === 'ready';
-const isR0 = (t: Movable): boolean => t.risk?.level === 'R0';
+/** Forge skips the plan of an R0 ticket, unless it has no repositories: then the plan picks them. */
+const skipsPlan = (t: Movable): boolean => t.risk?.level === 'R0' && t.repositories.length > 0;
 
 type AtGate = Movable & { gate: OpenGate };
 
@@ -89,8 +90,7 @@ const waitsAt = (t: Movable, station: Station, kind: GateKind): t is AtGate =>
   t.station === station && t.status === 'waiting' && t.gate?.kind === kind;
 
 function startMove(t: Movable): Move {
-  // NOTE: forge sends an R0 ticket straight to build, with no plan.
-  const to: ColumnId = isR0(t) ? 'build' : 'plan';
+  const to: ColumnId = skipsPlan(t) ? 'build' : 'plan';
   const start: Move = {
     to,
     action: { kind: 'update', body: { status: 'in_progress' } },
