@@ -221,3 +221,34 @@ export interface Page<T> {
   metadata: { limit: number; page: number; total: number };
   data: T[];
 }
+
+/** An agent of the pipeline: `work` for a station's worker, and with `enabled` as a check or advisor. */
+export interface PipelineAgent {
+  name: string;
+  /** The name a person sees. */
+  title: string;
+  description: string;
+  /** The agent's model, or the pipeline's default; left out when neither is set. */
+  model?: string;
+  system_prompt: string;
+  skills: { name: string; description: string; content: string }[];
+  /** On a check or an advisor: false when the station's `off` names it. */
+  enabled?: boolean;
+}
+
+/** One loop: the worker, its checks (which can send the work back), and advisors (which can't). */
+export interface PipelineStation {
+  key: Exclude<Station, 'intake'>;
+  max_rounds: number;
+  work: PipelineAgent;
+  checks?: PipelineAgent[];
+  advisors?: PipelineAgent[];
+}
+
+/** `GET /v1/pipeline`: the pipeline file forge loaded at startup, resolved. Read only. */
+export interface Pipeline {
+  /** The sha256 of the pipeline file forge loaded. */
+  config: string;
+  stations: PipelineStation[];
+  gates: { name: GateKind; title: string; after: PipelineStation['key'] }[];
+}

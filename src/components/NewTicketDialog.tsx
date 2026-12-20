@@ -180,15 +180,23 @@ function TextFields({ defaults, problems }: { defaults: Defaults; problems: Prob
 }
 
 /** The ticket's choices: type, priority, and risk with its reason. */
-function ChoiceFields({ defaults, problems }: { defaults: Defaults; problems: Problems }) {
+function ChoiceFields({
+  defaults,
+  problems,
+  editing,
+}: {
+  defaults: Defaults;
+  problems: Problems;
+  editing: boolean;
+}) {
   return (
     <>
       <div className="grid gap-3.5 sm:grid-cols-3">
         <Field name="type" label="Type" problems={problems}>
           {(props) => (
             <select {...props} defaultValue={defaults?.type ?? ''} className="field w-full">
-              {!defaults && <option value="">triage (default)</option>}
-              {TICKET_TYPES.filter((t) => defaults || t !== 'triage').map((t) => (
+              {!editing && !defaults?.type && <option value="">triage (default)</option>}
+              {TICKET_TYPES.filter((t) => editing || t !== 'triage').map((t) => (
                 <option key={t}>{t}</option>
               ))}
             </select>
@@ -218,7 +226,7 @@ function ChoiceFields({ defaults, problems }: { defaults: Defaults; problems: Pr
       <Field
         name="reason"
         label={
-          defaults ? 'Why this risk level (needed to lower it)' : 'Why this risk level (optional)'
+          editing ? 'Why this risk level (needed to lower it)' : 'Why this risk level (optional)'
         }
         problems={problems}
       >
@@ -231,21 +239,22 @@ function ChoiceFields({ defaults, problems }: { defaults: Defaults; problems: Pr
 }
 
 /**
- * The fields of a ticket form. Without `defaults` it is a new ticket; with them, an edit, where
- * forge can change a type, a priority or a risk but not take one away. Each field's problem shows
- * under it.
+ * The fields of a ticket form, filled from `defaults`. When `editing`, forge can change a type, a
+ * priority or a risk but not take one away. Each field's problem shows under it.
  */
 export function TicketFields({
   defaults,
   problems,
+  editing = !!defaults,
 }: {
   defaults?: Record<string, string>;
   problems: Problems;
+  editing?: boolean;
 }) {
   return (
     <>
       <TextFields defaults={defaults} problems={problems} />
-      <ChoiceFields defaults={defaults} problems={problems} />
+      <ChoiceFields defaults={defaults} problems={problems} editing={editing} />
     </>
   );
 }
@@ -272,7 +281,7 @@ function createdText(ticket: Ticket): string {
 }
 
 /** Creating a ticket: what is wrong with each field, or forge's refusal as the form's problem. */
-function useCreateSubmit(onClose: () => void) {
+function useCreateSubmit(onClose: () => void, onCreated?: (ticket: Ticket) => void) {
   const create = useCreateTicket();
   const navigate = useNavigate();
   const { problems, setProblems, onInput } = useProblems();
@@ -293,6 +302,7 @@ function useCreateSubmit(onClose: () => void) {
       onSuccess: (ticket) => {
         const said: string = createdText(ticket);
         toast(said);
+        onCreated?.(ticket);
         onClose();
         void navigate(`/tickets/${ticket.id}`);
       },
@@ -336,10 +346,21 @@ function NewTicketButtons({
   );
 }
 
-export function NewTicketDialog({ onClose }: { onClose: () => void }) {
-  const { problems, onInput, submit, pending } = useCreateSubmit(onClose);
+/** A new ticket's form; `defaults` fills it in, as for a draft of the pipeline sent for review. */
+export function NewTicketDialog({
+  onClose,
+  title = 'New ticket',
+  defaults,
+  onCreated,
+}: {
+  onClose: () => void;
+  title?: string;
+  defaults?: Record<string, string>;
+  onCreated?: (ticket: Ticket) => void;
+}) {
+  const { problems, onInput, submit, pending } = useCreateSubmit(onClose, onCreated);
   return (
-    <Dialog title="New ticket" onClose={onClose}>
+    <Dialog title={title} onClose={onClose}>
       <form onSubmit={submit} onInput={onInput} noValidate className="flex min-h-0 flex-col">
         <div className="grid gap-3.5 overflow-y-auto p-4">
           <p className="border-human/40 bg-human/8 rounded-lg border px-3 py-2 text-body">
@@ -347,7 +368,7 @@ export function NewTicketDialog({ onClose }: { onClose: () => void }) {
             picks the repositories to change. Save to backlog keeps the ticket at intake until
             someone moves it to Plan. An R0 ticket is merged without asking anyone.
           </p>
-          <TicketFields problems={problems} />
+          <TicketFields defaults={defaults} problems={problems} editing={false} />
         </div>
         <NewTicketButtons error={problems.form} pending={pending} onClose={onClose} />
       </form>

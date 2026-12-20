@@ -16,7 +16,7 @@ The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API 
 - **Tickets**: a filterable list, and a page per ticket with its description, done criteria, pull requests, artifacts, repositories and risk. Its pipeline shows every run with its time and cost, a row per pass: a failed run that is tried again, or changes a person asks for, starts a new pass. Click a run for its result, usage and error, and a gate between two stations for who decided it, when and why. Costs add up per station and for the ticket. Run details, costs and decided gates need a forge newer than 1.3.0; with an older one the page says so. Artifacts and pull requests are read as forge sends them since GM-047 (`content`, `repository`). Its `•••` menu edits it (lowering the risk needs a reason), moves it, cancels it behind a confirm, or deletes it. A done or cancelled ticket can only be reordered and deleted.
 - **New ticket**: needs no repository and no name; the plan picks the repositories, and forge shows them on the ticket. "Start now" submits to forge, which starts the real pipeline at once. "Save to backlog" keeps it at intake until someone moves it to Plan.
 - **Artifacts**: plans, designs, data sets and links, from forge's `/v1/artifacts`. Filter by type, sort, add (with its content: Markdown, or a link's address) and delete. Click one, here or on a ticket or run, to read it: lists leave the content out, so the UI fetches it then. Designs are the artifacts of type `design`.
-- **Agents**: forge serves nothing for these yet. The page names what forge has to add.
+- **Agents**: every loop of forge's pipeline (`GET /v1/pipeline`) as a ring of its agents, base agent first, with the tickets now in that loop circling it. Pick an agent for its description, model, skills and prompt. Changes go into a draft, kept in the browser until forge's pipeline file changes: drag an agent round the ring to reorder it (dropped among the checks it becomes a check, among the advisors an advisor), switch it or one of its skills off, edit its prompt, add one with `+`, or remove the picked one with ⌫. "Send for review" turns the draft into one R3 chore ticket, tagged `pipeline`, asking for those changes to `chart/forge/pipeline.yaml`; they go live once that ticket is merged and forge rolls out.
 - **Settings**: who you are (`X-User-Id`), the theme, and forge's health.
 
 ## Quick start
@@ -83,7 +83,6 @@ The UI names these where they would appear, and shows no stand-in data.
 | A "needs you" list          | A list of open gates (a gate is approved by moving its ticket)        |
 | Who decided a gate, and why | `gates` on a single ticket; the flow shows them once forge sends them |
 | Plan comments               | A `plan_comments` table and endpoints                                 |
-| Agent prompts               | A config table, `GET /v1/config`, `PUT /v1/config/agents/{station}`   |
 | Station tracks on the board | `stations` in the list (it comes only with a single ticket)           |
 | People to pick from         | A users list; today `X-User-Id` is free text, with no sign-in         |
 
