@@ -206,7 +206,7 @@ describe('moving a ticket', () => {
       station: 'intake',
       status: 'ready',
       risk: 'R0',
-      to: 'build',
+      to: 'plan',
       action: { kind: 'update', body: { status: 'in_progress' } },
     },
     { station: 'intake', status: 'ready', risk: 'R2', to: 'plan' },
@@ -427,30 +427,11 @@ describe('order', () => {
     });
   });
 
-  it('starts an R0 ticket into Build, dropped on Build or on Plan', () => {
-    const r0 = [ticket({ id: 'z', rank: 1, risk: { level: 'R0' } }), ...tickets];
-    const was = Board.toColumns(r0);
-    expect(Board.dropOf(r0, was, Board.moveInColumns(was, 'z', 'build', 0), 'z', NOW)).toEqual({
-      action: { kind: 'update', body: { status: 'in_progress', rank: 3 } },
-      patch: { station: 'build', status: 'in_progress', gate: undefined, rank: 3 },
-      to: 'build',
-    });
-    expect(Board.dropOf(r0, was, Board.moveInColumns(was, 'z', 'plan', 0), 'z', NOW)).toEqual({
-      action: { kind: 'update', body: { status: 'in_progress' } },
-      patch: { station: 'build', status: 'in_progress', gate: undefined, rank: -NOW },
-      to: 'build',
-    });
-    expect(Board.moveHint(ticket({ key: 'GM-9', risk: { level: 'R0' } }))).toBe(
-      'Drop GM-9 on Plan or Build to start it, or reorder it in its column.',
-    );
-  });
-
-  it('starts an R0 ticket without repositories into Plan, which picks them', () => {
-    const bare = ticket({ key: 'GM-9', risk: { level: 'R0' }, repositories: [] });
-    expect(Board.moveOf(bare)?.to).toBe('plan');
-    expect(Board.moveHint(bare)).toBe(
-      'Drop GM-9 on Plan to start it, or reorder it in its column.',
-    );
+  it('starts an R0 ticket with repositories into Plan, and refuses it on Build', () => {
+    const r0 = ticket({ key: 'GM-9', risk: { level: 'R0' }, repositories: ['example/api'] });
+    expect(Board.moveOf(r0)?.to).toBe('plan');
+    expect(Board.dropsOn(r0, 'build')).toBe(false);
+    expect(Board.moveHint(r0)).toBe('Drop GM-9 on Plan to start it, or reorder it in its column.');
   });
 
   it('approves the review on a drop in Done, and expects the ticket done on top', () => {

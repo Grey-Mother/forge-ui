@@ -78,27 +78,21 @@ export interface Move {
   does: string;
 }
 
-type Movable = Pick<TicketSummary, 'station' | 'status' | 'gate' | 'risk' | 'repositories'>;
+type Movable = Pick<TicketSummary, 'station' | 'status' | 'gate'>;
 
 const isBacklog = (t: Movable): boolean => t.station === 'intake' && t.status === 'ready';
-/** Forge skips the plan of an R0 ticket, unless it has no repositories: then the plan picks them. */
-const skipsPlan = (t: Movable): boolean => t.risk?.level === 'R0' && t.repositories.length > 0;
 
 type AtGate = Movable & { gate: OpenGate };
 
 const waitsAt = (t: Movable, station: Station, kind: GateKind): t is AtGate =>
   t.station === station && t.status === 'waiting' && t.gate?.kind === kind;
 
-function startMove(t: Movable): Move {
-  const to: ColumnId = skipsPlan(t) ? 'build' : 'plan';
-  const start: Move = {
-    to,
-    action: { kind: 'update', body: { status: 'in_progress' } },
-    does: 'start it',
-  };
-
-  return start;
-}
+/** Forge starts every ticket at plan, R0 too: the build takes its repositories from the plan. */
+const START: Move = {
+  to: 'plan',
+  action: { kind: 'update', body: { status: 'in_progress' } },
+  does: 'start it',
+};
 
 function approveMove(gate: OpenGate, to: ColumnId, does: string): Move {
   const approve: Move = { to, action: { kind: 'approve', gateId: gate.id }, does };
@@ -112,9 +106,7 @@ function approveMove(gate: OpenGate, to: ColumnId, does: string): Move {
  */
 export function moveOf(t: Movable): Move | undefined {
   if (isBacklog(t)) {
-    const start: Move = startMove(t);
-
-    return start;
+    return START;
   }
 
   if (waitsAt(t, 'plan', 'plan_approval')) {
@@ -134,7 +126,6 @@ export function moveOf(t: Movable): Move | undefined {
 }
 
 const isDoneColumn = (column: ColumnId): boolean => column === 'done';
-const isPlanColumn = (column: ColumnId): boolean => column === 'plan';
 
 /** A move to Done approves the code review, and forge then merges the pull requests. */
 export const mergesOnMove = (move: Pick<Move, 'to'>): boolean => isDoneColumn(move.to);
@@ -149,31 +140,18 @@ const NO_MOVE: Record<TicketStatus, string> = {
   rolled_back: 'it was rolled back',
 };
 
-/** The columns a drop makes the move on, in words: an R0 backlog ticket starts on Plan or Build. */
-function dropTargets(t: Movable, move: Move): string {
-  const alsoPlan: boolean = dropsOn(t, 'plan') && !isPlanColumn(move.to);
-  const to: string = columnName(move.to);
-  const where: string = alsoPlan ? `${columnName('plan')} or ${to}` : to;
-
-  return where;
-}
-
 /** Where a ticket can go, in a sentence: shown when a drag starts and on a refused drop. */
 export function moveHint(t: Movable & Pick<TicketSummary, 'key'>): string {
   const move: Move | undefined = moveOf(t);
   const hint: string = move
-    ? `Drop ${t.key} on ${dropTargets(t, move)} to ${move.does}, or reorder it in its column.`
+    ? `Drop ${t.key} on ${columnName(move.to)} to ${move.does}, or reorder it in its column.`
     : `${t.key} can only be reordered in its column: ${NO_MOVE[t.status]}.`;
 
   return hint;
 }
 
-/**
- * Whether dropping the ticket on `column` makes its move. Any backlog ticket starts on Plan, even
- * an R0 one, which forge then sends on to Build.
- */
-export const dropsOn = (t: Movable, column: ColumnId): boolean =>
-  column === moveOf(t)?.to || (isBacklog(t) && isPlanColumn(column));
+/** Whether dropping the ticket on `column` makes its move. */
+export const dropsOn = (t: Movable, column: ColumnId): boolean => column === moveOf(t)?.to;
 
 /** Whether a ticket may be dropped in a column: its own, or one its move takes. */
 export const canHold = (t: Movable, column: ColumnId): boolean =>
@@ -351,11 +329,9 @@ function moveDropOf(
 ): Drop | undefined {
   const move: Move | undefined = moveOf(t);
   if (!move || !dropsOn(t, column)) return undefined;
-  // NOTE: an R0 ticket dropped on Plan lands in Build, where a rank from Plan's cards means nothing.
-  const own: number | undefined = column === move.to ? rank : undefined;
-  const placed: TicketAction | undefined = placedAction(move.action, own);
+  const placed: TicketAction | undefined = placedAction(move.action, rank);
   // NOTE: without a rank of its own, forge puts a ticket that changes station on top (-now).
-  const landed: number = placed && own !== undefined ? own : -now;
+  const landed: number = placed && rank !== undefined ? rank : -now;
   const patch: Partial<TicketSummary> = movedPatch(move.to, landed);
   const drop: Drop = { action: placed ?? move.action, patch, to: move.to };
 
