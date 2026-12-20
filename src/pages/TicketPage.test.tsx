@@ -70,6 +70,16 @@ function renderTicket(
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
+      const artifactId = /\/v1\/artifacts\/([^/]+)$/.exec(url)?.[1];
+      if (artifactId)
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ...ticket.artifacts?.find((a) => a.id === artifactId),
+              content: '# The plan\n\nAdd a **limit** per key.',
+            }),
+          ),
+        );
       const runId = /\/runs\/([^/]+)$/.exec(url)?.[1];
       if (runId) {
         const has = runs[runId] ?? 404;
@@ -120,8 +130,8 @@ describe('the pipeline', () => {
       summary: 'Could not finish the limiter.',
       usage: { model: 'claude-sonnet-5-5', input_tokens: 412_000 },
       result: {
-        pull_requests: [{ repo: 'example/api', number: 12, url: 'javascript:alert(1)' }],
-        reviews: [{ repo: 'example/api', number: 12, verdict: 'request_changes' }],
+        pull_requests: [{ repository: 'example/api', number: 12, url: 'javascript:alert(1)' }],
+        reviews: [{ repository: 'example/api', number: 12, verdict: 'request_changes' }],
         details: [null, { repo: 'Example/API', number: 12, summary: 'No test for the 429.' }],
       },
     },
@@ -360,11 +370,22 @@ it('keeps the decision open with why forge refused it, when someone else was fir
   expect(dialog.getByRole('textbox')).toHaveValue('Looks right');
 });
 
-it('lists what the runs of the ticket made', async () => {
-  const plan = { id: 'a1', type: 'plan', name: 'The plan', url: 'https://example.com/plan' };
-  renderTicket({ artifacts: [plan as NonNullable<Ticket['artifacts']>[number]] });
+it('lists what the runs of the ticket made, and shows one when clicked', async () => {
+  const user = userEvent.setup();
+  const at = TICKET.created;
+  const plan = {
+    id: 'a1',
+    type: 'plan' as const,
+    name: 'The plan',
+    user_id: '*',
+    created: at,
+    modified: at,
+  };
+  renderTicket({ artifacts: [plan] });
   const made = within(await screen.findByRole('region', { name: 'Artifacts' }));
-  expect(made.getByRole('link', { name: 'The plan' })).toHaveAttribute('href', plan.url);
+  await user.click(made.getByRole('button', { name: 'The plan' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'The plan' }));
+  expect(await dialog.findByText('limit')).toBeInTheDocument();
 });
 
 it('says so when an approved review could not be merged', async () => {
@@ -376,7 +397,9 @@ it('says so when an approved review could not be merged', async () => {
     {
       after: {
         gate: { ...gate, id: 'g2' },
-        pull_requests: [{ repo: 'example/api', number: 4, url: '', merge_error: 'ci is failing' }],
+        pull_requests: [
+          { repository: 'example/api', number: 4, url: '', merge_error: 'ci is failing' },
+        ],
       },
     },
   );
@@ -621,13 +644,13 @@ describe('the ••• menu', () => {
     renderTicket({
       pull_requests: [
         {
-          repo: 'example/api',
+          repository: 'example/api',
           number: 7,
           url: 'https://github.com/example/api/pull/7',
           merged: '2026-12-08T10:15:00.000Z',
         },
         {
-          repo: 'example/web',
+          repository: 'example/web',
           number: 9,
           url: 'javascript:alert(1)',
           merge_error: 'Pull Request is not mergeable',
@@ -652,7 +675,12 @@ describe('the ••• menu', () => {
       status: 'waiting',
       gate: { id: 'g1', kind: 'code_review', created: '2026-12-08T10:15:00.000Z' },
       pull_requests: [
-        { repo: 'a/b', number: 9, url: 'https://github.com/a/b/pull/9', merge_error: 'CI failed' },
+        {
+          repository: 'a/b',
+          number: 9,
+          url: 'https://github.com/a/b/pull/9',
+          merge_error: 'CI failed',
+        },
       ],
     });
     expect(

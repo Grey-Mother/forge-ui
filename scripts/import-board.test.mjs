@@ -185,16 +185,22 @@ describe('mapTicket', () => {
       result: {
         title: 'Rate limit the API',
         plan_md: PLAN,
-        repos: [{ repo: 'example/api', access: 'write' }],
+        repositories: ['example/api'],
       },
     });
     expect(build.output).toMatchObject({
       agent_type: 'code',
-      result: { pull_requests: [{ repo: 'example/api', number: 41, url: pr }] },
+      result: { pull_requests: [{ repository: 'example/api', number: 41, url: pr }] },
     });
     // forge reads result.reviews[].verdict
     expect(review.output.result.reviews).toEqual([
-      { repo: 'example/api', number: 41, url: pr, verdict: 'approve', summary: 'Looks right.' },
+      {
+        repository: 'example/api',
+        number: 41,
+        url: pr,
+        verdict: 'approve',
+        summary: 'Looks right.',
+      },
     ]);
   });
 
@@ -337,7 +343,7 @@ describe('designs', () => {
       id: 'a1',
       type: 'design',
       name: 'API reference',
-      url: 'https://example.com/designs/api',
+      content: 'https://example.com/designs/api',
       user_id: 'import',
       created: 1000,
       modified: 1000,
@@ -360,12 +366,12 @@ describe('designs', () => {
     expect(mapDesign({ ...design, url: undefined }, { now: NOW })).toBeUndefined();
   });
 
-  it('are inserted once per url, as plain statements a value cannot break out of', () => {
+  it('are inserted once per link, as plain statements a value cannot break out of', () => {
     const sql = toSql([], [mapDesign({ ...design, name: '$import$; DROP' }, { now: NOW, uuid })]);
     expect(sql).not.toContain('DO $');
     expect(sql).toContain("'$import$; DROP'");
     expect(sql.replace("'$import$; DROP'", "'API reference'")).toContain(
-      "INSERT INTO artifacts (id, type, name, url, user_id, created, modified) VALUES ('a1', 'design', 'API reference', 'https://example.com/designs/api', 'import', 1000, 1000) ON CONFLICT (url) DO NOTHING;",
+      "INSERT INTO artifacts (id, type, name, content, user_id, created, modified) SELECT 'a1', 'design', 'API reference', 'https://example.com/designs/api', 'import', 1000, 1000 WHERE NOT EXISTS (SELECT 1 FROM artifacts WHERE type = 'design' AND content = 'https://example.com/designs/api');",
     );
     expect(toSql([])).not.toContain('artifacts');
   });

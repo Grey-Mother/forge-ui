@@ -1,9 +1,17 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { RunRead } from '../api/queries';
-import type { Artifact, PullRequest, ReviewVerdict, Run, RunUsage, Ticket } from '../api/types';
+import type {
+  ArtifactSummary,
+  PullRequest,
+  ReviewVerdict,
+  Run,
+  RunUsage,
+  Ticket,
+} from '../api/types';
 import { openable } from '../lib/artifacts';
 import { ago, cx, dateTime, duration, money } from '../lib/format';
 import { isAgentOn, PASS_LABEL, type PassNode, type PassState } from '../lib/passes';
+import { ArtifactLink } from './ArtifactLink';
 import { FoldedMarkdown, Markdown } from './Markdown';
 import { STEP_COLOR } from './StationTrack';
 import { Icon } from './ui';
@@ -101,16 +109,17 @@ function Disclosure({ title, children }: { title: string; children: ReactNode })
   );
 }
 
-type Pull = Pick<PullRequest, 'repo' | 'number' | 'url' | 'merged' | 'merge_error'>;
-const isSame = (a: { repo: string; number: number }, b: { repo: string; number: number }) =>
-  a.number === b.number && a.repo.toLowerCase() === b.repo.toLowerCase();
+type Pull = Pick<PullRequest, 'repository' | 'number' | 'url' | 'merged' | 'merge_error'>;
+type PullId = Pick<PullRequest, 'repository' | 'number'>;
+const isSame = (a: PullId, b: PullId) =>
+  a.number === b.number && a.repository.toLowerCase() === b.repository.toLowerCase();
 
-/** The items of a result that name a pull request. */
+/** The items of a result that name a pull request. An older forge called it `repo`, and stored runs keep that. */
 const pullsIn = (value: unknown): (Item & Pull)[] =>
   itemsOf(value).flatMap((item) => {
-    const repo = textOf(item.repo);
-    return repo && typeof item.number === 'number'
-      ? [{ ...item, repo, number: item.number, url: textOf(item.url) ?? '' }]
+    const repository = textOf(item.repository) ?? textOf(item.repo);
+    return repository && typeof item.number === 'number'
+      ? [{ ...item, repository, number: item.number, url: textOf(item.url) ?? '' }]
       : [];
   });
 
@@ -119,10 +128,10 @@ export function PullList({ pulls }: { pulls: Pull[] }) {
   return (
     <ul className="grid grid-cols-1 gap-1.5">
       {pulls.map((p) => (
-        <li key={`${p.repo}#${p.number}`} className="text-body">
+        <li key={`${p.repository}#${p.number}`} className="text-body">
           <span className="flex items-center gap-2">
             <Icon name={p.merged ? 'merged' : 'pr'} size={13} className="text-muted shrink-0" />
-            <OutLink href={p.url}>{`${p.repo}#${p.number}`}</OutLink>
+            <OutLink href={p.url}>{`${p.repository}#${p.number}`}</OutLink>
             {p.merged && <span className="text-ok text-caption">merged</span>}
           </span>
           {p.merge_error && (
@@ -136,14 +145,14 @@ export function PullList({ pulls }: { pulls: Pull[] }) {
   );
 }
 
-/** References to what an agent made, such as a plan. */
-export function ArtifactList({ artifacts }: { artifacts: Pick<Artifact, 'name' | 'url'>[] }) {
+/** What an agent made, such as a plan. A click on one shows it. */
+export function ArtifactList({ artifacts }: { artifacts: Pick<ArtifactSummary, 'id' | 'name'>[] }) {
   return (
     <ul className="grid grid-cols-1 gap-1.5">
-      {artifacts.map((a, i) => (
-        <li key={i} className="flex items-center gap-2 text-body">
+      {artifacts.map((a) => (
+        <li key={a.id} className="flex min-w-0 items-center gap-2 text-body">
           <Icon name="artifact" size={13} className="text-muted shrink-0" />
-          <OutLink href={a.url}>{a.name}</OutLink>
+          <ArtifactLink artifact={a} />
         </li>
       ))}
     </ul>
@@ -159,7 +168,7 @@ function Reviews({ run }: { run: Run }) {
     <Part title="reviews">
       <ul className="grid grid-cols-1 gap-2.5">
         {reviews.map((review) => {
-          const { repo, number } = review;
+          const { repository: repo, number } = review;
           const note = notes.find((n) => isSame(n, review));
           const summary = textOf(note?.summary);
           const verdict = VERDICT[review.verdict as ReviewVerdict] ?? {
@@ -222,10 +231,10 @@ function RunBody({ run, ticket, isLatest }: { run: Run; ticket: Ticket; isLatest
   const pulls = pullsIn(result?.pull_requests).map(
     (p): Pull => (isLatest && ticket.pull_requests?.find((t) => isSame(t, p))) || p,
   );
-  const artifacts = itemsOf(result?.artifacts).map((a) => ({
-    name: textOf(a.name) ?? 'unnamed',
-    url: textOf(a.url) ?? '',
-  }));
+  const artifacts = itemsOf(result?.artifacts).flatMap((a) => {
+    const id = textOf(a.id);
+    return id ? [{ id, name: textOf(a.name) ?? 'unnamed' }] : [];
+  });
   const risk: unknown = result?.risk;
   const level = isItem(risk) ? textOf(risk.level) : undefined;
   return (

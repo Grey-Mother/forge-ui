@@ -302,9 +302,9 @@ describe('moving a ticket', () => {
         station: 'review',
         status: 'waiting',
         pull_requests: [
-          { repo: 'example/api', number: 7, url: 'u', merged: '2026-12-08T10:15:00.000Z' },
+          { repository: 'example/api', number: 7, url: 'u', merged: '2026-12-08T10:15:00.000Z' },
           {
-            repo: 'example/web',
+            repository: 'example/web',
             number: 9,
             url: 'u',
             merge_error: 'Pull Request is not mergeable',

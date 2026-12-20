@@ -434,9 +434,9 @@ describe('dragging by keyboard', () => {
     reply = {
       ...TICKETS[3]!,
       pull_requests: [
-        { repo: 'example/api', number: 7, url: 'https://github.com/example/api/pull/7' },
+        { repository: 'example/api', number: 7, url: 'https://github.com/example/api/pull/7' },
         {
-          repo: 'example/web',
+          repository: 'example/web',
           number: 9,
           url: 'https://github.com/example/web/pull/9',
           merge_error: 'Pull Request is not mergeable',

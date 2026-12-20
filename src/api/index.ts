@@ -252,20 +252,15 @@ export function listArtifacts({ type, sort = '-created', page = 1 }: ArtifactQue
     limit: String(ARTIFACT_PAGE_SIZE),
   });
   if (type) query.set('type', type);
-  return request<Types.Page<Types.Artifact>>(`/v1/artifacts?${query}`);
+  return request<Types.Page<Types.ArtifactSummary>>(`/v1/artifacts?${query}`);
 }
 
-/**
- * Saves a reference. A url forge already has is not saved again: forge answers with the artifact
- * it has, unchanged, and `existed` is true.
- */
-export async function createArtifact(artifact: Types.CreateArtifact) {
-  const { status, body } = await send<Types.Artifact>('/v1/artifacts', {
-    method: 'POST',
-    body: JSON.stringify(artifact),
-  });
-  return { artifact: body, existed: status === 200 };
-}
+/** One artifact with its content, which lists and tickets leave out. */
+export const getArtifact = (id: string) =>
+  request<Types.Artifact>(`/v1/artifacts/${encodeURIComponent(id)}`);
+
+export const createArtifact = (artifact: Types.CreateArtifact) =>
+  request<Types.Artifact>('/v1/artifacts', { method: 'POST', body: JSON.stringify(artifact) });
 
 export const deleteArtifact = (id: string) =>
   request<void>(`/v1/artifacts/${encodeURIComponent(id)}`, { method: 'DELETE' });

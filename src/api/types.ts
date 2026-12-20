@@ -49,7 +49,8 @@ export interface DecideGate {
 
 /** A pull request of the ticket's latest succeeded build run. */
 export interface PullRequest {
-  repo: string;
+  /** owner/name, lower-cased */
+  repository: string;
   number: number;
   url: string;
   /** When forge saw it merged; left out until then. */
@@ -91,9 +92,9 @@ export type ReviewVerdict = 'approve' | 'request_changes' | 'comment';
  * may all of it on a run from before forge 1.1.
  */
 export interface RunResult {
-  artifacts?: Pick<Artifact, 'id' | 'type' | 'name' | 'url'>[];
-  pull_requests?: Pick<PullRequest, 'repo' | 'number' | 'url'>[];
-  reviews?: { repo: string; number: number; verdict: ReviewVerdict }[];
+  artifacts?: Pick<Artifact, 'id' | 'type' | 'name'>[];
+  pull_requests?: Pick<PullRequest, 'repository' | 'number' | 'url'>[];
+  reviews?: { repository: string; number: number; verdict: ReviewVerdict }[];
   risk?: Risk;
   [field: string]: unknown;
 }
@@ -154,7 +155,7 @@ export interface Ticket extends TicketSummary {
   /** Every gate it came to, the oldest first; left out by a forge up to 1.3.0. */
   gates?: Gate[];
   /** The artifacts the ticket's runs produced, its plans among them. */
-  artifacts?: Artifact[];
+  artifacts?: ArtifactSummary[];
 }
 
 /** The body of POST /v1/tickets. */
@@ -196,21 +197,25 @@ export type ArtifactType = (typeof ARTIFACT_TYPES)[number];
 export const ARTIFACT_SORTS = ['-created', 'created', '-modified', 'modified'] as const;
 export type ArtifactSort = (typeof ARTIFACT_SORTS)[number];
 
-/** A reference to a resource. Forge stores the reference, never the content. */
-export interface Artifact {
+/** An artifact as lists and tickets show it: without its content, which can be large. */
+export interface ArtifactSummary {
   id: string;
   type: ArtifactType;
   name: string;
-  /** Unique, and compared as sent. */
-  url: string;
   /** Who created it */
   user_id: string;
   created: string;
   modified: string;
 }
 
+/** GET /v1/artifacts/{id}: what a run made or uses, such as a plan's Markdown. */
+export interface Artifact extends ArtifactSummary {
+  /** The whole artifact; a link's content is its link. */
+  content: string;
+}
+
 /** The body of POST /v1/artifacts. */
-export type CreateArtifact = Pick<Artifact, 'type' | 'name' | 'url'>;
+export type CreateArtifact = Pick<Artifact, 'type' | 'name' | 'content'>;
 
 export interface Page<T> {
   metadata: { limit: number; page: number; total: number };

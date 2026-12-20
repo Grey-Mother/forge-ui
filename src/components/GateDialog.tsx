@@ -2,12 +2,13 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useDecideGate } from '../api/queries';
 import { GATE_DECISIONS } from '../api/types';
-import type { Artifact, GateDecision, GateKind, TicketSummary } from '../api/types';
+import type { ArtifactSummary, GateDecision, GateKind, TicketSummary } from '../api/types';
 import { moveOutcome, plainReason } from '../lib/board';
 import { ago, cx } from '../lib/format';
 import { nudge } from '../lib/nudge';
 import { GATE_LABEL } from '../lib/pipeline';
 import { toast } from '../lib/toast';
+import { ArtifactLink } from './ArtifactLink';
 import { Dialog } from './Dialog';
 import { Field, invalidIf, useProblems } from './Field';
 import { Icon, PrChip, StatusBadge } from './ui';
@@ -49,7 +50,7 @@ const CHOICES: Record<GateKind, Record<GateDecision, Choice>> = {
 };
 
 type Decided = Pick<TicketSummary, 'id' | 'key' | 'title' | 'gate' | 'pull_requests'> & {
-  artifacts?: Artifact[];
+  artifacts?: ArtifactSummary[];
 };
 
 /** What the person reads before deciding: the plan, or the pull requests. */
@@ -76,15 +77,7 @@ function UnderReview({ ticket, kind }: { ticket: Decided; kind: GateKind }) {
     <ul className="grid gap-1">
       {plans.map((p) => (
         <li key={p.id}>
-          <a
-            href={p.url}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 hover:underline"
-          >
-            {p.name}
-            <Icon name="arrow" size={12} />
-          </a>
+          <ArtifactLink artifact={p} />
         </li>
       ))}
     </ul>

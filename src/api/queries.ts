@@ -322,6 +322,10 @@ export const useArtifacts = (query: api.ArtifactQuery) =>
     placeholderData: keepPreviousData,
   });
 
+/** One artifact with its content. Forge never changes one behind the UI's back but by an edit. */
+export const useArtifact = (id: string) =>
+  useQuery({ queryKey: ['artifact', id], queryFn: () => api.getArtifact(id), staleTime: 60_000 });
+
 export function useCreateArtifact() {
   const qc = useQueryClient();
   return useMutation({
