@@ -5,13 +5,14 @@ import {
   useIsMutating,
   type QueryClient,
   useMutation,
+  useQueries,
   useQuery,
 } from '@tanstack/react-query';
 import { moveOutcome, plainReason } from '../lib/board';
 import type { ColumnId, TicketAction } from '../lib/board';
 import { toast } from '../lib/toast';
 import * as api from './index';
-import type { DecideGate, Ticket, TicketSummary, UpdateTicket } from './types';
+import type { DecideGate, Run, StationRecord, Ticket, TicketSummary, UpdateTicket } from './types';
 
 // The orchestrator moves tickets on its own, so the board asks again every few seconds.
 const POLL_MS = 5000;
@@ -74,6 +75,45 @@ export function useTicket(id: string) {
     queryFn: () => api.getTicket(id),
     ...refetching,
   }).data;
+}
+
+/** What forge has on one run. `missing` when it serves no such run, as a forge up to 1.3.0. */
+export interface RunRead {
+  run?: Run;
+  missing: boolean;
+  error?: Error;
+}
+
+const isMissing = (error: Error | null): boolean =>
+  error instanceof api.ApiError && error.status === 404;
+
+/**
+ * Each of the ticket's runs in full, by its id. A run is read again only when the ticket, which is
+ * polled, shows that its status or its cost changed, or when the last read of it failed.
+ */
+// ponytail: one request per run, for its times; drop it once forge puts them on the station record.
+export function useRuns(ticketId: string, runs: StationRecord[]): Map<string, RunRead> {
+  const qc = useQueryClient();
+  const reads = useQueries({
+    queries: runs.map(({ id, status, cost_usd }) => ({
+      queryKey: ['run', ticketId, id, status, cost_usd],
+      queryFn: () => api.getRun(ticketId, id),
+      staleTime: Infinity,
+      // NOTE: what was read of the run before it changed stays up until the new read is in.
+      placeholderData: () =>
+        qc.getQueriesData<Run>({ queryKey: ['run', ticketId, id] }).findLast(([, run]) => run)?.[1],
+      refetchInterval: ({ state: { error } }: { state: { error: Error | null } }) =>
+        error && !isMissing(error) ? POLL_MS : NO_POLL,
+      retry: (failures: number, error: Error) => !isMissing(error) && failures < 1,
+    })),
+  });
+
+  return new Map(
+    reads.map(({ data, error }, i) => [
+      runs[i]!.id,
+      { run: data, missing: isMissing(error), error: error ?? undefined },
+    ]),
+  );
 }
 
 export const useHealth = () =>
@@ -244,13 +284,22 @@ export function useTicketAction() {
   });
 }
 
-/** Decides a ticket's open gate. The dialog shows forge's refusal itself, so there is no toast. */
+/** `ticketId` when the caller wants the ticket read once it is decided. */
+type GateDecided = { ticketId?: string; gateId: string; body: DecideGate };
+
+/**
+ * Decides a ticket's open gate, and answers the ticket as it is then, when asked for and when it
+ * can be read. The dialog shows forge's refusal itself, so there is no toast.
+ */
 export function useDecideGate() {
   const qc = useQueryClient();
   return useMutation({
     mutationKey: TICKET_MUTATION,
-    mutationFn: ({ gateId, body }: { gateId: string; body: DecideGate }) =>
-      api.decideGate(gateId, body),
+    mutationFn: async ({ ticketId, gateId, body }: GateDecided): Promise<Ticket | undefined> => {
+      await api.decideGate(gateId, body);
+
+      return ticketId ? readDecided(ticketId) : undefined;
+    },
     onSettled: () => refreshAfterLast(qc),
   });
 }
@@ -272,6 +321,10 @@ export const useArtifacts = (query: api.ArtifactQuery) =>
     queryFn: () => api.listArtifacts(query),
     placeholderData: keepPreviousData,
   });
+
+/** One artifact with its content. Forge never changes one behind the UI's back but by an edit. */
+export const useArtifact = (id: string) =>
+  useQuery({ queryKey: ['artifact', id], queryFn: () => api.getArtifact(id), staleTime: 60_000 });
 
 export function useCreateArtifact() {
   const qc = useQueryClient();

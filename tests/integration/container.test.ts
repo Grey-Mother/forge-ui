@@ -4,6 +4,9 @@ import { expect, it } from 'vitest';
 
 const UI: string = import.meta.env.UI_URL ?? 'http://localhost:8090';
 
+// As scripts/dependencies/docker-compose.yaml gives it.
+const COMPANY: string = import.meta.env.COMPANY_NAME ?? 'devstack';
+
 const headers = () => ({
   'Content-Type': 'application/json',
   'X-Request-Id': crypto.randomUUID(),
@@ -34,6 +37,11 @@ it.each(['/', '/tickets/some-id', '/artifacts?type=design'])(
     expect(await response.text()).toContain('<div id="root">');
   },
 );
+
+it('writes the company into the page', async () => {
+  const html = await (await fetch(`${UI}/tickets/some-id`)).text();
+  expect(html).toContain(`<meta name="company" content="${COMPANY}"`);
+});
 
 it('serves the built assets, cached forever', async () => {
   const html = await (await fetch(UI)).text();

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Ticket } from '../api/types';
+import type { Run, Ticket } from '../api/types';
 import { toUpdateTicket } from '../components/EditTicketDialog';
 import { setPref } from '../lib/prefs';
 import { ToastProbe, toastText, writes } from '../test/helpers';
@@ -24,12 +24,11 @@ const TICKET: Ticket = {
   tags: ['api'],
   priority: 'high',
   dod: ['one', 'two', 'three', 'four', 'five', 'six'],
-  pipeline_id: 'p1',
+  pipeline: { id: 'p1', config: '9f2c1e7ab04d5c63', version: 1 },
   user_id: 'maya',
   station: 'build',
   rank: 0,
   auto_approve: false,
-  config_version: 1,
   created: '2026-12-08T10:15:00.000Z',
   modified: '2026-12-08T10:15:00.000Z',
   stations: [
@@ -39,7 +38,10 @@ const TICKET: Ticket = {
   ],
 };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 /**
  * Forge answers every write with `refusal` when there is one, and with the ticket otherwise.
@@ -50,10 +52,16 @@ function renderTicket(
   {
     refusal,
     after,
+    runs = {},
     entry = '/tickets/t1',
   }: {
     refusal?: { status: number; description: string };
     after?: Partial<Ticket>;
+    /**
+     * What forge has on a run, by its id, or the status it fails with. Any other run is a 404, as
+     * from a forge up to 1.3.0.
+     */
+    runs?: Record<string, Partial<Run> | number>;
     entry?: string;
   } = {},
 ) {
@@ -61,7 +69,27 @@ function renderTicket(
   let written = false;
   vi.stubGlobal(
     'fetch',
-    vi.fn((_url: string, init?: RequestInit) => {
+    vi.fn((url: string, init?: RequestInit) => {
+      const artifactId = /\/v1\/artifacts\/([^/]+)$/.exec(url)?.[1];
+      if (artifactId)
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ...ticket.artifacts?.find((a) => a.id === artifactId),
+              content: '# The plan\n\nAdd a **limit** per key.',
+            }),
+          ),
+        );
+      const runId = /\/runs\/([^/]+)$/.exec(url)?.[1];
+      if (runId) {
+        const has = runs[runId] ?? 404;
+        const run = { ...ticket.stations.find((r) => r.id === runId), created: TICKET.created };
+        return Promise.resolve(
+          typeof has === 'number'
+            ? new Response(JSON.stringify({ description: 'No such route' }), { status: has })
+            : new Response(JSON.stringify({ ...run, ...has })),
+        );
+      }
       if (init?.method && refusal)
         return Promise.resolve(
           new Response(JSON.stringify({ description: refusal.description }), {
@@ -90,29 +118,162 @@ function renderTicket(
   return qc;
 }
 
-it("shows the current station's runs, and another station's when it is picked", async () => {
-  const user = userEvent.setup();
-  renderTicket();
-  const pipeline = within(await screen.findByRole('region', { name: 'Pipeline' }));
-  expect(pipeline.getByRole('button', { name: /Build/, pressed: true })).toHaveTextContent('try 2');
-  expect(pipeline.getByText('run-build-1')).toBeInTheDocument();
-  expect(pipeline.getByText('run-build-2')).toBeInTheDocument();
-  expect(pipeline.queryByText('run-plan-1')).not.toBeInTheDocument();
-  expect(pipeline.getAllByText(/needs a person/).length).toBeGreaterThan(0);
+describe('the pipeline', () => {
+  const pipelineOf = async () => within(await screen.findByRole('region', { name: 'Pipeline' }));
+  const RUNS: Record<string, Partial<Run>> = {
+    'run-build-1': {
+      error: 'The run timed out',
+      started: '2026-12-08T10:00:00.000Z',
+      finished: '2026-12-08T10:14:00.000Z',
+    },
+    'run-build-2': {
+      summary: 'Could not finish the limiter.',
+      usage: { model: 'claude-sonnet-5-5', input_tokens: 412_000 },
+      result: {
+        pull_requests: [{ repository: 'example/api', number: 12, url: 'javascript:alert(1)' }],
+        reviews: [{ repository: 'example/api', number: 12, verdict: 'request_changes' }],
+        details: [null, { repo: 'Example/API', number: 12, summary: 'No test for the 429.' }],
+      },
+    },
+  };
+  const COSTS: Partial<Ticket> = {
+    cost_usd: 5.26,
+    stations: TICKET.stations.map((r, i) => ({ ...r, cost_usd: [0.62, 1.94, 2.7][i] })),
+  };
 
-  await user.click(pipeline.getByRole('button', { name: /Plan/ }));
-  expect(pipeline.getByText('run-plan-1')).toBeInTheDocument();
-  expect(pipeline.queryByText('run-build-1')).not.toBeInTheDocument();
+  it('shows a pass per try, why it went back, and opens a run on a click', async () => {
+    const user = userEvent.setup();
+    renderTicket(COSTS, { runs: RUNS });
+    const pipeline = await pipelineOf();
+    expect(pipeline.getByText('Pass 2')).toBeInTheDocument();
+    expect(await pipeline.findByText(/Failed, tried again: The run timed out/)).toBeInTheDocument();
 
-  await user.click(pipeline.getByRole('button', { name: /Intake/ }));
-  expect(pipeline.getByText(/no agent runs here/)).toBeInTheDocument();
-});
+    // The latest run is open until another one is picked.
+    const latest = within(pipeline.getByRole('region', { name: 'Build #2' }));
+    expect(await latest.findByText('Could not finish the limiter.')).toBeInTheDocument();
+    expect(latest.getByText('claude-sonnet-5-5')).toBeInTheDocument();
+    expect(latest.getByText('412,000')).toBeInTheDocument();
+    expect(latest.getByText('asks for changes')).toBeInTheDocument();
+    expect(latest.getByText('No test for the 429.')).toBeInTheDocument();
+    // An agent's url that is not http(s) is no link.
+    for (const link of latest.queryAllByRole('link'))
+      expect(link).toHaveAttribute('href', expect.stringMatching(/^https:/));
 
-it('opens at the station a link names', async () => {
-  renderTicket({}, { entry: '/tickets/t1?station=plan' });
-  const pipeline = within(await screen.findByRole('region', { name: 'Pipeline' }));
-  expect(pipeline.getByRole('button', { name: /Plan/, pressed: true })).toBeInTheDocument();
-  expect(pipeline.getByText('run-plan-1')).toBeInTheDocument();
+    const first = pipeline.getByRole('button', { name: /Build #1/ });
+    expect(first).toHaveTextContent('14m · $1.94');
+    await user.click(first);
+    expect(first).toHaveAttribute('aria-pressed', 'true');
+    const failed = within(pipeline.getByRole('region', { name: 'Build #1' }));
+    expect(failed.getByText('The run timed out')).toBeInTheDocument();
+    expect(failed.getByText('run-build-1')).toBeInTheDocument();
+
+    await user.click(pipeline.getByRole('button', { name: /Intake/ }));
+    expect(pipeline.getByText(/no agent runs here/)).toBeInTheDocument();
+  });
+
+  it('adds up the cost of each station and of the ticket', async () => {
+    // NOTE: not what the stations add up to, so it shows where the total is read from.
+    renderTicket({ ...COSTS, cost_usd: 5.5 }, { runs: RUNS });
+    const costs = within((await pipelineOf()).getByRole('table', { name: 'cost by station' }));
+    expect(costs.getByRole('row', { name: 'Plan 1 $0.62' })).toBeInTheDocument();
+    expect(costs.getByRole('row', { name: 'Build 2 $4.64' })).toBeInTheDocument();
+    expect(costs.getByRole('row', { name: 'Review – –' })).toBeInTheDocument();
+    expect(costs.getByRole('row', { name: 'Total 3 $5.50' })).toBeInTheDocument();
+    expect(screen.getByText('cost so far').nextSibling).toHaveTextContent('$5.50');
+    expect(screen.queryByText(/without sending a cost/)).not.toBeInTheDocument();
+  });
+
+  it('says how many runs the total leaves out, and shows no $0 for a cost nobody sent', async () => {
+    renderTicket({ cost_usd: 0 });
+    const pipeline = await pipelineOf();
+    expect(pipeline.getByRole('row', { name: 'Total 3 –' })).toBeInTheDocument();
+    expect(pipeline.getByText(/^3 runs ended without sending a cost/)).toBeInTheDocument();
+    expect(screen.getByText('cost so far').nextSibling).toHaveTextContent('–');
+  });
+
+  it('follows a run at work, and shows how it ended once the ticket says so', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-08T10:07:00.000Z'), shouldAdvanceTime: true });
+    const started = '2026-12-08T10:00:00.000Z';
+    const [plan] = TICKET.stations;
+    const running = { id: 'b', name: 'build', status: 'running', attempt: 1 } as const;
+    const runs: Record<string, Partial<Run>> = { b: { started } };
+    const qc = renderTicket({ status: 'in_progress', stations: [plan!, running] }, { runs });
+    const pipeline = await pipelineOf();
+    expect(pipeline.getByText('Build: agent at work')).toBeInTheDocument();
+    const stop = pipeline.getByRole('button', { name: /^Build/ });
+    await waitFor(() => expect(stop).toHaveTextContent('Working · 7m'));
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(stop).toHaveTextContent('Working · 8m');
+
+    const ended = { status: 'failed', cost_usd: 1.5 } as const;
+    runs.b = { ...ended, started, finished: '2026-12-08T10:09:00.000Z', error: 'Out of turns' };
+    act(() => {
+      qc.setQueryData<Ticket>(
+        ['tickets', 't1'],
+        (now) => now && { ...now, status: 'failed', stations: [plan!, { ...running, ...ended }] },
+      );
+    });
+    expect(await pipeline.findByText('Out of turns')).toBeInTheDocument();
+    expect(stop).toHaveTextContent('9m · $1.50');
+  });
+
+  it('says a run is only queued until an agent picks it up', async () => {
+    const stations = [{ ...TICKET.stations[0]!, status: 'requested' as const }];
+    renderTicket({ status: 'in_progress', station: 'plan', stations });
+    expect((await pipelineOf()).getByText('Plan: waiting for an agent')).toBeInTheDocument();
+  });
+
+  it('reads a run again by itself after forge could not answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const runs: Record<string, Partial<Run> | number> = { 'run-build-2': 503 };
+    renderTicket({}, { runs });
+    const pipeline = await pipelineOf();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(pipeline.getByText(/Could not read this run/)).toBeInTheDocument();
+    runs['run-build-2'] = { summary: 'Back again.' };
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    expect(pipeline.getByText('Back again.')).toBeInTheDocument();
+  });
+
+  it.each([
+    { reviews: [{ repo: 'a/b', number: 1, verdict: 'approved' }] },
+    { reviews: [null, 'x', { verdict: 'approve' }], artifacts: 'none' },
+    { pull_requests: { a: 1 }, artifacts: [null, { name: { a: 1 } }] },
+    { risk: { level: 'R1', reason: { a: 1 } } },
+    { risk: 'R1', reviews: 'none' },
+  ])('still opens with a result forge never checked: %j', async (result) => {
+    renderTicket(
+      {},
+      { runs: { 'run-build-2': { summary: 'Done.', result: result as unknown as Run['result'] } } },
+    );
+    expect(await (await pipelineOf()).findByText('Done.')).toBeInTheDocument();
+    expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
+  });
+
+  it('claims no approval for a gate that an older forge does not tell of', async () => {
+    renderTicket();
+    expect(
+      (await pipelineOf()).getByRole('img', { name: /^Plan approval: passed or not needed/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('says so, and invents no cost, when forge serves neither runs nor costs', async () => {
+    renderTicket();
+    const pipeline = await pipelineOf();
+    expect(await pipeline.findByText(/Forge has no details for this run/)).toBeInTheDocument();
+    expect(pipeline.getByText(/does not serve costs yet/)).toBeInTheDocument();
+    expect(pipeline.queryByText(/\$/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['?station=plan', 'Plan'],
+    ['?station=build', 'Build #2'],
+    ['?run=run-build-1', 'Build #1'],
+    ['?run=gone', 'Build #2'],
+  ])('opens at what a link names: %s', async (query, name) => {
+    renderTicket({}, { entry: `/tickets/t1${query}` });
+    expect((await pipelineOf()).getByRole('region', { name })).toBeInTheDocument();
+  });
 });
 
 it('decides the open gate: changes need a comment, which goes to forge', async () => {
@@ -141,6 +302,113 @@ it('decides the open gate: changes need a comment, which goes to forge', async (
         body: { status: 'changes_requested', comment: 'Add a test' },
       },
     ]),
+  );
+});
+
+it('shows who decided a gate, when, why and what came of it, on a click', async () => {
+  const user = userEvent.setup();
+  renderTicket({
+    station: 'build',
+    status: 'in_progress',
+    stations: [
+      { id: 'p', name: 'plan', status: 'succeeded', attempt: 1 },
+      { id: 'b', name: 'build', status: 'succeeded', attempt: 1 },
+      { id: 'r', name: 'review', status: 'succeeded', attempt: 1 },
+      { id: 'b2', name: 'build', status: 'running', attempt: 2 },
+    ],
+    gates: [
+      {
+        id: 'g1',
+        kind: 'plan_approval',
+        status: 'approved',
+        created: '2026-12-08T10:15:00.000Z',
+        decided: '2026-12-08T10:50:00.000Z',
+        decided_by: 'dana',
+      },
+      {
+        id: 'g2',
+        kind: 'code_review',
+        status: 'changes_requested',
+        created: '2026-12-08T12:00:00.000Z',
+        decided: '2026-12-08T13:10:00.000Z',
+        decided_by: 'jonas',
+        comment: 'Add a **test**',
+      },
+    ],
+  });
+  await user.click(await screen.findByRole('button', { name: /^Plan approval: approved by dana/ }));
+  const plan = screen.getByRole('region', { name: 'Plan approval' });
+  expect(plan).toHaveTextContent('dana approved');
+  expect(plan).toHaveTextContent('Waited 35m for a decision.');
+
+  await user.click(
+    screen.getByRole('button', { name: /^Code review: changes requested by jonas/ }),
+  );
+  const review = screen.getByRole('region', { name: 'Code review' });
+  expect(review).toHaveTextContent('jonas asked for changes');
+  expect(within(review).getByText('test').tagName).toBe('STRONG');
+  expect(review).toHaveTextContent('Went back to Build.');
+});
+
+it('keeps the decision open with why forge refused it, when someone else was first', async () => {
+  const user = userEvent.setup();
+  setPref('me', 'maya');
+  const gate = { id: 'g1', kind: 'plan_approval', created: TICKET.created } as const;
+  const qc = renderTicket(
+    { station: 'plan', gate },
+    { refusal: { status: 409, description: "Gate 'g1' is already approved" } },
+  );
+  await user.click(await screen.findByRole('button', { name: 'Decide' }));
+  const dialog = within(screen.getByRole('dialog'));
+  await user.type(dialog.getByRole('textbox'), 'Looks right');
+  // The poll shows the ticket past its gate while the dialog is still open.
+  act(() => {
+    qc.setQueryData<Ticket>(['tickets', 't1'], (now) => now && { ...now, gate: undefined });
+  });
+  await user.click(dialog.getByRole('button', { name: 'Approve plan' }));
+  expect(await dialog.findByRole('alert')).toHaveTextContent('already approved');
+  expect(dialog.getByRole('textbox')).toHaveValue('Looks right');
+});
+
+it('lists what the runs of the ticket made, and shows one when clicked', async () => {
+  const user = userEvent.setup();
+  const at = TICKET.created;
+  const plan = {
+    id: 'a1',
+    type: 'plan' as const,
+    name: 'The plan',
+    user_id: '*',
+    created: at,
+    modified: at,
+  };
+  renderTicket({ artifacts: [plan] });
+  const made = within(await screen.findByRole('region', { name: 'Artifacts' }));
+  await user.click(made.getByRole('button', { name: 'The plan' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'The plan' }));
+  expect(await dialog.findByText('limit')).toBeInTheDocument();
+});
+
+it('says so when an approved review could not be merged', async () => {
+  const user = userEvent.setup();
+  setPref('me', 'maya');
+  const gate = { id: 'g1', kind: 'code_review', created: '2026-12-08T10:15:00.000Z' } as const;
+  renderTicket(
+    { station: 'review', gate },
+    {
+      after: {
+        gate: { ...gate, id: 'g2' },
+        pull_requests: [
+          { repository: 'example/api', number: 4, url: '', merge_error: 'ci is failing' },
+        ],
+      },
+    },
+  );
+  await user.click(await screen.findByRole('button', { name: 'Decide' }));
+  const dialog = within(screen.getByRole('dialog'));
+  await user.click(dialog.getByRole('radio', { name: /Approve/ }));
+  await user.click(dialog.getByRole('button', { name: /Approve/ }));
+  await waitFor(() =>
+    expect(toastText()).toBe('GM-007 was approved, but its merge failed: ci is failing'),
   );
 });
 
@@ -178,7 +446,7 @@ it.each([
 it('shows no plan approval as passed on an R0 ticket that was planned', async () => {
   renderTicket({ risk: { level: 'R0' } });
 
-  expect(await screen.findByRole('img', { name: 'Plan approval: skipped' })).toBeInTheDocument();
+  expect(await screen.findByRole('img', { name: 'Plan approval: not needed' })).toBeInTheDocument();
 });
 
 it('asks twice before deleting', async () => {
@@ -376,13 +644,13 @@ describe('the ••• menu', () => {
     renderTicket({
       pull_requests: [
         {
-          repo: 'example/api',
+          repository: 'example/api',
           number: 7,
           url: 'https://github.com/example/api/pull/7',
           merged: '2026-12-08T10:15:00.000Z',
         },
         {
-          repo: 'example/web',
+          repository: 'example/web',
           number: 9,
           url: 'javascript:alert(1)',
           merge_error: 'Pull Request is not mergeable',
@@ -399,6 +667,25 @@ describe('the ••• menu', () => {
     expect(pulls.getByText('example/web#9')).toBeInTheDocument();
     expect(pulls.queryByRole('link', { name: 'example/web#9' })).not.toBeInTheDocument();
     expect(pulls.getByText('merge failed: Pull Request is not mergeable')).toBeInTheDocument();
+  });
+
+  it('says at the gate why the merge failed, and what to do', async () => {
+    renderTicket({
+      station: 'review',
+      status: 'waiting',
+      gate: { id: 'g1', kind: 'code_review', created: '2026-12-08T10:15:00.000Z' },
+      pull_requests: [
+        {
+          repository: 'a/b',
+          number: 9,
+          url: 'https://github.com/a/b/pull/9',
+          merge_error: 'CI failed',
+        },
+      ],
+    });
+    expect(
+      await screen.findByText('The merge failed: CI failed. Fix it on GitHub, then approve again.'),
+    ).toBeInTheDocument();
   });
 
   it("shows forge's refusal in the edit dialog and keeps it open", async () => {

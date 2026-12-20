@@ -1,32 +1,26 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
-import { STATIONS } from '../api/types';
-import type { PullRequest, Station, Ticket } from '../api/types';
+import type { Ticket } from '../api/types';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
 import { Dialog } from '../components/Dialog';
 import { EditTicketDialog } from '../components/EditTicketDialog';
 import { GateDialog, NeedsPerson } from '../components/GateDialog';
-import { Markdown } from '../components/Markdown';
-import { PipelineFlow } from '../components/PipelineFlow';
+import { FoldedMarkdown, Markdown } from '../components/Markdown';
+import { PipelineFlow, type Picked } from '../components/PipelineFlow';
+import { ArtifactList, PullList } from '../components/RunDetail';
 import { Avatar, PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
-import { openable } from '../lib/artifacts';
-import { columnName, isSettled, mergesOnMove, moveOf, type Move } from '../lib/board';
-import { ago, cx } from '../lib/format';
+import { columnName, isSettled, mergeErrorOf, mergesOnMove, moveOf, type Move } from '../lib/board';
+import { ago, cx, dateTime } from '../lib/format';
 import { toast } from '../lib/toast';
 
-const date = (iso: string) => new Date(iso).toLocaleString();
 const PANEL_TITLE = 'label border-line border-b px-4 py-2.5';
 const SUMMARY = 'label hover:text-ink cursor-pointer px-4 py-2.5 select-none';
 /** How many list items show before the rest folds away. */
 const FOLD = 4;
 
 // What forge does not serve yet, in a word each.
-const COMING = [
-  ['Linked artifacts', 'GM-020'],
-  ['Plan and review notes', 'run output'],
-  ['Plan comments', 'not planned'],
-] as const;
+const COMING = [['Plan comments', 'not planned']] as const;
 
 /** The first few items, and the rest behind a native disclosure. */
 function Folded<T>({ items, render }: { items: T[]; render: (item: T, i: number) => ReactNode }) {
@@ -47,31 +41,11 @@ function Folded<T>({ items, render }: { items: T[]; render: (item: T, i: number)
 }
 
 function Description({ text }: { text: string }) {
-  const long = text.length > 420 || text.split('\n').length > 8;
-  const [open, setOpen] = useState(false);
   return (
     <section aria-label="Description" className="panel">
       <h2 className={PANEL_TITLE}>description</h2>
       <div className="px-4 py-3.5">
-        <div
-          className={cx(
-            long &&
-              !open &&
-              'max-h-36 overflow-hidden [mask-image:linear-gradient(#000_60%,transparent)]',
-          )}
-        >
-          <Markdown>{text}</Markdown>
-        </div>
-        {long && (
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-            className="btn btn-sm mt-2.5"
-          >
-            {open ? 'Show less' : 'Show more'}
-          </button>
-        )}
+        <FoldedMarkdown text={text} />
       </div>
     </section>
   );
@@ -313,44 +287,29 @@ function Actions({ ticket }: { ticket: Ticket }) {
   );
 }
 
-/** A pull request by its repo and number, linked when its url can be opened. */
-function PullLink({ pull }: { pull: PullRequest }) {
-  const name: string = `${pull.repo}#${pull.number}`;
-  // NOTE: the url is agent output, so only an http(s) one becomes a link.
-  if (!openable(pull.url))
-    return <span className="font-mono text-caption [overflow-wrap:anywhere]">{name}</span>;
-
+/** What the ticket's runs made, its plans among them, and the pull requests of its latest build. */
+function Made({ ticket }: { ticket: Ticket }) {
+  const pulls = ticket.pull_requests ?? [];
+  const artifacts = ticket.artifacts ?? [];
   return (
-    <a
-      href={pull.url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="font-mono text-caption underline-offset-2 [overflow-wrap:anywhere] hover:underline"
-    >
-      {name}
-    </a>
-  );
-}
-
-/** The pull requests of the ticket's latest build, with how forge's merge of each went. */
-function PullRequests({ ticket }: { ticket: Ticket }) {
-  const pulls: PullRequest[] = ticket.pull_requests ?? [];
-  if (!pulls.length) return null;
-  return (
-    <section aria-label="Pull requests" className="panel">
-      <h2 className={PANEL_TITLE}>pull requests · {pulls.length}</h2>
-      <ul className="grid gap-1.5 px-4 py-3">
-        {pulls.map((pull) => (
-          <li key={pull.url} className="text-caption">
-            <PullLink pull={pull} />
-            {pull.merged && <span className="text-ok ml-2">merged</span>}
-            {pull.merge_error && (
-              <span className="text-bad ml-2">merge failed: {pull.merge_error}</span>
-            )}
-          </li>
-        ))}
-      </ul>
-    </section>
+    <>
+      {pulls.length > 0 && (
+        <section aria-label="Pull requests" className="panel">
+          <h2 className={PANEL_TITLE}>pull requests · {pulls.length}</h2>
+          <div className="px-4 py-3">
+            <PullList pulls={pulls} />
+          </div>
+        </section>
+      )}
+      {artifacts.length > 0 && (
+        <section aria-label="Artifacts" className="panel">
+          <h2 className={PANEL_TITLE}>artifacts · {artifacts.length}</h2>
+          <div className="px-4 py-3">
+            <ArtifactList artifacts={artifacts} />
+          </div>
+        </section>
+      )}
+    </>
   );
 }
 
@@ -401,16 +360,21 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 export function Component() {
   const { id = '' } = useParams();
   const ticket = useTicket(id);
-  // Follows the ticket as forge moves it, until a station is picked here or in a link (?station=).
+  // Follows the ticket as forge moves it, until a run or a station is picked here or in a link.
   const [params, setParams] = useSearchParams();
-  const picked = STATIONS.find((s) => s === params.get('station'));
-  const station: Station = picked ?? ticket.station;
-  const pick = (s: Station) => setParams({ station: s }, { replace: true });
-  const [deciding, setDeciding] = useState(false);
-  const decide = () => setDeciding(true);
+  const picked: Picked = {
+    gate: params.get('gate'),
+    run: params.get('run'),
+    station: params.get('station'),
+  };
+  const pick = (to: Record<string, string>) => setParams(to, { replace: true });
+  // NOTE: the ticket as it was when its gate was clicked; a poll must not swap the gate under you.
+  const [deciding, setDeciding] = useState<Ticket>();
+  const decide = () => setDeciding(ticket);
+  const mergeError = mergeErrorOf(ticket);
 
   return (
-    <div className="grid gap-4 px-6 pt-6 pb-10">
+    <div className="grid grid-cols-1 gap-4 px-6 pt-6 pb-10">
       <header className="grid gap-2.5">
         <nav aria-label="Breadcrumb" className="label">
           <Link to="/tickets" className="hover:text-ink">
@@ -439,7 +403,7 @@ export function Component() {
           {ticket.tags.map((tag) => (
             <Tag key={tag} name={tag} />
           ))}
-          <span className="label" title={`Created ${date(ticket.created)}`}>
+          <span className="label" title={`Created ${dateTime(ticket.created)}`}>
             changed <time dateTime={ticket.modified}>{ago(ticket.modified)}</time>
           </span>
           <Actions ticket={ticket} />
@@ -448,16 +412,17 @@ export function Component() {
 
       <PipelineFlow
         ticket={ticket}
-        selected={station}
-        onSelect={pick}
-        onDecide={decide}
+        picked={picked}
+        onPick={pick}
         footer={
           ticket.gate && (
             <div className="border-line bg-human/5 flex flex-wrap items-center gap-3 border-t px-5 py-2.5">
-              <p className="text-body mr-auto">
+              <p className="text-body mr-auto min-w-0 [overflow-wrap:anywhere]">
                 {ticket.gate.kind === 'plan_approval'
                   ? 'The plan is waiting for your approval.'
-                  : 'The code is waiting for your review.'}
+                  : mergeError
+                    ? `The merge failed: ${mergeError}. Fix it on GitHub, then approve again.`
+                    : 'The code is waiting for your review.'}
               </p>
               <button type="button" className="btn btn-pri" onClick={decide}>
                 Decide
@@ -466,12 +431,12 @@ export function Component() {
           )
         }
       />
-      {deciding && <GateDialog ticket={ticket} onClose={() => setDeciding(false)} />}
+      {deciding && <GateDialog ticket={deciding} onClose={() => setDeciding(undefined)} />}
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
         <Description text={ticket.description} />
 
-        <div className="grid gap-4">
+        <div className="grid grid-cols-1 gap-4">
           <section aria-label="Done when" className="panel">
             <h2 className={PANEL_TITLE}>done when · {ticket.dod.length}</h2>
             <div className="px-4 py-3 text-body">
@@ -487,7 +452,7 @@ export function Component() {
             </div>
           </section>
 
-          <PullRequests ticket={ticket} />
+          <Made ticket={ticket} />
 
           <Repositories ticket={ticket} />
 
@@ -497,12 +462,12 @@ export function Component() {
               <Fact label="type">{ticket.type}</Fact>
               <Fact label="origin">{ticket.origin}</Fact>
               {ticket.risk?.reason && <Fact label="risk">{ticket.risk.reason}</Fact>}
-              <Fact label="created">{date(ticket.created)}</Fact>
-              <Fact label="changed">{date(ticket.modified)}</Fact>
+              <Fact label="created">{dateTime(ticket.created)}</Fact>
+              <Fact label="changed">{dateTime(ticket.modified)}</Fact>
               <Fact label="auto approve">{ticket.auto_approve ? 'yes' : 'no'}</Fact>
-              <Fact label="config">{ticket.config_version ?? 'not pinned'}</Fact>
+              <Fact label="config">{ticket.pipeline.config.slice(0, 12)}</Fact>
               <Fact label="id">{ticket.id}</Fact>
-              <Fact label="pipeline">{ticket.pipeline_id}</Fact>
+              <Fact label="pipeline">{ticket.pipeline.id}</Fact>
             </dl>
           </details>
 

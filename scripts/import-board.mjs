@@ -74,7 +74,7 @@ export function dodOf(ticket) {
 
 const pullRequest = (url) => {
   const m = url?.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/);
-  return m && { repo: m[1], number: Number(m[2]), url };
+  return m && { repository: m[1], number: Number(m[2]), url };
 };
 
 /**
@@ -126,7 +126,7 @@ export function mapTicket(ticket, { number, now, pipeline, prefix = 'GM', uuid =
       'succeeded',
       {
         title: ticket.title,
-        repos: repositories.map((repo) => ({ repo, access: 'write', base: null, changes: '' })),
+        repositories,
         plan_md: ticket.plan,
       },
       ticket.planAt ?? modified,
@@ -151,7 +151,7 @@ export function mapTicket(ticket, { number, now, pipeline, prefix = 'GM', uuid =
             id: uuid(),
             ticket_id: id,
             run_id: build.id,
-            repo: pr.repo.toLowerCase(),
+            repo: pr.repository.toLowerCase(),
             number: pr.number,
             url: pr.url,
             merged: ticket.col === 'done' ? modified : null,
@@ -253,7 +253,8 @@ export function mapDesign(design, { now, uuid = randomUUID }) {
     id: uuid(),
     type: 'design',
     name: (design.name?.trim() || url).slice(0, 300),
-    url,
+    // A link's content is its link.
+    content: url,
     user_id: (design.by ?? design.who ?? '').trim().toLowerCase() || 'import',
     created,
     modified: created,
@@ -326,8 +327,11 @@ export function toSql(mapped, artifacts = []) {
     // Runs and gates go with their ticket (ON DELETE CASCADE).
     `DELETE FROM tickets WHERE origin = 'import' AND key = ANY(${literal(replaced)});`,
     ...mapped.flatMap(ticketSql),
-    // Artifacts have no origin to delete by, so a re-run relies on the unique url.
-    ...artifacts.map((a) => insert('artifacts', a, ' ON CONFLICT (url) DO NOTHING')),
+    // Artifacts have no origin to delete by, so a re-run skips a design forge already has.
+    ...artifacts.map(
+      (a) =>
+        `INSERT INTO artifacts (${Object.keys(a).join(', ')}) SELECT ${Object.entries(a).map(value).join(', ')} WHERE NOT EXISTS (SELECT 1 FROM artifacts WHERE type = ${literal(a.type)} AND content = ${literal(a.content)});`,
+    ),
     // New tickets continue after the highest key, imported or not; the sequence never goes back.
     `SELECT setval('tickets_key_seq', GREATEST(${max}, (SELECT COALESCE(MAX(substring(key from '[0-9]+$')::int), 0) FROM tickets), (SELECT last_value FROM tickets_key_seq), 1));`,
     'COMMIT;',

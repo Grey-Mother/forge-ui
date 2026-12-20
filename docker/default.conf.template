@@ -1,4 +1,4 @@
-# nginx fills in ${FORGE_API_URL} from the environment when the container starts.
+# nginx fills in ${FORGE_API_URL} and ${COMPANY_NAME} from the environment when the container starts.
 server {
   listen 8080;
   root /usr/share/nginx/html;
@@ -11,6 +11,9 @@ server {
     default_type text/plain;
     return 200 "ok\n";
   }
+
+  # Whose forge this is, shown on the logo.
+  sub_filter '<meta name="company" content=""' '<meta name="company" content="${COMPANY_NAME}"';
 
   # The app shell must never be cached; hashed assets can be cached forever.
   location = /index.html { add_header Cache-Control "no-store"; }

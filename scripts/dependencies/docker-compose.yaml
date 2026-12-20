@@ -84,6 +84,7 @@ services:
       - '${UI_PORT:-8090}:8080'
     environment:
       FORGE_API_URL: http://forge:3000
+      COMPANY_NAME: ${COMPANY_NAME:-devstack}
     read_only: true
     tmpfs: ['/tmp:mode=1777', '/etc/nginx/conf.d:mode=1777']
     cap_drop: [ALL]

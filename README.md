@@ -13,9 +13,9 @@ The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API 
   - By keyboard: Space picks a card up, the arrows move it, Space drops it. Or use "Move to…" in the ticket's `•••` menu.
   - The switch on the right (`V`) shows the same tickets as a pipeline: one row each, by station (`intake → plan → build → review → deploy`).
   - Show all, active, waiting for a person or created by you, filter by any number of creators, tags, priorities and risks (`F`), and search (`/`). Both views share the filter, and it is in the URL, so a link or Back keeps it. `N` opens a new ticket.
-- **Tickets**: a filterable list, and a page per ticket with its description, done criteria, pull requests, repositories, risk and runs. Its `•••` menu edits it (lowering the risk needs a reason), moves it, cancels it behind a confirm, or deletes it. A done or cancelled ticket can only be reordered and deleted.
+- **Tickets**: a filterable list, and a page per ticket with its description, done criteria, pull requests, artifacts, repositories and risk. Its pipeline shows every run with its time and cost, a row per pass: a failed run that is tried again, or changes a person asks for, starts a new pass. Click a run for its result, usage and error, and a gate between two stations for who decided it, when and why. Costs add up per station and for the ticket. Run details, costs and decided gates need a forge newer than 1.3.0; with an older one the page says so. Artifacts and pull requests are read as forge sends them since GM-047 (`content`, `repository`). Its `•••` menu edits it (lowering the risk needs a reason), moves it, cancels it behind a confirm, or deletes it. A done or cancelled ticket can only be reordered and deleted.
 - **New ticket**: needs no repository and no name; the plan picks the repositories, and forge shows them on the ticket. "Start now" submits to forge, which starts the real pipeline at once. "Save to backlog" keeps it at intake until someone moves it to Plan.
-- **Artifacts**: references to plans, designs, data sets and links, from forge's `/v1/artifacts`. Filter by type, sort, add and delete. Designs are the artifacts of type `design`.
+- **Artifacts**: plans, designs, data sets and links, from forge's `/v1/artifacts`. Filter by type, sort, add (with its content: Markdown, or a link's address) and delete. Click one, here or on a ticket or run, to read it: lists leave the content out, so the UI fetches it then. Designs are the artifacts of type `design`.
 - **Agents**: forge serves nothing for these yet. The page names what forge has to add.
 - **Settings**: who you are (`X-User-Id`), the theme, and forge's health.
 
@@ -56,6 +56,8 @@ The browser calls `/api` on its own origin, and a proxy passes that to forge, so
 | `pnpm dev` (`.env`) | `FORGE_API_URL` | `http://localhost:4500` |
 | Container           | `FORGE_API_URL` | `http://forge:3000`     |
 
+`COMPANY_NAME`, in the same two places, is whose forge this is: the logo's label reads "Grey Mother_acme" for `acme`, and "Grey Mother_forge" without one. Use only letters, digits, spaces and `. _ -`. The Helm chart refuses anything else; the container itself refuses a quote, `<`, `>`, `&`, `$`, `\`, `` ` ``, `;`, `{`, `}` or a line break, and does not start.
+
 All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new UUID) and `X-User-Id` (your name from Settings). The board and the ticket page ask forge again every 5 seconds, so a move by the orchestrator shows up without a reload.
 
 ## Importing a board
@@ -63,7 +65,7 @@ All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new U
 `pnpm import:board` writes tickets, runs and gates straight into forge's Postgres through `docker exec`, in one transaction. It is for a local forge only, newer than 1.2.0 (it writes the board order, `rank`), and forge must be running: each ticket gets a copy of forge's pipeline (`GET /v1/pipeline`), as a ticket made in forge does.
 
 - It reads `src/seed/board.local.json` (an export of a Grey Mother board, **gitignored**) or, when that is missing, the invented `src/seed/demo.json`.
-- The board's designs become artifacts of type `design`. A link forge already has is left as it is.
+- The board's designs become artifacts of type `design`, whose content is their link. A design forge already has is left as it is.
 - Each ticket keeps its number, written as forge writes keys (`GM-12`, so a key forge already gave out fails the import), and its place: Backlog is `intake`/`ready`, Plan is `plan` with an open `plan_approval` gate, Build is `build` with a running run, Review is `review` with an open `code_review` gate, Done is `deploy`/`done`. Its `rank` is the board's own order, or newest first where the board has none. A review or done ticket with a pull request gets its `pull_requests` row, merged for a done one, so approving an imported review really merges.
 - **Mind a forge with a real GitHub App key.** The imported pull requests are the board's real ones: approving an imported review ticket merges the real pull request, and cancelling one closes it. Import only into a forge whose GitHub key is fake, or don't approve or cancel imported review tickets.
 - Run it again at any time: it first deletes what it imported before (`origin = 'import'` and a key it writes again, or that key zero-padded as the earlier script wrote it, `GM-007` for `GM-7`). Tickets created in forge are left alone, unless a client created one with `origin = 'import'` and one of those keys. A ticket dropped from the board since the last import stays in forge: delete it yourself. It never moves the key sequence back.
@@ -76,15 +78,14 @@ Imported runs have no agent behind them. Forge's run timeout treats them like an
 
 The UI names these where they would appear, and shows no stand-in data.
 
-| In the UI                   | Forge needs                                                         |
-| --------------------------- | ------------------------------------------------------------------- |
-| A "needs you" list          | A list of open gates (a gate is approved by moving its ticket)      |
-| Plan text and review notes  | The run's `output`, `reason` and times on the station record        |
-| Plan comments               | A `plan_comments` table and endpoints                               |
-| Artifacts on a ticket       | A `ticket_artifacts` link and `artifacts` on the ticket (GM-020)    |
-| Agent prompts               | A config table, `GET /v1/config`, `PUT /v1/config/agents/{station}` |
-| Station tracks on the board | `stations` in the list (it comes only with a single ticket)         |
-| People to pick from         | A users list; today `X-User-Id` is free text, with no sign-in       |
+| In the UI                   | Forge needs                                                           |
+| --------------------------- | --------------------------------------------------------------------- |
+| A "needs you" list          | A list of open gates (a gate is approved by moving its ticket)        |
+| Who decided a gate, and why | `gates` on a single ticket; the flow shows them once forge sends them |
+| Plan comments               | A `plan_comments` table and endpoints                                 |
+| Agent prompts               | A config table, `GET /v1/config`, `PUT /v1/config/agents/{station}`   |
+| Station tracks on the board | `stations` in the list (it comes only with a single ticket)           |
+| People to pick from         | A users list; today `X-User-Id` is free text, with no sign-in         |
 
 ## Devstack
 
@@ -136,6 +137,7 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | Value                                                     | Default                | What it sets                                                                                                              |
 | --------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `forgeApi.url`                                            | none, required         | Forge's address, such as `http://forge:3000`. Slashes at the end are dropped.                                             |
+| `companyName`                                             | none                   | Whose forge this is, shown after "Grey Mother_" on the logo. Letters, digits, spaces and `. _ -`. Empty shows `forge`.    |
 | `image.tag`                                               | the chart's version    | The image to run. Chart `1.2.3` runs `tags:1.2.3`.                                                                        |
 | `fullnameOverride`                                        | `<release>-forge-ui`   | The name of the Deployment and the Service.                                                                               |
 | `replicaCount`                                            | `1`                    | The UI stores nothing, so every replica answers every request.                                                            |
@@ -154,6 +156,7 @@ The image is nginx serving the static build. It sends `/api/` to `FORGE_API_URL`
 | Image            | `ghcr.io/grey-mother/forge-ui/tags:<version>`, for amd64 and arm64                                                                                                                                                                                                                         |
 | Port             | 8080                                                                                                                                                                                                                                                                                       |
 | Setting          | `FORGE_API_URL`, forge's address with no slash at the end, from `forgeApi.url`. The image's own default is `http://forge:3000`, forge's Service in the Grey-Mother chart                                                                                                                   |
+| Optional setting | `COMPANY_NAME`, from `companyName`. The image's own default is empty                                                                                                                                                                                                                       |
 | Probes           | `GET /health`, for liveness and readiness. It does not ask forge, so a forge outage does not restart the UI                                                                                                                                                                                |
 | User             | 101, not root, with no capabilities and no Kubernetes API token                                                                                                                                                                                                                            |
 | Read-only root   | With an `emptyDir` at `/tmp` and one at `/etc/nginx/conf.d`                                                                                                                                                                                                                                |

@@ -162,6 +162,12 @@ type Outcome = Pick<Ticket, 'key' | 'station' | 'status' | 'pull_requests'>;
 /** Forge is at work on the ticket: at review, that is the merge after an approve. */
 const isInProgress = (t: Pick<Ticket, 'status'>): boolean => t.status === 'in_progress';
 
+/** Why forge could not merge the ticket's pull requests; undefined when no merge failed. */
+export const mergeErrorOf = ({
+  pull_requests,
+}: Pick<TicketSummary, 'pull_requests'>): string | undefined =>
+  pull_requests?.find((pr) => pr.merge_error)?.merge_error;
+
 /**
  * What to say after a move forge accepted, read from the ticket as it is now. An approved review
  * answers 200 even when the merge then fails or is still running, so "moved" is said only when
@@ -170,7 +176,7 @@ const isInProgress = (t: Pick<Ticket, 'status'>): boolean => t.status === 'in_pr
 export function moveOutcome(t: Outcome, to: ColumnId): string {
   const arrived: boolean = columnOf(t) === to;
   const merging: boolean = isDoneColumn(to) && isInProgress(t);
-  const mergeError: string | undefined = t.pull_requests?.find((pr) => pr.merge_error)?.merge_error;
+  const mergeError: string | undefined = mergeErrorOf(t);
   if (arrived) return `${t.key} moved to ${columnName(to)}.`;
   if (mergeError) return `${t.key} was approved, but its merge failed: ${mergeError}`;
   if (merging) return `${t.key} is approved. Forge is still merging it.`;

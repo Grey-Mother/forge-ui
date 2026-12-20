@@ -49,6 +49,7 @@ spec:
           # image's default, is what runs.
           env:
             - { name: FORGE_API_URL, value: {{ include "forge-ui.forgeApiUrl" . | quote }} }
+            - { name: COMPANY_NAME, value: {{ include "forge-ui.companyName" . | quote }} }
           # nginx stops listening the moment it is told to stop, while the cluster still sends
           # the pod requests for a moment. So it is told only after the delay.
           lifecycle:
@@ -71,7 +72,7 @@ spec:
           volumeMounts:
             # nginx's pid file and its buffers of large request and response bodies.
             - { name: tmp, mountPath: /tmp }
-            # nginx's config, written here at startup from the template and FORGE_API_URL.
+            # nginx's config, written here at startup from the template and the variables above.
             - { name: nginx-conf, mountPath: /etc/nginx/conf.d }
       volumes:
         - { name: tmp, emptyDir: {} }

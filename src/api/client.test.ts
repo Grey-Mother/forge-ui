@@ -137,22 +137,17 @@ it('asks for one page of artifacts, filtered and sorted by forge', async () => {
   expect(call(1).url).toBe('/api/v1/artifacts?sort=-created&page=1&limit=25');
 });
 
-it('tells a new artifact (201) from a url forge already had (200)', async () => {
+it('saves an artifact with its content, and reads one back with it', async () => {
   setPref('me', 'maya');
-  const body = { type: 'link' as const, name: 'Docs', url: 'https://example.com/docs' };
+  const body = { type: 'plan' as const, name: 'Plan', content: '# Plan' };
   fetchMock.mockResolvedValueOnce(json({ id: 'a1', ...body }, 201));
-  expect(await Api.createArtifact(body)).toEqual({
-    artifact: { id: 'a1', ...body },
-    existed: false,
-  });
+  expect(await Api.createArtifact(body)).toEqual({ id: 'a1', ...body });
   expect(call().init.method).toBe('POST');
   expect(JSON.parse(call().init.body as string)).toEqual(body);
 
-  fetchMock.mockResolvedValueOnce(json({ id: 'a1', ...body, name: 'The first name' }, 200));
-  expect(await Api.createArtifact(body)).toMatchObject({
-    artifact: { name: 'The first name' },
-    existed: true,
-  });
+  fetchMock.mockResolvedValueOnce(json({ id: 'a 1', ...body }));
+  expect(await Api.getArtifact('a 1')).toMatchObject({ content: '# Plan' });
+  expect(call(1).url).toBe('/api/v1/artifacts/a%201');
 });
 
 it('deletes an artifact, and passes on a 404', async () => {

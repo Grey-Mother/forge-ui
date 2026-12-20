@@ -1,28 +1,17 @@
 import { expect, it } from 'vitest';
-import { openable, toCreateArtifact, urlSource } from './artifacts';
+import { openable, toCreateArtifact } from './artifacts';
 
-it('recognises where a link points', () => {
-  expect(urlSource('https://claude.ai/artifact/abc')).toEqual({
-    kind: 'claude',
-    label: 'Claude artifact',
-  });
-  expect(urlSource('https://www.figma.com/design/X/y')).toEqual({ kind: 'figma', label: 'Figma' });
-  expect(urlSource('https://github.com/example/api/pull/4')).toMatchObject({ kind: 'github' });
-  expect(urlSource('s3://bucket/key.csv')).toEqual({ kind: 's3', label: 's3 · bucket' });
-  expect(urlSource('https://docs.example.com/plan')).toEqual({
-    kind: 'web',
-    label: 'docs.example.com',
-  });
+it('opens only http(s) links', () => {
   expect(openable('s3://bucket/key.csv')).toBe(false);
   expect(openable('https://example.com')).toBe(true);
 });
 
 it('checks a new artifact against the contract before it is sent', () => {
-  const form = { type: 'design', name: ' API reference ', url: ' https://example.com/api ' };
+  const form = { type: 'plan', name: ' API plan ', content: ' # Plan\n\nAdd a limit. ' };
   expect(toCreateArtifact(form)).toEqual({
-    type: 'design',
-    name: 'API reference',
-    url: 'https://example.com/api',
+    type: 'plan',
+    name: 'API plan',
+    content: '# Plan\n\nAdd a limit.',
   });
   expect(toCreateArtifact({ ...form, type: 'video' })).toEqual({
     problems: { type: 'Pick a type.' },
@@ -30,24 +19,32 @@ it('checks a new artifact against the contract before it is sent', () => {
   expect(toCreateArtifact({ ...form, name: ' ' })).toEqual({
     problems: { name: 'Give it a name.' },
   });
-  expect(toCreateArtifact({ type: 'design', name: '', url: '' })).toEqual({
-    problems: { name: 'Give it a name.', url: 'Paste its link.' },
+  expect(toCreateArtifact({ type: 'design', name: '', content: '' })).toEqual({
+    problems: { name: 'Give it a name.', content: 'Write or paste its content.' },
   });
   expect(toCreateArtifact({ ...form, name: 'x'.repeat(301) })).toMatchObject({
     problems: { name: expect.stringMatching(/300/) },
   });
-  expect(toCreateArtifact({ ...form, url: 'ftp://example.com/x' })).toMatchObject({
-    problems: { url: expect.stringMatching(/https:\/\//) },
+  expect(toCreateArtifact({ ...form, content: 'x'.repeat(1_048_577) })).toMatchObject({
+    problems: { content: expect.stringMatching(/1 MB/) },
   });
-  expect(
-    toCreateArtifact({ ...form, url: `https://example.com/${'x'.repeat(500)}` }),
-  ).toMatchObject({
-    problems: { url: expect.stringMatching(/512/) },
+  // A link's content is its link.
+  const link = { type: 'link', name: 'Docs' };
+  expect(toCreateArtifact({ ...link, content: '' })).toMatchObject({
+    problems: { content: 'Paste its link.' },
+  });
+  expect(toCreateArtifact({ ...link, content: 'ftp://example.com/x' })).toMatchObject({
+    problems: { content: expect.stringMatching(/https:\/\//) },
   });
   expect(
     toCreateArtifact({
-      ...form,
-      url: 'https://b.s3.amazonaws.com/k?X-Amz-Signature=abc&X-Amz-Expires=900',
+      ...link,
+      content: 'https://b.s3.amazonaws.com/k?X-Amz-Signature=abc&X-Amz-Expires=900',
     }),
-  ).toMatchObject({ problems: { url: expect.stringMatching(/presigned/) } });
+  ).toMatchObject({ problems: { content: expect.stringMatching(/presigned/) } });
+  expect(toCreateArtifact({ ...link, content: 'https://example.com/docs' })).toEqual({
+    type: 'link',
+    name: 'Docs',
+    content: 'https://example.com/docs',
+  });
 });

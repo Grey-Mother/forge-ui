@@ -1,6 +1,7 @@
 import { Link } from 'react-router';
 import type { Station } from '../api/types';
 import { cx } from '../lib/format';
+import { isAgentOn } from '../lib/passes';
 import { STATION_LABEL, STEP_LABEL, stationSteps, type StepState } from '../lib/pipeline';
 
 type Tracked = Parameters<typeof stationSteps>[0];
@@ -16,7 +17,6 @@ const STEP_COLOR: Record<StepState, string> = {
   incomplete: 'var(--color-warn)',
   failed: 'var(--color-bad)',
 };
-const ACTIVE: StepState[] = ['requested', 'running'];
 
 const describe = (t: Tracked) =>
   stationSteps(t)
@@ -46,7 +46,7 @@ export function StationBar({
           <i
             className={cx(
               'block h-2 rounded-sm transition-transform',
-              ACTIVE.includes(state) && 'animate-breathe',
+              isAgentOn(state) && 'animate-breathe',
               href && 'group-hover/seg:scale-y-150',
             )}
             style={{

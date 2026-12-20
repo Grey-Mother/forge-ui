@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, isRouteErrorResponse, useRouteError } from 'react-router';
 import { useTicketsQuietly } from '../api/queries';
 import { cx } from '../lib/format';
@@ -8,24 +8,41 @@ import { CommandBar } from './CommandBar';
 import { Avatar, Icon } from './ui';
 
 const NAV = [
-  { to: '/', label: 'Board' },
-  { to: '/tickets', label: 'Tickets' },
-  { to: '/artifacts', label: 'Artifacts' },
-  { to: '/agents', label: 'Agents' },
-  { to: '/settings', label: 'Settings' },
+  { to: '/', label: 'Board', icon: 'board' },
+  { to: '/tickets', label: 'Tickets', icon: 'list' },
+  { to: '/artifacts', label: 'Artifacts', icon: 'artifact' },
+  { to: '/agents', label: 'Agents', icon: 'agent' },
+  { to: '/settings', label: 'Settings', icon: 'settings' },
 ] as const;
 
-/** Tickets waiting for a person, shown on the Board link. */
-function NeedsYou() {
-  const waiting = useTicketsQuietly().filter((t) => t.status === 'waiting').length;
-  if (!waiting) return null;
+const RAIL_ITEM =
+  'group text-muted hover:bg-panel2 hover:text-ink aria-[current=page]:bg-panel2 aria-[current=page]:text-ink relative grid size-8 shrink-0 place-items-center rounded-md transition-colors max-sm:size-10 max-sm:shrink';
+
+/** The name of a rail item: always there for a screen reader, seen on hover and on keyboard focus. */
+function RailLabel({ children }: { children: ReactNode }) {
   return (
-    <span
-      className="bg-human/15 text-human rounded-full px-1.5 font-mono text-micro"
-      title={`${waiting} waiting for a person`}
-    >
-      {waiting}
+    <span className="bg-ink text-bg pointer-events-none absolute left-full ml-2 rounded-md px-2 py-1 text-caption whitespace-nowrap opacity-0 transition-opacity group-hover:opacity-100 group-hover:delay-300 group-focus-visible:opacity-100 max-sm:sr-only">
+      {children}
     </span>
+  );
+}
+
+/** The board's link, with how many tickets wait for a person. */
+function BoardLabel({ name }: { name: string }) {
+  const waiting = useTicketsQuietly().filter((t) => t.status === 'waiting').length;
+  if (!waiting) return <RailLabel>{name}</RailLabel>;
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className="bg-human ring-rail absolute -top-0.5 -right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full px-1 font-mono text-[9px] text-black leading-none font-semibold ring-2"
+      >
+        {waiting}
+      </span>
+      <RailLabel>
+        {name} · {waiting} waiting for a person
+      </RailLabel>
+    </>
   );
 }
 
@@ -33,35 +50,25 @@ function NeedsYou() {
 function Me() {
   const me = usePref('me');
   return (
-    <Link
-      to="/settings"
-      title="Who forge sees you as"
-      className="hover:bg-panel2 flex items-center gap-2 rounded-full py-0.5 pr-2.5 pl-0.5 transition-colors"
-    >
-      <Avatar name={me} />
-      <span className={cx('truncate text-caption max-xl:hidden', me ? 'text-muted' : 'text-human')}>
-        {me || 'Who are you?'}
-      </span>
+    <Link to="/settings" className={RAIL_ITEM}>
+      <Avatar name={me} size={24} />
+      <RailLabel>{me || 'Who are you?'}</RailLabel>
     </Link>
   );
 }
 
-/** The board's round theme button: a moon in light mode, a sun in dark. */
+/** A moon in light mode, a sun in dark. */
 function ThemeToggle() {
   const dark = usePref('theme') === 'dark';
   return (
     <button
       type="button"
       aria-pressed={dark}
-      aria-label="Dark mode"
-      title="Dark mode"
       onClick={() => setPref('theme', dark ? 'light' : 'dark')}
-      className="btn group w-9 px-0"
+      className={RAIL_ITEM}
     >
-      <Icon
-        name={dark ? 'sun' : 'moon'}
-        className="text-muted group-hover:text-ink transition-transform duration-240 group-hover:-rotate-20"
-      />
+      <Icon name={dark ? 'sun' : 'moon'} />
+      <RailLabel>Dark mode</RailLabel>
     </button>
   );
 }
@@ -72,7 +79,7 @@ function Toaster() {
     <div
       role="status"
       className={cx(
-        'bg-ink text-bg fixed bottom-5 left-1/2 z-50 max-w-[min(520px,92vw)] -translate-x-1/2 rounded-lg px-3 py-2 text-body shadow-lg',
+        'bg-ink text-bg fixed bottom-5 left-1/2 z-50 max-sm:bottom-19 max-w-[min(520px,92vw)] -translate-x-1/2 rounded-lg px-3 py-2 text-body shadow-lg',
         !message && 'hidden',
       )}
     >
@@ -85,24 +92,22 @@ function PageLoading() {
   return <div className="label animate-breathe p-6">loading…</div>;
 }
 
-/** The search box in the nav: it opens the command bar, as ⌘K does from anywhere. */
+/** Opens the command bar, as ⌘K does from anywhere. */
 function SearchTrigger({ onOpen }: { onOpen: () => void }) {
   const mac: boolean = /Mac|iPhone|iPad/.test(navigator.userAgent);
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="bg-panel2 text-soft hover:text-muted hover:bg-bg flex h-9 w-56 items-center gap-2 rounded-[9px] px-2.5 text-body transition-[background-color,box-shadow,color] [box-shadow:inset_0_0_0_1px_var(--color-line)] hover:[box-shadow:inset_0_0_0_1px_var(--color-dim),var(--shadow-card)] max-xl:w-8 max-xl:justify-center max-xl:px-0"
-      aria-label="Search forge"
-    >
-      <Icon name="search" className="shrink-0" />
-      <span className="flex-1 text-left max-xl:hidden">Search forge…</span>
-      <kbd className="border-line rounded border px-1 font-mono text-micro max-xl:hidden">
-        {mac ? '⌘' : 'Ctrl '}K
-      </kbd>
+    <button type="button" onClick={onOpen} className={RAIL_ITEM}>
+      <Icon name="search" />
+      <RailLabel>
+        Search forge <kbd className="font-mono text-micro opacity-60">{mac ? '⌘' : 'Ctrl '}K</kbd>
+      </RailLabel>
     </button>
   );
 }
+
+/** Whose forge this is, from the page's head: COMPANY_NAME where the UI runs. */
+const company = (): string =>
+  document.querySelector<HTMLMetaElement>('meta[name="company"]')?.content || 'forge';
 
 export function AppShell() {
   const [searching, setSearching] = useState(false);
@@ -118,41 +123,47 @@ export function AppShell() {
   }, []);
 
   return (
-    <div className="min-h-dvh">
-      <header className="bg-bg/80 sticky top-0 z-10 flex h-[54px] items-center gap-4 px-[clamp(12px,1.6vw,28px)] backdrop-blur-md">
-        <Link to="/" className="flex shrink-0 items-center gap-2.5">
+    <div className="flex min-h-dvh">
+      {/* NOTE: a slim rail on the left; on a phone, a bar along the bottom. */}
+      <aside className="bg-rail border-line sticky top-0 z-20 flex h-dvh w-14 shrink-0 flex-col items-center gap-1 border-r py-3 max-sm:gap-0 [@media(max-height:400px)]:gap-0 [@media(max-height:400px)]:py-1 max-sm:fixed max-sm:inset-x-0 max-sm:top-auto max-sm:bottom-0 max-sm:h-14 max-sm:w-auto max-sm:flex-row max-sm:justify-around max-sm:border-t max-sm:border-r-0 max-sm:px-2 max-sm:py-0">
+        <Link
+          to="/"
+          className="group relative mb-2 grid place-items-center rounded-full max-sm:hidden"
+        >
           <img
             src="/logo.png"
-            width="34"
-            height="34"
+            width="32"
+            height="32"
             alt=""
             className="shadow-card rounded-full [image-rendering:pixelated]"
           />
-          <span className="text-subtitle font-semibold">
-            Grey Mother
-            <span className="text-muted text-subtitle font-mono font-normal">_forge</span>
-          </span>
+          <RailLabel>
+            Grey Mother<span className="font-mono opacity-60">_{company()}</span>
+          </RailLabel>
         </Link>
-        <nav aria-label="Main" className="views min-w-0 overflow-x-auto [scrollbar-width:none]">
+        <nav
+          aria-label="Main"
+          className="flex flex-col gap-1 max-sm:contents [@media(max-height:400px)]:gap-0"
+        >
           {NAV.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.to === '/'}
-              className="flex items-center gap-1.5 text-micro! tracking-[0.06em] uppercase"
-            >
-              {item.label}
-              {item.to === '/' && <NeedsYou />}
+            <NavLink key={item.to} to={item.to} end={item.to === '/'} className={RAIL_ITEM}>
+              <Icon name={item.icon} />
+              {item.to === '/' ? (
+                <BoardLabel name={item.label} />
+              ) : (
+                <RailLabel>{item.label}</RailLabel>
+              )}
             </NavLink>
           ))}
         </nav>
-        <div className="ml-auto flex shrink-0 items-center gap-3">
-          <SearchTrigger onOpen={() => setSearching(true)} />
+        <div className="flex-1 max-sm:hidden" />
+        <SearchTrigger onOpen={() => setSearching(true)} />
+        <ThemeToggle />
+        <div className="border-line mt-1 border-t pt-2 max-sm:contents">
           <Me />
-          <ThemeToggle />
         </div>
-      </header>
-      <main className="pb-6">
+      </aside>
+      <main className="min-w-0 flex-1 pb-6 max-sm:pb-20">
         <Suspense fallback={<PageLoading />}>
           <Outlet />
         </Suspense>

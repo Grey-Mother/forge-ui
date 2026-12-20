@@ -30,6 +30,11 @@ forgeApi:
   #   podSelector: { matchLabels: { app.kubernetes.io/name: forge-ui } }
   url: ''
 
+# Whose forge this is. The UI shows it after "Grey Mother_" on the logo, so "acme" reads
+# "Grey Mother_acme". Letters, digits, spaces and . _ - only; quote a name that is only digits.
+# Empty shows "forge".
+companyName: ''
+
 # Opens the UI to browsers outside the cluster. Without it the UI is reached inside the cluster,
 # or with kubectl port-forward.
 # The chart adds no sign-in. Forge trusts X-User-Id and the UI passes on all of forge's API, so

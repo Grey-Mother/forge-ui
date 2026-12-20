@@ -2,16 +2,11 @@ import { useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { ARTIFACT_PAGE_SIZE } from '../api';
 import { useArtifacts, useCreateArtifact, useDeleteArtifact } from '../api/queries';
-import type { Artifact, ArtifactSort } from '../api/types';
+import type { ArtifactSort, ArtifactSummary } from '../api/types';
 import { ARTIFACT_SORTS, ARTIFACT_TYPES } from '../api/types';
 import { Avatar, Empty, Icon, PageHeader } from '../components/ui';
-import {
-  ARTIFACT_LABEL,
-  isArtifactType,
-  openable,
-  toCreateArtifact,
-  urlSource,
-} from '../lib/artifacts';
+import { ArtifactLink } from '../components/ArtifactLink';
+import { ARTIFACT_LABEL, isArtifactType, toCreateArtifact } from '../lib/artifacts';
 import { ago, cx } from '../lib/format';
 import { Field, isInvalid, useProblems } from '../components/Field';
 import { nudge } from '../lib/nudge';
@@ -29,30 +24,6 @@ const SORT_LABEL: Record<ArtifactSort, string> = {
   '-modified': 'Latest change first',
   modified: 'Earliest change first',
 };
-const SOURCE_COLOR = {
-  claude: 'var(--color-claude)',
-  figma: '#a259ff',
-  github: 'var(--color-ink)',
-  s3: 'var(--color-warn)',
-  web: 'var(--color-soft)',
-} as const;
-
-function Source({ url }: { url: string }) {
-  const { kind, label } = urlSource(url);
-  return (
-    <span className="text-muted inline-flex min-w-0 items-center gap-1.5 font-mono text-micro">
-      <i
-        className={cx(
-          'size-2 shrink-0',
-          kind === 'web' ? 'rounded-full' : 'rotate-45 rounded-[2px]',
-        )}
-        style={{ background: SOURCE_COLOR[kind] }}
-      />
-      <span className="truncate">{label}</span>
-    </span>
-  );
-}
-
 function NewArtifact({ type }: { type: string }) {
   const create = useCreateArtifact();
   const { problems, setProblems, onInput } = useProblems();
@@ -67,13 +38,9 @@ function NewArtifact({ type }: { type: string }) {
     }
     setProblems({});
     create.mutate(body, {
-      onSuccess: ({ artifact, existed }) => {
-        toast(
-          existed
-            ? `That link was already saved as "${artifact.name}" (${artifact.type}). Nothing changed.`
-            : `"${artifact.name}" saved.`,
-        );
-        if (!existed) form.reset();
+      onSuccess: (artifact) => {
+        toast(`"${artifact.name}" saved.`);
+        form.reset();
       },
     });
   };
@@ -113,25 +80,24 @@ function NewArtifact({ type }: { type: string }) {
             />
           )}
         </Field>
-        <Field name="url" problems={problems} className="min-w-56 flex-[2]">
-          {(props) => (
-            <input
-              {...props}
-              aria-label="Link"
-              placeholder="Link: https://, http:// or s3://"
-              maxLength={512}
-              required
-              autoComplete="off"
-              spellCheck={false}
-              className="field h-9 w-full py-0"
-            />
-          )}
-        </Field>
         <button type="submit" className="btn btn-pri" disabled={create.isPending}>
           <Icon name="plus" />
           Add
         </button>
       </div>
+      <Field name="content" problems={problems}>
+        {(props) => (
+          <textarea
+            {...props}
+            aria-label="Content"
+            placeholder="Its content: a plan's Markdown, or for a link, its https:// address"
+            rows={3}
+            required
+            spellCheck={false}
+            className="field w-full font-mono text-caption"
+          />
+        )}
+      </Field>
       <p role="alert" className="text-bad text-caption empty:hidden">
         {problems.form ?? problems.type}
       </p>
@@ -139,7 +105,7 @@ function NewArtifact({ type }: { type: string }) {
   );
 }
 
-function Row({ artifact }: { artifact: Artifact }) {
+function Row({ artifact }: { artifact: ArtifactSummary }) {
   const remove = useDeleteArtifact();
   const [armed, setArmed] = useState(false);
   return (
@@ -153,26 +119,10 @@ function Row({ artifact }: { artifact: Artifact }) {
           {ARTIFACT_LABEL[artifact.type]}
         </span>
       </td>
-      <td className="td w-[38%] max-w-0">
-        {openable(artifact.url) ? (
-          <a
-            href={artifact.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={artifact.url}
-            className="flex items-center gap-1.5 font-semibold underline-offset-2 hover:underline"
-          >
-            <span className="truncate">{artifact.name}</span>
-            <Icon name="arrow" size={11} className="text-soft" />
-          </a>
-        ) : (
-          <span title={artifact.url} className="block truncate font-semibold">
-            {artifact.name}
-          </span>
-        )}
-      </td>
-      <td className="td max-w-0 w-[20%]">
-        <Source url={artifact.url} />
+      <td className="td w-[50%] max-w-0">
+        <span className="flex font-semibold">
+          <ArtifactLink artifact={artifact} />
+        </span>
       </td>
       <td className="td">
         <span className="text-muted flex items-center gap-1.5 text-caption">
@@ -228,16 +178,14 @@ export function Component() {
   const total = data?.metadata.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / ARTIFACT_PAGE_SIZE));
   const needle = q.trim().toLowerCase();
-  const rows = (data?.data ?? []).filter(
-    (a) => !needle || a.name.toLowerCase().includes(needle) || a.url.toLowerCase().includes(needle),
-  );
+  const rows = (data?.data ?? []).filter((a) => !needle || a.name.toLowerCase().includes(needle));
 
   return (
     <>
       <PageHeader
         title="What the factory"
         accent="works from."
-        lede="References to plans, designs, data sets and other links. Forge keeps the link, never the content."
+        lede="Plans, designs, data sets and links the factory made or uses. Click one to read it."
       />
       <div className="grid gap-3 px-6 pb-8">
         <NewArtifact type={type ?? ''} />
@@ -262,7 +210,7 @@ export function Component() {
               onChange={(e) => setQ(e.target.value)}
               type="search"
               placeholder="Search this page"
-              aria-label="Search the names and links on this page"
+              aria-label="Search the names on this page"
               className="placeholder:text-soft w-40 bg-transparent outline-none"
             />
           </label>
@@ -292,12 +240,11 @@ export function Component() {
           ) : isPending ? (
             <p className="label animate-breathe p-4">loading…</p>
           ) : rows.length ? (
-            <table className="w-full min-w-[820px] border-collapse">
+            <table className="w-full min-w-[640px] border-collapse">
               <thead>
                 <tr>
                   <th className="th rounded-tl-xl">Type</th>
                   <th className="th">Name</th>
-                  <th className="th">From</th>
                   <th className="th">Added by</th>
                   <th className="th">Created</th>
                   <th className="th rounded-tr-xl" />

@@ -4,10 +4,24 @@ import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv } from 'vite';
 
 export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, '.', ['FORGE_', 'COMPANY_']);
   // The browser calls /api on this origin, so forge needs no CORS. FORGE_API_URL says where forge is.
-  const forge = loadEnv(mode, '.', 'FORGE_').FORGE_API_URL || 'http://localhost:4500';
+  const forge = env.FORGE_API_URL || 'http://localhost:4500';
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      {
+        // Dev only: the built page stays empty, for nginx to fill in (docker/default.conf.template).
+        name: 'company-name',
+        apply: 'serve',
+        transformIndexHtml: (html) =>
+          html.replace(
+            '<meta name="company" content=""',
+            () => `<meta name="company" content="${env.COMPANY_NAME ?? ''}"`,
+          ),
+      },
+    ],
     server: {
       port: 5173,
       strictPort: true,

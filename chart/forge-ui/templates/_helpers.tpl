@@ -63,6 +63,18 @@ http(s) address, since nginx would not start with it.
 {{- end }}
 
 {{/*
+The company as nginx writes it into the page. Refused with a character that would break nginx's
+config or the page, such as a quote or a "$".
+*/}}
+{{- define "forge-ui.companyName" -}}
+{{- $name := .Values.companyName | default "" | toString | trim }}
+{{- if not (regexMatch "^[\\p{L}\\p{M}\\p{N} ._-]*$" $name) }}
+{{- fail (printf "companyName may have only letters, digits, spaces and . _ -, got: %s" $name) }}
+{{- end }}
+{{- $name }}
+{{- end }}
+
+{{/*
 Kubernetes must not kill the pod before its shutdown is over: the delay, then the time nginx
 gets to finish the open requests.
 */}}

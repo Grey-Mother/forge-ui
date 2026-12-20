@@ -2,6 +2,7 @@ import type { TicketSummary } from '../api/types';
 import { isClosed, isWaiting } from '../lib/board';
 import { ago, cx } from '../lib/format';
 import { NeedsPerson } from './GateDialog';
+import { InlineMarkdown } from './Markdown';
 import { PrChip, PriorityTag, RiskBadge, StatusBadge, StatusIcon, Tag } from './ui';
 
 interface CardProps {
@@ -74,7 +75,7 @@ export function TicketCard({ ticket, onDecide }: CardProps) {
       </h3>
       {ticket.description !== ticket.title && (
         <p className="text-muted mt-0.5 line-clamp-2 pl-[22px] text-body leading-normal [overflow-wrap:anywhere]">
-          {ticket.description}
+          <InlineMarkdown>{ticket.description}</InlineMarkdown>
         </p>
       )}
       {!!ticket.pull_requests?.length && (

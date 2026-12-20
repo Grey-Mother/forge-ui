@@ -56,11 +56,9 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M8 5V2.5M6 9v1M10 9v1" />
     </>
   ),
+  // Sliders, not a gear: at this size a gear looks like the sun of the dark mode button.
   settings: (
-    <>
-      <circle cx="8" cy="8" r="2.2" />
-      <path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6 5 5M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4" />
-    </>
+    <path d="M2.5 5h6M12.5 5h1M2.5 11h1M7.5 11h6M10.5 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM5.5 13a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z" />
   ),
   sun: (
     <>
@@ -338,17 +336,6 @@ export function Empty({ children }: { children: ReactNode }) {
   return (
     <div className="border-line text-soft rounded-lg border border-dashed px-3 py-6 text-center font-mono text-micro">
       {children}
-    </div>
-  );
-}
-
-export function Stat({ label, value, tone }: { label: string; value: ReactNode; tone?: string }) {
-  return (
-    <div className="panel px-4 py-3">
-      <div className="label">{label}</div>
-      <div className="text-display mt-1 font-semibold tabular-nums" style={{ color: tone }}>
-        {value}
-      </div>
     </div>
   );
 }
