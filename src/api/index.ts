@@ -234,6 +234,8 @@ export const deleteTicket = (id: string) =>
 
 export const getHealth = () => request<Types.Health>('/health');
 
+export const getPipeline = () => request<Types.Pipeline>('/v1/pipeline');
+
 // ---- artifacts ----
 
 export const ARTIFACT_PAGE_SIZE = 25;

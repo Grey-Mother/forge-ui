@@ -68,6 +68,10 @@ export const useTickets = () => useSuspenseQuery(useTicketsQuery()).data;
 /** For the shell: no suspense and no throw, so a forge outage never takes the navigation down. */
 export const useTicketsQuietly = () => useQuery(useTicketsQuery()).data ?? [];
 
+/** The pipeline changes only with a rollout of forge, so one read lasts the visit. */
+export const usePipeline = () =>
+  useSuspenseQuery({ queryKey: ['pipeline'], queryFn: api.getPipeline, staleTime: Infinity }).data;
+
 export function useTicket(id: string) {
   const refetching: Refetching = useRefetching();
   return useSuspenseQuery({
