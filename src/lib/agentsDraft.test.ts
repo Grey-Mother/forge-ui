@@ -1,16 +1,6 @@
 import { expect, it } from 'vitest';
 import type { PipelineAgent } from '../api/types';
-import {
-  changesOf,
-  grouped,
-  move,
-  nameOf,
-  roleAt,
-  ticketOf,
-  undo,
-  type Loops,
-  type Member,
-} from './agentsDraft';
+import { changesOf, move, nameOf, ticketOf, undo, type Loops, type Member } from './agentsDraft';
 
 const agent = (name: string, prompt = `Prompt of ${name}.`): PipelineAgent => ({
   name,
@@ -72,13 +62,7 @@ it('lists each change once, and undoing each one brings back the pipeline', () =
   expect(back.build!.map((m) => m.agent.name)).toEqual(['builder', 'a', 'b', 'c']);
 });
 
-it('keeps the worker first and each group together, and names a new one for the file', () => {
-  const build = BASE.build!;
-  expect(grouped([build[3]!, build[1]!, build[0]!]).map((m) => m.role)).toEqual([
-    'work',
-    'check',
-    'advise',
-  ]);
+it('names a new agent for the file', () => {
   expect(nameOf('Cost & risk checker!')).toBe('cost_risk_checker');
   expect(nameOf('2nd opinion')).toBe('agent_2nd_opinion');
 });
@@ -88,7 +72,10 @@ it('asks for every change in the ticket, with the full new prompts', () => {
     ...BASE,
     build: [
       ...move(BASE.build!, 'b', 1),
-      { ...member('x', 'check', false), agent: agent('x', '```\ncode\n```') },
+      {
+        ...member('x', 'check', false),
+        agent: agent('x', '```\ncode\n```'),
+      },
     ],
     review: [{ ...member('reviewer', 'work'), agent: agent('reviewer', 'Review it.') }],
   };
@@ -114,26 +101,28 @@ it('names only the lists a loop has when its order changes', () => {
   expect(ticketOf(changes, draft, 'x').description).toContain('- List the checks as `b`, `a`.');
 });
 
-it('turns an agent dropped among the other kind into that kind, and undoes it', () => {
-  const build = BASE.build!;
-  // The advisor `c` dropped before `a`: among the checks, so a check.
-  expect(roleAt(build, 'c', 1, 'advise')).toBe('check');
-  // The check `a` dropped after `c`: among the advisors, so an advisor.
-  expect(roleAt(build, 'a', 3, 'check')).toBe('advise');
-  // Between the last check and the first advisor, it keeps its kind.
-  expect(roleAt(build, 'c', 3, 'advise')).toBe('advise');
+it('lets a check and an advisor trade places: their roles stay, and the pipeline does not change', () => {
+  const draft: Loops = { ...BASE, build: move(BASE.build!, 'c', 1) };
+  expect(draft.build!.map((m) => `${m.agent.name} ${m.role}`)).toEqual([
+    'builder work',
+    'c advise',
+    'a check',
+    'b check',
+  ]);
+  expect(changesOf(BASE, draft)).toEqual([]);
+});
 
+it('counts a new role once, says the list it ends in, and undoes it in place', () => {
   const draft: Loops = {
     ...BASE,
-    build: move(build, 'c', 1).map((m) => (m.agent.name === 'c' ? { ...m, role: 'check' } : m)),
+    build: BASE.build!.map((m) => (m.agent.name === 'a' ? { ...m, role: 'advise' as const } : m)),
   };
   const changes = changesOf(BASE, draft);
-  expect(changes.map((c) => c.text)).toEqual(['New order in the build loop', 'Made C a check']);
+  expect(changes.map((c) => c.text)).toEqual(['Made A an advisor']);
   const t = ticketOf(changes, draft, 'x').description;
-  expect(t).toContain("Move `c` from the station's `advisors` to its `checks`");
-  expect(t).toContain('List the checks as `c`, `a`, `b`.');
-  const back = changes.reduce((d, c) => undo(BASE, d, c), draft);
-  expect(changesOf(BASE, back)).toEqual([]);
+  expect(t).toContain("Move `a` from the station's `checks` to its `advisors`");
+  expect(t).toContain('so the advisors read `a`, `c`.');
+  expect(undo(BASE, draft, changes[0]!)).toEqual(BASE);
 });
 
 it("undoes a removal without undoing the loop's new order", () => {

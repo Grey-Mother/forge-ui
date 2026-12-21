@@ -54,7 +54,13 @@ export const InlineMarkdown = memo(function InlineMarkdown({ children }: { child
 });
 
 /** Markdown that shows its start, and the rest on a click, when it is long. */
-export function FoldedMarkdown({ text }: { text: string }) {
+export function FoldedMarkdown({
+  text,
+  moreClass = 'btn btn-sm mt-2.5',
+}: {
+  text: string;
+  moreClass?: string;
+}) {
   const long = text.length > 420 || text.split('\n').length > 8;
   const [open, setOpen] = useState(false);
   return (
@@ -73,7 +79,7 @@ export function FoldedMarkdown({ text }: { text: string }) {
           type="button"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="btn btn-sm mt-2.5"
+          className={moreClass}
         >
           {open ? 'Show less' : 'Show more'}
         </button>

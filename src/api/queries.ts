@@ -69,8 +69,10 @@ export const useTickets = () => useSuspenseQuery(useTicketsQuery()).data;
 export const useTicketsQuietly = () => useQuery(useTicketsQuery()).data ?? [];
 
 /** The pipeline changes only with a rollout of forge, so one read lasts the visit. */
-export const usePipeline = () =>
-  useSuspenseQuery({ queryKey: ['pipeline'], queryFn: api.getPipeline, staleTime: Infinity }).data;
+const PIPELINE = { queryKey: ['pipeline'], queryFn: api.getPipeline, staleTime: Infinity };
+export const usePipeline = () => useSuspenseQuery(PIPELINE).data;
+/** Whether forge has answered, with the pipeline or an error: until then the page shows its skeleton. */
+export const usePipelineSettled = (): boolean => !useQuery(PIPELINE).isPending;
 
 export function useTicket(id: string) {
   const refetching: Refetching = useRefetching();

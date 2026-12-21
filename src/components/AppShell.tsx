@@ -5,18 +5,19 @@ import { cx } from '../lib/format';
 import { setPref, usePref } from '../lib/prefs';
 import { useToast } from '../lib/toast';
 import { CommandBar } from './CommandBar';
+import { CommentMode } from './CommentMode';
 import { Avatar, Icon } from './ui';
 
 const NAV = [
   { to: '/', label: 'Board', icon: 'board' },
-  { to: '/tickets', label: 'Tickets', icon: 'list' },
+  { to: '/tickets', label: 'Tickets', icon: 'ticket' },
   { to: '/artifacts', label: 'Artifacts', icon: 'artifact' },
   { to: '/agents', label: 'Agents', icon: 'agent' },
   { to: '/settings', label: 'Settings', icon: 'settings' },
 ] as const;
 
 const RAIL_ITEM =
-  'group text-muted hover:bg-panel2 hover:text-ink aria-[current=page]:bg-panel2 aria-[current=page]:text-ink relative grid size-8 shrink-0 place-items-center rounded-md transition-colors max-sm:size-10 max-sm:shrink';
+  'group text-muted hover:bg-panel2 hover:text-ink aria-[current=page]:bg-panel2 aria-[current=page]:text-ink relative grid size-8 shrink-0 place-items-center rounded-md transition-colors max-sm:size-10 max-sm:shrink [&_svg]:stroke-[1.25]';
 
 /** The name of a rail item: always there for a screen reader, seen on hover and on keyboard focus. */
 function RailLabel({ children }: { children: ReactNode }) {
@@ -67,7 +68,7 @@ function ThemeToggle() {
       onClick={() => setPref('theme', dark ? 'light' : 'dark')}
       className={RAIL_ITEM}
     >
-      <Icon name={dark ? 'sun' : 'moon'} />
+      <Icon name={dark ? 'sun' : 'moon'} size={18} />
       <RailLabel>Dark mode</RailLabel>
     </button>
   );
@@ -97,7 +98,7 @@ function SearchTrigger({ onOpen }: { onOpen: () => void }) {
   const mac: boolean = /Mac|iPhone|iPad/.test(navigator.userAgent);
   return (
     <button type="button" onClick={onOpen} className={RAIL_ITEM}>
-      <Icon name="search" />
+      <Icon name="search" size={18} />
       <RailLabel>
         Search forge <kbd className="font-mono text-micro opacity-60">{mac ? '⌘' : 'Ctrl '}K</kbd>
       </RailLabel>
@@ -147,7 +148,7 @@ export function AppShell() {
         >
           {NAV.map((item) => (
             <NavLink key={item.to} to={item.to} end={item.to === '/'} className={RAIL_ITEM}>
-              <Icon name={item.icon} />
+              <Icon name={item.icon} size={18} />
               {item.to === '/' ? (
                 <BoardLabel name={item.label} />
               ) : (
@@ -170,6 +171,7 @@ export function AppShell() {
       </main>
       <Toaster />
       {searching && <CommandBar open onClose={() => setSearching(false)} />}
+      {import.meta.env.DEV && <CommentMode />}
     </div>
   );
 }

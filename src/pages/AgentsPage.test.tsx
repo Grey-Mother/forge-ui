@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter } from 'react-router';
@@ -67,6 +67,15 @@ function renderPage() {
   return fetch;
 }
 
+// First: later visits have the pipeline, and no hold.
+it('shows its skeleton on the first load, then the page', async () => {
+  renderPage();
+  expect(document.querySelector('.orbit-sk')).toBeInTheDocument();
+  expect(screen.queryByRole('navigation', { name: 'Loops' })).not.toBeInTheDocument();
+  expect(await screen.findByRole('navigation', { name: 'Loops' })).toBeVisible();
+  await waitFor(() => expect(document.querySelector('.orbit-sk')).not.toBeInTheDocument());
+});
+
 it("draws each loop, the gates between them, and a loop's agents round its ring", async () => {
   const user = userEvent.setup();
   renderPage();
@@ -90,11 +99,15 @@ it("draws each loop, the gates between them, and a loop's agents round its ring"
 it("opens a picked agent's prompt, and Escape closes the sheet, then the agent", async () => {
   const user = userEvent.setup();
   renderPage();
-  await user.click(await screen.findByRole('button', { name: /^3\. Style checker/ }));
+  await user.click(await screen.findByRole('button', { name: /^1\. Plan agent/ }));
+  const worker = screen.getByRole('switch', { name: 'Run Plan agent' });
+  expect(worker).toBeChecked();
+  expect(worker).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: /^3\. Style checker/ }));
   const card = within(screen.getByRole('complementary', { name: 'Agent' }));
   expect(card.getByRole('heading', { level: 2, name: 'Style checker' })).toBeVisible();
   expect(card.getByRole('switch', { name: 'Run Style checker' })).not.toBeChecked();
-  expect(card.getByText(/it checks the work, can send it back/)).toBeVisible();
+  expect(card.getByText('Checker')).toBeVisible();
 
   await user.click(card.getByRole('button', { name: 'Open ↗' }));
   const sheet = within(screen.getByRole('dialog'));
@@ -159,28 +172,31 @@ it('adds a new agent from the ring, and removes one', async () => {
   await user.click(await screen.findByRole('button', { name: 'Add an agent to the plan loop' }));
   const form = within(screen.getByRole('complementary', { name: 'Agent' }));
   await user.click(form.getByRole('button', { name: 'Add to the draft' }));
-  expect(form.getByRole('alert')).toHaveTextContent('Give it a title, what it does and a prompt.');
-  await user.type(form.getByLabelText('Title'), 'Style');
+  expect(form.getByRole('alert')).toHaveTextContent('Give it a name, what it does and a prompt.');
+  await user.type(form.getByLabelText('Name'), 'Style');
   await user.type(form.getByLabelText('What it does'), 'Checks again');
   await user.type(form.getByLabelText('Prompt'), 'Look.');
   await user.click(form.getByRole('button', { name: 'Add to the draft' }));
   expect(form.getByRole('alert')).toHaveTextContent('already has an agent named style');
-  await user.clear(form.getByLabelText('Title'));
-  await user.type(form.getByLabelText('Title'), 'Security checker');
+  await user.clear(form.getByLabelText('Name'));
+  await user.type(form.getByLabelText('Name'), 'Security checker');
   await user.click(form.getByRole('button', { name: 'Add to the draft' }));
 
-  // A new check stands after the other checks, before the advisor.
+  // A new agent stands last, where the + was.
   expect(
-    screen.getByRole('button', { name: /^4\. Security checker, checks the work/ }),
+    screen.getByRole('button', { name: /^5\. Security checker, checks the work/ }),
   ).toBeVisible();
   await user.click(screen.getByRole('button', { name: /^2\. DoD checker/ }));
-  await user.click(screen.getByRole('button', { name: /^4\. Security checker/ }));
-  await user.keyboard('{ArrowRight}');
-  // Past the advisor, the last check becomes an advisor; it never goes before the worker.
+  await user.click(screen.getByRole('button', { name: /^5\. Security checker/ }));
+  // The arrows go from agent to agent, round the ring, and move none of them.
+  const picked = (name: RegExp) => screen.getByRole('button', { name, pressed: true });
+  await user.keyboard('{ArrowLeft}');
+  expect(picked(/^4\. Cost estimator/)).toHaveFocus();
+  await user.keyboard('{ArrowRight}{ArrowRight}');
+  expect(picked(/^1\. /)).toHaveFocus();
+  await user.keyboard('{ArrowDown}');
+  expect(picked(/^2\. DoD checker/)).toHaveFocus();
   expect(screen.getByRole('button', { name: /^5\. Security checker/ })).toBeVisible();
-  await user.keyboard('{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}');
-  expect(screen.getByRole('button', { name: /^2\. Security checker/ })).toBeVisible();
-  await user.click(screen.getByRole('button', { name: /^3\. DoD checker/ }));
   await user.keyboard('{Delete}');
   expect(screen.queryByRole('button', { name: /DoD checker/ })).not.toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Draft' })).toHaveTextContent('2 unsaved changes');
@@ -196,4 +212,71 @@ it('names the rounds only when a check that is on can send the work back', () =>
   expect(roundsOf(membersOf({ ...build!, checks: [agent('a', 'A', { enabled: true })] }), 1)).toBe(
     'one round',
   );
+});
+
+it('adds with ⌘ Enter, closes the form with Escape, and removes from the card', async () => {
+  const user = userEvent.setup();
+  renderPage();
+  const add = await screen.findByRole('button', { name: 'Add an agent to the plan loop' });
+  await user.click(add);
+  await user.keyboard('{Escape}');
+  expect(screen.queryByLabelText('What it does')).not.toBeInTheDocument();
+
+  await user.click(add);
+  await user.type(screen.getByLabelText('Name'), 'Security checker');
+  expect(screen.getByText('Tell Security checker what to look for…')).toBeVisible();
+  await user.type(screen.getByLabelText('What it does'), 'Checks security');
+  expect(screen.getByRole('radio', { name: 'Checker' })).toBeChecked();
+  await user.click(screen.getByRole('radio', { name: 'Advisor' }));
+  await user.type(screen.getByLabelText('Prompt'), 'Look.{Meta>}{Enter}{/Meta}');
+  const added = { name: /^5\. Security checker, advises/ };
+  expect(screen.getByRole('button', added)).toBeVisible();
+
+  await user.click(screen.getByRole('button', { name: 'Remove Security checker' }));
+  expect(screen.queryByRole('button', added)).not.toBeInTheDocument();
+});
+
+it("closes the picked agent's card on a click outside it, not inside it or on the draft", async () => {
+  const user = userEvent.setup();
+  renderPage();
+  await user.click(await screen.findByRole('button', { name: /^3\. Style checker/ }));
+  const heading = { level: 2, name: 'Style checker' };
+  await user.click(screen.getByRole('switch', { name: 'Run Style checker' }));
+  await user.click(screen.getByRole('button', { name: /1 unsaved change/ }));
+  expect(screen.getByRole('heading', heading)).toBeVisible();
+
+  await user.click(screen.getByText('Backlog'));
+  expect(screen.queryByRole('heading', heading)).not.toBeInTheDocument();
+});
+
+it('discards the draft on one click', async () => {
+  const user = userEvent.setup();
+  renderPage();
+  await user.click(await screen.findByRole('button', { name: /^3\. Style checker/ }));
+  await user.click(screen.getByRole('switch', { name: 'Run Style checker' }));
+  await user.click(screen.getByRole('button', { name: 'Discard' }));
+  expect(screen.queryByRole('region', { name: 'Draft' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /^3\. Style checker, .*, off$/ })).toBeVisible();
+});
+
+it("changes a role only in the agent's Edit tab, as one change, and back", async () => {
+  const user = userEvent.setup();
+  renderPage();
+  await user.click(await screen.findByRole('button', { name: /^2\. DoD checker/ }));
+  await user.click(screen.getByRole('button', { name: 'Open ↗' }));
+  await user.click(screen.getByRole('tab', { name: 'Edit' }));
+  expect(screen.getByRole('radio', { name: 'Checker' })).toBeChecked();
+  await user.click(screen.getByRole('radio', { name: 'Advisor' }));
+  expect(screen.getByRole('radio', { name: 'Advisor' })).toBeChecked();
+  await user.click(screen.getByRole('button', { name: 'Done' }));
+  expect(screen.getByRole('button', { name: /^2\. DoD checker, advises/ })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '1 unsaved change' }));
+  expect(screen.getByText('Made DoD checker an advisor')).toBeVisible();
+
+  await user.click(screen.getByRole('button', { name: 'Open ↗' }));
+  await user.click(screen.getByRole('tab', { name: 'Edit' }));
+  await user.click(screen.getByRole('radio', { name: 'Checker' }));
+  await user.click(screen.getByRole('button', { name: 'Done' }));
+  expect(screen.getByRole('button', { name: /^2\. DoD checker, checks/ })).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Draft' })).not.toBeInTheDocument();
 });

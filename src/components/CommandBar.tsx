@@ -80,7 +80,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
         id: 'tickets',
         group: 'Go to',
         label: 'Tickets',
-        icon: <Icon name="list" />,
+        icon: <Icon name="ticket" />,
         run: go('/tickets'),
       },
       {

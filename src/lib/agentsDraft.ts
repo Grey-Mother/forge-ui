@@ -14,7 +14,6 @@ export interface Member {
 }
 export type Loops = Partial<Record<Loop, Member[]>>;
 
-const RANK: Record<Role, number> = { work: 0, check: 1, advise: 2 };
 const NOUN: Record<Role, string> = { work: 'worker', check: 'check', advise: 'advisor' };
 const LIST: Record<Role, string> = { work: 'work', check: 'checks', advise: 'advisors' };
 
@@ -36,21 +35,7 @@ export const membersOf = (station: PipelineStation): Member[] => [
 export const loopsOf = (pipeline: Pipeline): Loops =>
   Object.fromEntries(pipeline.stations.map((s) => [s.key, membersOf(s)]));
 
-/** Keeps the worker first, then the checks, then the advisors, each in its own order. */
-export const grouped = (list: Member[]): Member[] =>
-  list.slice().sort((a, b) => RANK[a.role] - RANK[b.role]);
-
-/**
- * The kind an agent takes where it is dropped: among the checks it is a check, among the advisors
- * an advisor; between the two groups it keeps its own. `to` is its place in the list without it.
- */
-export function roleAt(list: Member[], name: string, to: number, role: Role): Role {
-  const rest: Member[] = list.filter((m) => m.agent.name !== name);
-  if (rest[to]?.role === 'check') return 'check';
-  if (rest[to - 1]?.role === 'advise') return 'advise';
-  return role;
-}
-
+/** Moves an agent to `to`, its role as it was. The worker stays first. */
 export const move = (list: Member[], name: string, to: number): Member[] => {
   const next = list.filter((m) => m.agent.name !== name);
   const member = list.find((m) => m.agent.name === name);
@@ -97,7 +82,13 @@ function loopChanges(loop: Loop, was: Member[], now: Member[]): Change[] {
     if (!byName(was, m.agent.name)) add('add', m.agent.name, `Added ${m.agent.title}`);
   for (const m of was)
     if (!byName(now, m.agent.name)) add('remove', m.agent.name, `Removed ${m.agent.title}`);
-  if (kept(was, now) !== kept(now, was)) add('order', '', `New order in the ${loop} loop`);
+  // Only within a kind: the file has a list of each, and no order between them. A check that trades
+  // places with an advisor is how this browser shows the ring, not a change to the pipeline.
+  const reordered = (role: Role): boolean => {
+    const [a, b] = [was, now].map((list) => list.filter((m) => m.role === role));
+    return kept(a!, b!) !== kept(b!, a!);
+  };
+  if (reordered('check') || reordered('advise')) add('order', '', `New order in the ${loop} loop`);
   for (const m of now) {
     const b = byName(was, m.agent.name);
     if (!b) continue;
@@ -140,12 +131,12 @@ export function undo(base: Loops, draft: Loops, change: Change): Loops {
   if (change.kind === 'remove' && b) {
     // Back after the agent it followed, so the loop's other moves stay.
     const i: number = now.findLastIndex((m) => at(m) < at(b));
-    now = grouped(now.toSpliced(i + 1, 0, b));
+    now = now.toSpliced(i + 1, 0, b);
   }
-  if (change.kind === 'order') now = grouped(now.slice().sort((x, y) => at(x) - at(y)));
+  if (change.kind === 'order') now = now.slice().sort((x, y) => at(x) - at(y));
   if (change.kind === 'prompt' && b)
     edit((m) => ({ ...m, agent: { ...m.agent, system_prompt: b.agent.system_prompt } }));
-  if (change.kind === 'role' && b) now = grouped(edit((m) => ({ ...m, role: b.role })));
+  if (change.kind === 'role' && b) edit((m) => ({ ...m, role: b.role }));
   if (change.kind === 'on' && b) edit((m) => ({ ...m, on: b.on }));
   if (change.kind === 'skill' && change.skill) {
     const skill: string = change.skill;
@@ -171,9 +162,13 @@ function stepOf(change: Change, now: Member[]): string {
   const m: Member | undefined = byName(now, change.name);
   const name = `\`${change.name}\``;
   const list = m ? `\`${LIST[m.role]}\`` : 'list';
+  /** The list the agent ends up in, whole: its place there is part of the change. */
+  const reads: string = m
+    ? `, so the ${LIST[m.role]} read ${code(now.filter((x) => x.role === m.role).map((x) => x.agent.name))}`
+    : '';
   switch (change.kind) {
     case 'add':
-      return `Add ${name}, a new ${m ? NOUN[m.role] : 'agent'} titled "${m?.agent.title}": define it with the description and system prompt below and list it in the station's ${list}${m?.on ? '' : ', and in its `off`'}${m ? `, so the ${LIST[m.role]} read ${code(now.filter((x) => x.role === m.role).map((x) => x.agent.name))}` : ''}.`;
+      return `Add ${name}, a new ${m ? NOUN[m.role] : 'agent'} titled "${m?.agent.title}": define it with the description and system prompt below and list it in the station's ${list}${m?.on ? '' : ', and in its `off`'}${reads}.`;
     case 'remove':
       return `Take ${name} out of the station, and out of its \`off\` if it is listed there.`;
     case 'order':
@@ -193,8 +188,8 @@ function stepOf(change: Change, now: Member[]): string {
         : `Switch ${name} off: list it in the station's \`off\`.`;
     case 'role':
       return m?.role === 'check'
-        ? `Move ${name} from the station's \`advisors\` to its \`checks\`: it checks the work and can send it back.`
-        : `Move ${name} from the station's \`checks\` to its \`advisors\`: it runs once, on the finished work, and never blocks.`;
+        ? `Move ${name} from the station's \`advisors\` to its \`checks\`: it checks the work and can send it back${reads}.`
+        : `Move ${name} from the station's \`checks\` to its \`advisors\`: it runs once, on the finished work, and never blocks${reads}.`;
     case 'skill':
       return m && isOff(m, change.skill ?? '')
         ? `Take the skill \`${change.skill}\` off ${name}.`
