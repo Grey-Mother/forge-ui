@@ -76,13 +76,19 @@ jobs:
       # gets the release's version as its version and its appVersion; the appVersion is the
       # chart's default image tag, so chart 1.2.3 runs image tags:1.2.3.
       # The package was checked and the registry login done before the release, so the push is
-      # the only new thing that can fail here.
+      # the only new thing that can fail here. It is tried again, since the registry sometimes
+      # answers "not found" for a moment, and a rerun could not publish this version.
       - name: Publish the chart
         env:
           VERSION: ${{ steps.semantic.outputs.new_release_version }}
         run: |
           helm package chart/forge-ui --version "$VERSION" --app-version "$VERSION"
-          helm push "forge-ui-$VERSION.tgz" "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"
+          for wait in 5 15 30 60 0; do
+            helm push "forge-ui-$VERSION.tgz" "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts" && exit 0
+            sleep "$wait"
+          done
+          echo "::error::The chart $VERSION was not published. The next release needs a new version."
+          exit 1
       # Last, when the release is already out: if it fails, the release stays good and the run only
       # warns. The token belongs to a GitHub App that can do one thing, start workflows in grey-mother.
       - name: Token to start the bump in grey-mother
