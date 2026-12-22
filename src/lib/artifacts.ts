@@ -119,8 +119,11 @@ export function suggestName(text: string): string {
 const AGENT_USER = '*';
 export const isAgent = ({ user_id }: Pick<ArtifactSummary, 'user_id'>): boolean =>
   user_id === AGENT_USER;
-export const authorOf = (artifact: Pick<ArtifactSummary, 'user_id'>): string =>
-  isAgent(artifact) ? 'Agent' : artifact.user_id;
+/** Who made it, by the name `nameOf` gives their email. */
+export const authorOf = (
+  artifact: Pick<ArtifactSummary, 'user_id'>,
+  nameOf: (email: string) => string,
+): string => (isAgent(artifact) ? 'Agent' : nameOf(artifact.user_id));
 
 const DAY_MS = 86_400_000;
 const midnight = (d: Date): number =>

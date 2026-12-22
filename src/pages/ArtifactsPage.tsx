@@ -14,9 +14,11 @@ import {
   useArtifact,
   useArtifactTickets,
   useArtifacts,
+  useCan,
   useCreateArtifact,
   useDeleteArtifact,
   useLinkArtifact,
+  useNameOf,
   useTicketsQuietly,
 } from '../api/queries';
 import type { ArtifactSummary, ArtifactType, CreateArtifact, TicketSummary } from '../api/types';
@@ -41,7 +43,6 @@ import {
 } from '../lib/artifacts';
 import { COLUMNS, columnOf } from '../lib/board';
 import { ago, cx, dateTime, plural } from '../lib/format';
-import { usePref } from '../lib/prefs';
 import { useShortcut } from '../lib/shortcut';
 import { toast } from '../lib/toast';
 
@@ -122,7 +123,7 @@ function Row({
   onPick: () => void;
 }) {
   const { color, icon } = TYPE_LOOK[artifact.type];
-  const author: string = authorOf(artifact);
+  const author: string = authorOf(artifact, useNameOf());
   return (
     <div className="art-rise" style={{ animationDelay: `${delay}ms` }}>
       <button
@@ -146,11 +147,14 @@ function Row({
         </span>
         <span className="min-w-0 flex-1 truncate text-subtitle font-medium">{artifact.name}</span>
         {showAuthor && (
-          <span className="art-author text-muted flex w-33 shrink-0 items-center gap-2 text-body max-md:hidden">
+          <span
+            title={isAgent(artifact) ? undefined : artifact.user_id}
+            className="art-author text-muted flex w-33 shrink-0 items-center gap-2 text-body max-md:hidden"
+          >
             {isAgent(artifact) ? (
               <span aria-hidden className="art-agent" />
             ) : (
-              <Avatar name={author} size={18} />
+              <Avatar name={artifact.user_id} label={author} size={18} />
             )}
             <span className="truncate">{author}</span>
           </span>
@@ -321,10 +325,12 @@ function Tickets({
   artifact,
   attached,
   error,
+  canChange,
   onHover,
   onShow,
 }: {
   artifact: ArtifactSummary;
+  canChange: boolean;
   /** Ticket ids; nothing when they could not be read. */
   attached?: string[];
   error: Error | null;
@@ -368,18 +374,20 @@ function Tickets({
         <span className={cx('text-body font-medium', !on.length && 'text-muted')}>
           {on.length ? plural(on.length, 'ticket') : 'No tickets yet'}
         </span>
-        <button
-          type="button"
-          onClick={() => {
-            hover();
-            setPicking(true);
-          }}
-          aria-label="Attach to a ticket"
-          title="Attach to a ticket"
-          className={cx(ICON_BTN, 'art-plus -mr-1')}
-        >
-          <Icon name="plus" size={12} />
-        </button>
+        {canChange && (
+          <button
+            type="button"
+            onClick={() => {
+              hover();
+              setPicking(true);
+            }}
+            aria-label="Attach to a ticket"
+            title="Attach to a ticket"
+            className={cx(ICON_BTN, 'art-plus -mr-1')}
+          >
+            <Icon name="plus" size={12} />
+          </button>
+        )}
       </div>
       <div className="relative max-h-37 overflow-y-auto">
         <svg
@@ -419,18 +427,20 @@ function Tickets({
             >
               <TicketLine ticket={ticket} />
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                hover();
-                change(ticket.id, false);
-              }}
-              aria-label={`Detach from ${ticket.key}`}
-              title="Detach"
-              className="text-soft hover:text-bad hover:bg-bad/10 mr-1 grid size-6 shrink-0 place-items-center rounded-[5px] transition group-focus-within:opacity-100 group-hover:opacity-100 pointer-fine:opacity-0"
-            >
-              <Icon name="close" size={10} />
-            </button>
+            {canChange && (
+              <button
+                type="button"
+                onClick={() => {
+                  hover();
+                  change(ticket.id, false);
+                }}
+                aria-label={`Detach from ${ticket.key}`}
+                title="Detach"
+                className="text-soft hover:text-bad hover:bg-bad/10 mr-1 grid size-6 shrink-0 place-items-center rounded-[5px] transition group-focus-within:opacity-100 group-hover:opacity-100 pointer-fine:opacity-0"
+              >
+                <Icon name="close" size={10} />
+              </button>
+            )}
           </div>
         ))}
       </div>
@@ -613,11 +623,13 @@ function Reader({
   artifact: ArtifactSummary;
   ticketsPending: boolean;
   onClose: () => void;
-  onDelete: () => void;
+  /** Left out for someone who cannot delete artifacts. */
+  onDelete?: () => void;
   children: ReactNode;
 }) {
   // The whole card shimmers until both its content and its tickets are in.
   const { data, isPending } = useArtifact(artifact.id);
+  const author: string = authorOf(artifact, useNameOf());
   const loading: boolean = isPending || ticketsPending;
   // A link is a card of its own, all there: no box round it, and nothing more to open.
   const linked: boolean = data ? isLink(data.content) : artifact.type === 'link';
@@ -643,12 +655,13 @@ function Reader({
             {artifact.name}
           </h2>
           <p
+            title={isAgent(artifact) ? undefined : artifact.user_id}
             className={cx(
               'text-caption',
               loading ? 'orbit-sk self-start rounded-md text-transparent' : 'text-muted',
             )}
           >
-            {authorOf(artifact)} · {ago(artifact.created)}
+            {author} · {ago(artifact.created)}
           </p>
         </div>
         <CloseButton onClose={onClose} />
@@ -722,15 +735,17 @@ function Reader({
             <span className="flex items-center gap-1.5 max-lg:hidden">
               <Kbd>↑</Kbd>
               <Kbd>↓</Kbd>to move{dot}
-              <Kbd>Esc</Kbd>to close{dot}
+              <Kbd>Esc</Kbd>to close{onDelete && dot}
             </span>
-            <button
-              type="button"
-              onClick={onDelete}
-              className="hover:text-bad flex items-center gap-1.5 transition-colors"
-            >
-              <Kbd>⌫</Kbd>to delete
-            </button>
+            {onDelete && (
+              <button
+                type="button"
+                onClick={onDelete}
+                className="hover:text-bad flex items-center gap-1.5 transition-colors"
+              >
+                <Kbd>⌫</Kbd>to delete
+              </button>
+            )}
           </>
         )}
       </div>
@@ -816,7 +831,9 @@ export function Component() {
   const [params, setParams] = useSearchParams();
   const typeParam: string | null = params.get('type');
   const type: ArtifactType | undefined = isArtifactType(typeParam) ? typeParam : undefined;
-  const me: string = usePref('me');
+  const canWrite: boolean = useCan('artifacts:write');
+  const canDelete: boolean = useCan('artifacts:delete');
+  const nameOf = useNameOf();
   const [q, setQ] = useState('');
   const [limit, setLimit] = useState(PAGE);
   const [side, setSide] = useState<Side>();
@@ -846,7 +863,10 @@ export function Component() {
   const matching: ArtifactSummary[] = all.filter(
     (a) =>
       (!type || a.type === type) &&
-      (!needle || `${a.name} ${authorOf(a)} ${keysOf(a.id)}`.toLowerCase().includes(needle)),
+      (!needle ||
+        `${a.name} ${authorOf(a, nameOf)} ${a.user_id} ${keysOf(a.id)}`
+          .toLowerCase()
+          .includes(needle)),
   );
   const shown: ArtifactSummary[] = matching.slice(0, limit);
   const days = new Map<string, ArtifactSummary[]>();
@@ -880,8 +900,7 @@ export function Component() {
     setLimit(PAGE);
   };
   const remove = () => {
-    if (!read || !open) return;
-    if (!me) return toast('Say who you are in Settings first.');
+    if (!read || !open || !canDelete) return;
     if (!links.data)
       return toast(
         links.error
@@ -905,7 +924,7 @@ export function Component() {
     show({ show: 'artifact', id: matching[to]!.id });
   };
 
-  useShortcut('n', () => show({ show: 'new' }));
+  useShortcut('n', () => canWrite && show({ show: 'new' }));
   useShortcut('/', () => search.current?.focus());
   useShortcut('escape', close);
   useShortcut('arrowdown', () => move(1));
@@ -970,13 +989,13 @@ export function Component() {
       onDragOver={(e) => {
         if (!hasFiles(e)) return;
         e.preventDefault();
-        if (side?.show !== 'new') show({ show: 'new' });
+        if (canWrite && side?.show !== 'new') show({ show: 'new' });
       }}
       onDrop={(e) => {
         if (!hasFiles(e)) return;
         e.preventDefault();
         const file: File | undefined = e.dataTransfer.files[0];
-        if (file) void take(file);
+        if (file && canWrite) void take(file);
       }}
       // Clipped: the side's card is at its full width before the list has made room for it.
       className="flex h-[calc(100dvh-1.5rem)] flex-col gap-5.5 overflow-x-clip px-6 pt-6 max-sm:h-[calc(100dvh-5rem)] max-sm:px-3"
@@ -1020,17 +1039,19 @@ export function Component() {
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={() => show({ show: 'new' })}
-            className="art-plus bg-ink text-bg inline-flex h-8.5 items-center gap-2 rounded-md pr-2 pl-2.75 text-body font-medium whitespace-nowrap transition-opacity hover:opacity-85"
-          >
-            <Icon name="plus" size={12} />
-            New artifact
-            <kbd className="bg-bg/15 text-bg/80 rounded-[5px] px-1.5 py-0.5 font-sans text-micro font-medium">
-              N
-            </kbd>
-          </button>
+          {canWrite && (
+            <button
+              type="button"
+              onClick={() => show({ show: 'new' })}
+              className="art-plus bg-ink text-bg inline-flex h-8.5 items-center gap-2 rounded-md pr-2 pl-2.75 text-body font-medium whitespace-nowrap transition-opacity hover:opacity-85"
+            >
+              <Icon name="plus" size={12} />
+              New artifact
+              <kbd className="bg-bg/15 text-bg/80 rounded-[5px] px-1.5 py-0.5 font-sans text-micro font-medium">
+                N
+              </kbd>
+            </button>
+          )}
         </div>
       </header>
 
@@ -1095,11 +1116,12 @@ export function Component() {
                   artifact={read}
                   ticketsPending={links.isPending}
                   onClose={close}
-                  onDelete={remove}
+                  onDelete={canDelete ? remove : undefined}
                 >
                   <Tickets
                     key={read.id}
                     artifact={read}
+                    canChange={canWrite}
                     attached={links.data && ticketsOf(read.id)}
                     error={links.error}
                     onHover={setHotTicket}

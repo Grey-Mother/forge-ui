@@ -290,7 +290,6 @@ describe('the tickets of each artifact', () => {
         : { id: 't1', artifacts: attached ? [{ id: 'a1' }] : [] };
       return Promise.resolve(new Response(JSON.stringify(body)));
     });
-    setPref('me', 'maya');
     qc = new QueryClient();
   });
   afterEach(() => {
