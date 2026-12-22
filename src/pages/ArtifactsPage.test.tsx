@@ -30,24 +30,23 @@ const TICKET = {
 let onTicket = [PLAN];
 /** Answers a request in forge's place, for a test that needs it late or refused. */
 let answer: (call: string) => Promise<Response> | undefined;
-const refusal = () => new Response('{"description":"Forge said no"}', { status: 409 });
+
+const list = (data: unknown[]) => ({ data, metadata: { total: data.length } });
+/** What forge answers. */
+const bodyOf = (method: string, url: string): unknown => {
+  if (method === 'DELETE') return undefined;
+  if (url.includes('/v1/tickets?')) return list([TICKET]);
+  if (url.includes('/v1/artifacts?')) return list([PLAN, DATA]);
+  if (url.endsWith('/v1/tickets/t1')) return { ...TICKET, artifacts: onTicket };
+  return { ...DATA, content: 'Stage,Runs\nPlan,2' };
+};
 
 const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-  const own = answer(`${init?.method ?? 'GET'} ${url}`);
+  const method = init?.method ?? 'GET';
+  const own = answer(`${method} ${url}`);
   if (own) return own;
-  if (init?.method === 'DELETE' && url.includes('/v1/tickets/t1/artifacts/')) onTicket = [];
-  const list = (data: unknown[]) => ({ data, metadata: { total: data.length } });
-  const body: unknown =
-    init?.method === 'DELETE'
-      ? undefined
-      : url.includes('/v1/tickets?')
-        ? list([TICKET])
-        : url.includes('/v1/artifacts?')
-          ? list([PLAN, DATA])
-          : url.endsWith('/v1/tickets/t1')
-            ? { ...TICKET, artifacts: onTicket }
-            : { ...DATA, content: 'Stage,Runs\nPlan,2' };
-  return Promise.resolve(new Response(JSON.stringify(body)));
+  if (method === 'DELETE' && url.includes('/v1/tickets/t1/artifacts/')) onTicket = [];
+  return Promise.resolve(new Response(JSON.stringify(bodyOf(method, url))));
 });
 const writes = (): string[] =>
   fetchMock.mock.calls.flatMap(([url, init]) => (init?.method ? [`${init.method} ${url}`] : []));
@@ -55,15 +54,9 @@ const writes = (): string[] =>
 function Toast() {
   return <p data-testid="toast">{useToast()}</p>;
 }
-const toasted = (text: string | RegExp) =>
-  waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent(text));
+const toasted = (text: string) =>
+  waitFor(() => expect(screen.getByTestId('toast').textContent).toBe(text));
 const row = (name: RegExp) => screen.queryByRole('button', { name });
-const drop = (file: File) =>
-  fireEvent.drop(screen.getByRole('region', { name: 'Artifacts' }), {
-    dataTransfer: { types: ['Files'], files: [file] },
-  });
-const write = (value: string) =>
-  fireEvent.change(screen.getByLabelText('Content'), { target: { value } });
 const press = (key: string) => fireEvent.keyDown(document.body, { key });
 
 beforeEach(() => {
@@ -166,6 +159,7 @@ it('tells what a new artifact is from its text, and names it', async () => {
 });
 
 describe('deletes', () => {
+  const refusal = () => new Response('{"description":"Forge said no"}', { status: 409 });
   /** Opens the first artifact, deletes it, and a second later the other, which opens by itself. */
   const deleteBoth = async () => {
     onTicket = [];
@@ -212,12 +206,20 @@ describe('deletes', () => {
     await act(() => vi.advanceTimersByTimeAsync(100));
     expect(row(/Flow metrics/)).toBeInTheDocument();
     expect(row(/Runs and cost/)).toBeNull();
-    expect(screen.getByTestId('toast')).toHaveTextContent('Forge said no');
+    expect(screen.getByTestId('toast').textContent).toBe('Forge said no');
   });
 
   it.each([
-    { tickets: 'not read yet', reply: () => new Promise<Response>(() => {}), says: /being read/ },
-    { tickets: 'unreadable', reply: () => Promise.resolve(refusal()), says: /could not be read/ },
+    {
+      tickets: 'not read yet',
+      reply: () => new Promise<Response>(() => {}),
+      says: 'Its tickets are still being read. Try again in a moment.',
+    },
+    {
+      tickets: 'unreadable',
+      reply: () => Promise.resolve(refusal()),
+      says: 'Its tickets could not be read, so it cannot be deleted now.',
+    },
   ])('deletes nothing while its tickets are $tickets', async ({ reply, says }) => {
     answer = (call) => (call === 'GET /api/v1/tickets/t1' ? reply() : undefined);
     fireEvent.click(await screen.findByRole('button', { name: /Flow metrics/ }));
@@ -233,6 +235,12 @@ describe('deletes', () => {
 });
 
 describe('drafts', () => {
+  const drop = (file: File) =>
+    fireEvent.drop(screen.getByRole('region', { name: 'Artifacts' }), {
+      dataTransfer: { types: ['Files'], files: [file] },
+    });
+  const write = (value: string) =>
+    fireEvent.change(screen.getByLabelText('Content'), { target: { value } });
   const openDraft = async () => {
     await screen.findByRole('button', { name: /Flow metrics/ });
     press('n');
@@ -255,7 +263,7 @@ describe('drafts', () => {
     drop(new File(['# Dropped'], 'notes.md'));
     await waitFor(() => expect(screen.getByLabelText('Content')).toHaveValue('# Dropped'));
     drop(new File(['# Another'], 'other.md'));
-    await toasted(/already has text/);
+    await toasted('Your draft already has text, so the file was left out.');
     expect(screen.getByLabelText('Content')).toHaveValue('# Dropped');
   });
 
@@ -264,7 +272,7 @@ describe('drafts', () => {
     const folder = new File([], 'folder');
     folder.text = () => Promise.reject(new DOMException('', 'NotFoundError'));
     drop(folder);
-    await toasted(/could not be read/);
+    await toasted('That could not be read. Drop one text file, no folder.');
   });
 
   it('clears a draft that was saved after the composer was closed, and stays put', async () => {
@@ -292,6 +300,45 @@ describe('drafts', () => {
     await answerSave();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add artifact' })).toBeEnabled());
     expect(screen.getByLabelText('Content')).toHaveValue('example.com/next');
+    await toasted('Added. What you wrote since is not saved yet.');
+  });
+
+  it('says nothing of a draft that was emptied while it was saved', async () => {
+    await openDraft();
+    write('example.com/docs');
+    const answerSave = addSlowly();
+    write('');
+    await answerSave();
+    await waitFor(() => expect(row(/Runs and cost/)).toHaveClass('art-fresh'));
+    await toasted('');
+  });
+
+  it('keeps what was written while a dropped file was read', async () => {
+    await openDraft();
+    let read: (text: string) => void = () => {};
+    const file = new File([], 'notes.md');
+    file.text = () => new Promise((done) => (read = done));
+    drop(file);
+    write('Typed meanwhile');
+    await act(async () => read('# Dropped'));
+    await toasted('Your draft already has text, so the file was left out.');
+    expect(screen.getByLabelText('Content')).toHaveValue('Typed meanwhile');
+  });
+
+  it('is added once, however often ⌘ Enter is pressed during the save', async () => {
+    await openDraft();
+    write('example.com/docs');
+    const answerSave = addSlowly();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add artifact' })).toBeDisabled(),
+    );
+    const again = () =>
+      fireEvent.keyDown(screen.getByLabelText('Content'), { key: 'Enter', metaKey: true });
+    again();
+    again();
+    await answerSave();
+    await screen.findByRole('region', { name: 'Runs and cost' });
+    expect(writes()).toEqual(['POST /api/v1/artifacts']);
   });
 });
 

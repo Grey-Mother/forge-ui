@@ -926,8 +926,10 @@ export function Component() {
     create.mutate(body, {
       onSuccess: ({ id }) => {
         setFresh(id);
-        // Written on since: that text is not saved yet.
-        if (now.current.draft !== draft) return;
+        if (now.current.draft !== draft) {
+          if (!isBlank(now.current.draft)) toast('Added. What you wrote since is not saved yet.');
+          return;
+        }
         setDraft(NO_DRAFT);
         if (!now.current.composing) return;
         pickType();
