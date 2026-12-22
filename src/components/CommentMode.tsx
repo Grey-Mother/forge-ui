@@ -202,6 +202,26 @@ function Initials() {
   );
 }
 
+const when = ({ at }: Message): string => ago(at).replace(/^just | ago$/, '');
+
+/** Claude's place in the thread until its answer is there. */
+function Working({ since }: { since: Message }) {
+  return (
+    <div role="status" className="grid grid-cols-[24px_1fr] items-center gap-x-2 gap-y-1.5">
+      <span aria-hidden className="comment-dots">
+        <i />
+        <i />
+        <i />
+      </span>
+      <span className="flex items-center gap-2">
+        <span className="text-subtitle font-medium">Claude</span>
+        <span className="text-soft text-caption">{when(since)}</span>
+      </span>
+      <span className="text-soft col-start-2">Working…</span>
+    </div>
+  );
+}
+
 /** Who wrote a message, and when. */
 function Byline({ message }: { message: Message }) {
   const me: string = usePref('me') || 'You';
@@ -219,9 +239,7 @@ function Byline({ message }: { message: Message }) {
         <ClaudeAvatar size={24} />
       )}
       <span className="truncate text-subtitle font-medium">{mine ? me : 'Claude'}</span>
-      <span className="text-soft text-caption whitespace-nowrap">
-        {ago(message.at).replace(/^just | ago$/, '')}
-      </span>
+      <span className="text-soft text-caption whitespace-nowrap">{when(message)}</span>
     </div>
   );
 }
@@ -362,12 +380,7 @@ function Thread({
               )}
             </div>
           ))}
-          {working && (
-            <p role="status" className="text-soft flex items-center gap-2">
-              <ClaudeAvatar size={24} />
-              Working on it…
-            </p>
-          )}
+          {working && last && <Working since={last} />}
         </div>
         {/* It stays while Claude works, so what you are writing does too. */}
         <MessageField label="Reply to Claude" onSend={onReply} className="shrink-0 px-4 pb-4" />
