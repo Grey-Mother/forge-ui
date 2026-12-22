@@ -1154,6 +1154,10 @@ dialog.orbit-sheet::backdrop {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
+/* Inside the row: the list cuts off what is outside it. */
+[data-tabbed] .art-group button:focus-visible {
+  outline-offset: -2px;
+}
 .art-body {
   display: grid;
   flex: 1;
