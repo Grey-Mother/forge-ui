@@ -297,6 +297,25 @@ it.each([
   );
 });
 
+it.each([
+  { role: 'member', locked: true },
+  { role: 'approver', locked: false },
+] as const)('keeps why a ticket needs no approval from a $role: $locked', async (scenario) => {
+  const { role, locked } = scenario;
+  const user = userEvent.setup();
+  renderTicket({ risk: { level: 'R0', reason: 'docs' } }, { role });
+  await user.click(await screen.findByLabelText('Ticket actions'));
+  await user.click(screen.getByRole('button', { name: 'Edit' }));
+  const dialog = within(screen.getByRole('dialog'));
+  const reason = dialog.getByRole('textbox', { name: /^Why this risk level/ });
+  expect(reason.matches(':disabled')).toBe(locked);
+  expect(dialog.queryByText('Why this risk level (approvers only)') !== null).toBe(locked);
+
+  // NOTE: with a risk that has gates, the reason is anyone's to give.
+  await user.selectOptions(dialog.getByRole('combobox', { name: 'Risk' }), 'R1');
+  expect(reason).toBeEnabled();
+});
+
 it('decides the open gate: changes need a comment, which goes to forge', async () => {
   const user = userEvent.setup();
   renderTicket({
