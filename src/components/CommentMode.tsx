@@ -24,7 +24,7 @@ interface Pin extends Point {
   el: Element;
   /** As it was when the comment was left: a reply says the same, though a reload replaced it. */
   target: CommentTarget;
-  /** What was said on it, oldest first. Claude is at work while the last word is yours. */
+  /** What was said on it, oldest first. */
   messages: Message[];
 }
 
@@ -202,6 +202,12 @@ function Initials() {
   );
 }
 
+const youSaid = (text: string): Message => ({ from: 'you', text, at: Date.now() });
+
+/** How many of your messages Claude has yet to answer. An answer too many answers nothing. */
+const unanswered = (messages: Message[]): number =>
+  messages.reduce((count, { from }) => (from === 'you' ? count + 1 : Math.max(0, count - 1)), 0);
+
 const when = ({ at }: Message): string => ago(at).replace(/^just | ago$/, '');
 
 /** Claude's place in the thread until its answer is there. */
@@ -259,7 +265,8 @@ function Thread({
   const list = useRef<HTMLDivElement>(null);
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   const last: Message | undefined = pin.messages.at(-1);
-  const working: boolean = last?.from === 'you';
+  const asked: Message | undefined = pin.messages.findLast(({ from }) => from === 'you');
+  const working: boolean = unanswered(pin.messages) > 0;
   const count: number = pin.messages.length;
   /** How many messages there were when you last looked. */
   const [read, setRead] = useState(count);
@@ -380,13 +387,37 @@ function Thread({
               )}
             </div>
           ))}
-          {working && last && <Working since={last} />}
+          {working && asked && <Working since={asked} />}
         </div>
         {/* It stays while Claude works, so what you are writing does too. */}
         <MessageField label="Reply to Claude" onSend={onReply} className="shrink-0 px-4 pb-4" />
       </div>
     </div>
   );
+}
+
+/**
+ * Where the overlay goes. A modal dialog makes the rest of the page inert, so inside one the
+ * overlay has to be its child. It is moved, not drawn again, when a dialog opens or closes: that
+ * would take the pins with it, and what is being written in them.
+ */
+function useHost(active: boolean): HTMLElement {
+  const [host] = useState(() => document.createElement('div'));
+  useEffect(() => {
+    if (!active) return;
+    const settle = () => {
+      const parent: Element = document.querySelector('dialog[open]') ?? document.body;
+      if (host.parentElement !== parent) parent.append(host);
+    };
+    settle();
+    const observer = new MutationObserver(settle);
+    observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['open'] });
+    return () => {
+      observer.disconnect();
+      host.remove();
+    };
+  }, [active, host]);
+  return host;
 }
 
 /**
@@ -450,6 +481,7 @@ export function CommentMode() {
   // ponytail: pins follow a scroll or a resize, not a layout that shifts by itself. An element
   // that a hot reload replaced keeps its pin where it was.
   const pinned: boolean = pins.length > 0;
+  const host: HTMLElement = useHost(on || pinned);
   useEffect(() => {
     if (!pinned) return;
     const place = () =>
@@ -516,7 +548,7 @@ export function CommentMode() {
       id,
       el,
       target,
-      messages: [{ from: 'you', text, at: Date.now() }],
+      messages: [youSaid(text)],
       ...cornerOf(el),
     };
     // On the page before it is sent, so an answer always finds its pin.
@@ -531,16 +563,15 @@ export function CommentMode() {
     return true;
   };
   const reply = async (pin: Pin, text: string): Promise<boolean> => {
-    const sent: boolean = await send(pin.id, text, pin.target, pin.messages);
-    if (sent) {
+    const message: Message = youSaid(text);
+    const change = (next: (messages: Message[]) => Message[]) =>
       setPins((all) =>
-        all.map((p) =>
-          p.id === pin.id
-            ? { ...p, messages: [...p.messages, { from: 'you', text, at: Date.now() }] }
-            : p,
-        ),
+        all.map((p) => (p.id === pin.id ? { ...p, messages: next(p.messages) } : p)),
       );
-    }
+    // There before it is sent, as in `comment`: a quick answer would count for an earlier message.
+    change((messages) => [...messages, message]);
+    const sent: boolean = await send(pin.id, text, pin.target, pin.messages);
+    if (!sent) change((messages) => messages.filter((m) => m !== message));
     return sent;
   };
 
@@ -548,7 +579,6 @@ export function CommentMode() {
   const target: Element | null = picked?.el ?? hovered;
   const name: string | undefined = target ? componentsOf(target, 1)[0] : undefined;
 
-  // A modal dialog makes the rest of the page inert, so inside one the overlay has to be its child.
   return createPortal(
     // Dark on a light page too, as Claude's own comments are.
     <div data-comment-ui="" className="dark text-ink">
@@ -582,6 +612,6 @@ export function CommentMode() {
         </div>
       )}
     </div>,
-    document.querySelector('dialog[open]') ?? document.body,
+    host,
   );
 }
