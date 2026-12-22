@@ -19,7 +19,7 @@ The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API 
 - **Agents**: every loop of forge's pipeline (`GET /v1/pipeline`) as a ring of its agents, base agent first. Pick an agent for its description, model, skills and prompt. Changes go into a draft, kept in the browser until forge's pipeline file changes: drag an agent round the ring to reorder it (a checker and an advisor can trade places, each keeping its role: forge has no order between the two, so that alone is no change to send), change its role in its prompt's Edit tab, switch it or one of its skills off, edit its prompt, add one with `+`, or remove the picked one with ⌫. "Send for review" turns the draft into one R3 chore ticket, tagged `pipeline`, asking for those changes to `chart/forge/pipeline.yaml`; they go live once that ticket is merged and forge rolls out.
 - **Sign-in**: with your work Google account. Nobody signs up: an admin invites you by email first.
 - **People**: who has access and what each role can do. An admin invites people, changes their role, and removes them. Forge sends no email, so the page gives you the link to send.
-- **Settings**: your nickname, the theme, and forge's health. Everyone sees your nickname, or else your Google name, instead of your email; the email shows on hover, and next to the name when two people share one.
+- **Settings**: your nickname, the theme, how to connect an AI client, and forge's health. The MCP part creates and revokes your personal tokens and gives the setup for Claude Code, Cursor and others. Everyone sees your nickname, or else your Google name, instead of your email; the email shows on hover, and next to the name when two people share one.
 
 ## Quick start
 
@@ -176,7 +176,7 @@ The settings you are most likely to change. All of them, with their defaults, ar
 
 ### How the chart runs the image
 
-The image is nginx serving the static build. It sends `/api/v1/` and `/api/health` to `FORGE_API_URL`, answers 404 for the rest of `/api/`, and sends every other unknown path to `index.html`.
+The image is nginx serving the static build. It sends `/api/v1/`, `/api/health` and `/mcp` to `FORGE_API_URL`, answers 404 for the rest of `/api/`, and sends every other unknown path to `index.html`.
 
 | What             | Value                                                                                                                                                                                                                                                                                      |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -192,8 +192,8 @@ The image is nginx serving the static build. It sends `/api/v1/` and `/api/healt
 
 - **Keep `/etc/nginx/conf.d` writable.** nginx's config is written there at startup. With a read-only root and no `emptyDir` there, the container exits with "can't create /etc/nginx/conf.d/default.conf".
 - **Forge's name must resolve when nginx starts**, or the container exits and Kubernetes starts it again. After that nginx keeps the address, so point it at a Service, not at a pod.
-- **It needs a forge with sign-in.** Forge signs people in and checks their role on every request; this UI and its nginx hold no secret and decide nothing. With an older forge the UI cannot find out who you are and shows an error instead of the board.
-- **nginx keeps the agents' routes from browsers.** Forge answers its run routes and the budget without a sign-in, for the agent pods and the runner controller in the cluster. nginx answers `404` for those, and for anything that is not `/api/v1` or `/api/health`.
+- **It needs a forge with sign-in.** Forge signs people in and checks their role on every request; this UI and its nginx hold no secret and decide nothing. With an older forge the UI cannot find out who you are and shows an error instead of the board. The MCP part of Settings needs a forge that has `/mcp` and personal tokens, so release that forge first.
+- **nginx keeps the agents' routes from browsers.** Forge answers its run routes and the budget without a sign-in, for the agent pods and the runner controller in the cluster. nginx answers `404` for those, and for anything else under `/api/`.
 
 ### Opening the UI with the Ingress
 

@@ -1,11 +1,6 @@
-import { useEffect, useState } from 'react';
 import type { Role } from '../api/types';
 import { ROLE_NAME } from '../lib/people';
-import { Icon } from './ui';
-
-/** How long "Copied" stays on the button. */
-const SAID_MS: number = 2_000;
-const COPIED: string = 'Copied';
+import { CopyButton } from './CopyButton';
 
 /** An unsent email in the person's own mail app: forge sends none. */
 function draftTo(emails: string[]): string {
@@ -18,48 +13,6 @@ function draftTo(emails: string[]): string {
   const draft: string = `mailto:${to}?subject=${subject}&body=${body}`;
 
   return draft;
-}
-
-function CopyLink() {
-  const [said, setSaid] = useState('');
-  useEffect(() => {
-    // NOTE: that it failed, and what to do about it, stays to be read.
-    if (said !== COPIED) return;
-    const timer = setTimeout(() => setSaid(''), SAID_MS);
-    return () => clearTimeout(timer);
-  }, [said]);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(window.location.origin);
-      setSaid(COPIED);
-    } catch {
-      setSaid('Could not copy. Select the address and copy it.');
-    }
-  };
-
-  const copied: boolean = said === COPIED;
-  return (
-    <>
-      <button
-        type="button"
-        className="btn btn-pri min-w-28"
-        data-autofocus
-        onClick={() => void copy()}
-      >
-        {copied && <Icon name="check" />}
-        {copied ? COPIED : 'Copy link'}
-      </button>
-      <span
-        role="status"
-        className={
-          copied || !said ? 'sr-only' : 'text-bad order-last w-full text-center text-caption'
-        }
-      >
-        {said}
-      </span>
-    </>
-  );
 }
 
 /** An invitation to hand over: who it is for, what they may do, and the address to send them. */
@@ -81,7 +34,13 @@ export function InvitationCard({ emails, role }: { emails: string[]; role: Role 
         </p>
       </div>
       <div className="mt-5 flex flex-wrap justify-center gap-2">
-        <CopyLink />
+        <CopyButton
+          text={window.location.origin}
+          label="Copy link"
+          failed="Could not copy. Select the address and copy it."
+          className="btn-pri min-w-28"
+          data-autofocus
+        />
         <a className="btn" href={draftTo(emails)}>
           Write an email
         </a>

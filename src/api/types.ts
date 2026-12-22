@@ -259,6 +259,34 @@ export type InviteUser = Pick<User, 'email' | 'role'>;
 /** The body of PATCH /v1/users/me. An empty nickname takes it away. */
 export type UpdateMe = Required<Pick<User, 'nickname'>>;
 
+/** What a token may do at most; its owner's role limits it too. Only `approve` decides gates. */
+export type TokenAccess = 'read' | 'write' | 'approve';
+
+/** How long a token may work, in days. */
+export const TOKEN_DAYS = [7, 30, 60, 90] as const;
+export type TokenDays = (typeof TOKEN_DAYS)[number];
+
+/** A personal token, for a client that is not this UI. Forge never shows its secret again. */
+export interface Token {
+  id: string;
+  name: string;
+  access: TokenAccess;
+  expires: string;
+  /** To the minute. Left out when nothing has used it. */
+  last_used?: string;
+  created: string;
+}
+
+/** The body of POST /v1/users/me/tokens. */
+export interface CreateToken extends Pick<Token, 'name' | 'access'> {
+  expires_in_days: TokenDays;
+}
+
+/** The only answer that has the token itself. */
+export interface CreatedToken extends Token {
+  token: string;
+}
+
 /** The body of PATCH /v1/users/{id}: at least one field. */
 export interface UpdateUser {
   role?: Role;
