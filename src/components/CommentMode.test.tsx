@@ -41,7 +41,7 @@ const commentOn = async (el: Element) => {
 /** Claude's answer, as the dev server's socket brings it. */
 const answer = (note: string) => {
   const [, init] = fetchMock.mock.calls[0]!;
-  const { id } = JSON.parse(String(init?.body));
+  const { id }: { id: string } = JSON.parse(String(init?.body));
   act(() => void dispatchEvent(new CustomEvent('comment:done', { detail: { id, note } })));
 };
 
@@ -69,6 +69,15 @@ it('shows Claude at work until every message has its answer', async () => {
   expect(screen.getByText('Working…')).toBeInTheDocument();
   answer('Made it blue');
   expect(screen.queryByText('Working…')).toBeNull();
+});
+
+it('shows Claude at work on a reply that follows an answer too many', async () => {
+  await commentOn(screen.getByText('Open'));
+  answer('Went quiet');
+  answer('Made it bigger after all');
+  send('Reply to Claude', 'And blue');
+  await waitFor(() => expect(screen.getByLabelText('Reply to Claude')).toHaveValue(''));
+  expect(screen.getByText('Working…')).toBeInTheDocument();
 });
 
 it('counts an answer that beats the reply it is for', async () => {
