@@ -79,6 +79,9 @@
   --orbit-blob: #dd7a5c;
   --orbit-lead: #c4552f;
   --orbit-gate: #c2410c;
+  /* The Artifacts page: the types that have no colour of their own elsewhere. */
+  --artifact-design: #c2477f;
+  --artifact-link: #3b6fd8;
 }
 @utility shadow-card {
   --tw-shadow: var(--shadow-card);
@@ -107,6 +110,8 @@
   --color-plan: #4fb6cc;
   --color-run: #93a6ea;
   --orbit-gate: var(--color-human);
+  --artifact-design: #e07aa8;
+  --artifact-link: #86a9f2;
   --shadow-card:
     0 0 0 1px rgb(255 255 255 / 0.07), 0 1px 2px -1px rgb(0 0 0 / 0.5),
     0 2px 4px 0 rgb(0 0 0 / 0.35);
@@ -827,9 +832,9 @@
   .orbit-shimmer {
     background: linear-gradient(
         90deg,
-        var(--color-muted) 40%,
-        var(--color-claude) 50%,
-        var(--color-muted) 60%
+        var(--shimmer, var(--color-muted)) 40%,
+        var(--shimmer-light, var(--color-claude)) 50%,
+        var(--shimmer, var(--color-muted)) 60%
       )
       0 0 / 250% 100%;
     background-clip: text;
@@ -1072,6 +1077,8 @@ dialog.orbit-sheet {
   max-height: none;
   margin: 18px 18px 18px auto;
   border-radius: 16px;
+  /* Only what is inside scrolls, never the sheet too. */
+  overflow: hidden;
 }
 dialog.orbit-sheet[open] {
   animation: orbit-sheet 0.45s var(--ease-out-soft);
@@ -1108,6 +1115,9 @@ dialog.orbit-sheet::backdrop {
   align-items: center;
   gap: 10px;
   overflow: visible;
+  /* A long name wraps: on one line it would make the whole sheet scroll sideways. */
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--color-ink);
   font: 600 18px/1.25 var(--font-sans);
   letter-spacing: -0.015em;
@@ -1125,6 +1135,125 @@ dialog.orbit-sheet::backdrop {
 }
 .orbit-sheet.lead > div > :first-child > h2::before {
   background: var(--orbit-lead);
+}
+/* An artifact's sheet is no agent's: no blob. */
+.orbit-sheet.art-sheet > div > :first-child > h2::before {
+  display: none;
+}
+
+/* The Artifacts page: the list by day, and beside it the artifact you read or the one you add. */
+.art-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.art-body {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+/* Under 1024px the card covers the list; from there on the list makes room for it. */
+.art-side {
+  position: fixed;
+  inset: 12px;
+  z-index: 30;
+  animation: art-in 0.45s var(--ease-out-soft) both;
+}
+@media (width < 40rem) {
+  .art-side {
+    bottom: 68px;
+  }
+}
+@media (width >= 40rem) {
+  .art-group {
+    grid-template-columns: 92px minmax(0, 1fr);
+  }
+}
+@media (width >= 64rem) {
+  .art-body {
+    grid-template-columns: minmax(0, 1fr) var(--side);
+    column-gap: var(--gap);
+    transition:
+      grid-template-columns 0.45s var(--ease-out-soft),
+      column-gap 0.45s var(--ease-out-soft);
+  }
+  .art-side {
+    position: absolute;
+    inset: 1px auto 1px 1px;
+    width: calc(var(--card) - 2px);
+    transition: width 0.45s var(--ease-out-soft);
+  }
+}
+.art-side.art-leaving {
+  animation: orbit-leaving 0.38s ease-out both;
+}
+@keyframes art-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+.art-rise {
+  animation: pop 0.6s var(--ease-out-soft) backwards;
+}
+.art-author {
+  animation: vt-fade-in 0.3s ease both;
+}
+.art-agent {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 52% 48% 56% 44% / 50% 56% 44% 50%;
+  background: var(--orbit-blob);
+}
+/* One just added. */
+.art-fresh {
+  animation: art-fresh 1.8s ease-out;
+}
+@keyframes art-fresh {
+  from {
+    background: color-mix(in srgb, var(--color-claude) 16%, transparent);
+  }
+}
+.art-plus svg {
+  transition: rotate 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.art-plus:hover svg {
+  rotate: 90deg;
+}
+/* The branch from an artifact to its tickets; the one under the pointer is traced in coral. */
+.art-twig,
+.art-trace {
+  fill: none;
+  stroke: var(--color-dim);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+}
+.art-twig {
+  animation: art-twig 0.55s var(--ease-out-soft) backwards;
+}
+@keyframes art-twig {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+.art-trace {
+  stroke: var(--color-claude);
+  stroke-dashoffset: 1;
+  opacity: 0;
+  transition:
+    opacity 0.25s,
+    stroke-dashoffset 0s 0.25s;
+}
+.art-trace[data-hot='true'] {
+  stroke-dashoffset: 0;
+  opacity: 1;
+  transition: stroke-dashoffset 0.5s var(--ease-out-soft);
+}
+.orbit-shimmer.art-line {
+  --shimmer: var(--orbit-lead);
+  --shimmer-light: color-mix(in srgb, var(--orbit-lead) 40%, var(--color-bg));
 }
 
 /* Comment mode (C on the dev server): the picked element's frame, the composer's card, its

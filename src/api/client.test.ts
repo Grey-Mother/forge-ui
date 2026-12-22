@@ -128,13 +128,27 @@ it('says forge is unreachable when the request never gets there', async () => {
   });
 });
 
-it('asks for one page of artifacts, filtered and sorted by forge', async () => {
-  const page = { metadata: { limit: 25, page: 2, total: 30 }, data: [{ id: 'a1' }] };
-  fetchMock.mockImplementation(() => Promise.resolve(json(page)));
-  expect(await Api.listArtifacts({ type: 'design', sort: 'modified', page: 2 })).toEqual(page);
-  expect(call().url).toBe('/api/v1/artifacts?sort=modified&page=2&limit=25&type=design');
-  await Api.listArtifacts();
-  expect(call(1).url).toBe('/api/v1/artifacts?sort=-created&page=1&limit=25');
+it('reads every page of artifacts, newest first', async () => {
+  const page = (n: number, id: string) =>
+    json({ metadata: { limit: 50, page: n, total: 2 }, data: [{ id }] });
+  fetchMock.mockResolvedValueOnce(page(1, 'a1')).mockResolvedValueOnce(page(2, 'a2'));
+  expect(await Api.listArtifacts()).toEqual([{ id: 'a1' }, { id: 'a2' }]);
+  expect(call().url).toBe('/api/v1/artifacts?sort=-created&limit=50&page=1');
+  expect(call(1).url).toBe('/api/v1/artifacts?sort=-created&limit=50&page=2');
+});
+
+it('finds the tickets that have an artifact, past one deleted meanwhile', async () => {
+  fetchMock.mockImplementation((input) => {
+    const url = String(input);
+    return Promise.resolve(
+      url.includes('?')
+        ? json({ metadata: { total: 3 }, data: [{ id: 't1' }, { id: 't2' }, { id: 't3' }] })
+        : url.endsWith('t2')
+          ? json({ description: 'gone' }, 404)
+          : json({ id: 'x', artifacts: [{ id: 'a1' }] }),
+    );
+  });
+  expect(await Api.listArtifactTickets()).toEqual({ a1: ['t1', 't3'] });
 });
 
 it('saves an artifact with its content, and reads one back with it', async () => {

@@ -1,5 +1,5 @@
 import { invalidIf, type Invalid } from '../components/Field';
-import type { ArtifactType, CreateArtifact } from '../api/types';
+import type { ArtifactSummary, ArtifactType, CreateArtifact } from '../api/types';
 import { ARTIFACT_TYPES } from '../api/types';
 
 export const ARTIFACT_LABEL: Record<ArtifactType, string> = {
@@ -19,7 +19,7 @@ export const openable = (url: string) => /^https?:\/\//.test(url);
 const PRESIGNED = /[?&](X-Amz-Signature|X-Amz-Credential|X-Amz-Expires|AWSAccessKeyId|Signature)=/i;
 
 // NOTE: forge takes up to 1 MB of content
-const MAX_CONTENT = 1_048_576;
+export const MAX_CONTENT = 1_048_576;
 
 /** The form's text as the body of POST /v1/artifacts, or what is wrong with it. */
 export function toCreateArtifact(form: Record<string, string>): CreateArtifact | Invalid {
@@ -46,4 +46,84 @@ export function toCreateArtifact(form: Record<string, string>): CreateArtifact |
   if (invalid) return invalid;
   // NOTE: no problem means isArtifactType held above.
   return { type: type as ArtifactType, name, content };
+}
+
+const LONE_LINK = /^(https?|s3):\/\/\S+$/i;
+const WEB_ADDRESS = /^([\w-]+\.)+[a-z]{2,}(:\d+)?([/?#]\S*)?$/i;
+
+/** The link a text is, `https://` added when it was left out. Nothing for any other text. */
+export function linkIn(text: string): string | undefined {
+  const trimmed: string = text.trim();
+  if (LONE_LINK.test(trimmed)) return trimmed;
+  return WEB_ADDRESS.test(trimmed) ? `https://${trimmed}` : undefined;
+}
+
+function cellsOf(line: string, separator: string): string[] {
+  const cells: string[] = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch: string = line[i]!;
+    if (ch === '"' && quoted && line[i + 1] === '"') {
+      cell += '"';
+      i++;
+    } else if (ch === '"') quoted = !quoted;
+    else if (ch === separator && !quoted) {
+      cells.push(cell.trim());
+      cell = '';
+    } else cell += ch;
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+/** A CSV or TSV text as rows, its header first. Nothing when it is not a table. */
+// ponytail: a quoted cell with a line break in it is read as no table; a CSV parser if data has them.
+export function tableIn(text: string): string[][] | undefined {
+  const lines: string[] = text.split(/\r?\n/).filter((line) => line.trim());
+  if (lines.length < 2 || /^[#|[{]/.test(lines[0]!.trim())) return undefined;
+  const separator: string = lines[0]!.includes('\t') ? '\t' : ',';
+  const rows: string[][] = lines.map((line) => cellsOf(line, separator));
+  const width: number = rows[0]!.length;
+  return width > 1 && rows.every((row) => row.length === width) ? rows : undefined;
+}
+
+/** What a new artifact's text looks like: a link, a table, or else a plan. */
+export function guessType(text: string): ArtifactType | undefined {
+  if (!text.trim()) return undefined;
+  if (linkIn(text)) return 'link';
+  return tableIn(text) ? 'data' : 'plan';
+}
+
+/** A name from the text itself: a link's address, or a plan's first heading. */
+export function suggestName(text: string): string {
+  const link: string | undefined = linkIn(text);
+  if (!link) return /^#{1,3}\s+(.+)$/m.exec(text)?.[1]?.trim().slice(0, 90) ?? '';
+  const address: string = link.replace(/^\w+:\/\/(www\.)?/i, '').replace(/\/?([?#].*)?$/, '');
+  return address.length > 48 ? address.split('/')[0]! : address;
+}
+
+/** The user forge writes for an agent. */
+const AGENT_USER = '*';
+export const isAgent = ({ user_id }: Pick<ArtifactSummary, 'user_id'>): boolean =>
+  user_id === AGENT_USER;
+export const authorOf = (artifact: Pick<ArtifactSummary, 'user_id'>): string =>
+  isAgent(artifact) ? 'Agent' : artifact.user_id;
+
+const DAY_MS = 86_400_000;
+const midnight = (d: Date): number =>
+  new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+
+/** The heading a time goes under in a list by day. A week starts on Sunday. */
+export function dayOf(iso: string, now: Date = new Date()): string {
+  const d: Date = new Date(iso);
+  // NOTE: rounded, since a day the clocks change on is not 24 hours.
+  const days: number = Math.round((midnight(now) - midnight(d)) / DAY_MS);
+  if (days <= 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  if (days <= now.getDay()) return 'This week';
+  if (days <= now.getDay() + 7) return 'Last week';
+  const month = (style: 'short' | 'long'): string => d.toLocaleDateString('en', { month: style });
+  if (d.getFullYear() !== now.getFullYear()) return `${month('short')} ${d.getFullYear()}`;
+  return d.getMonth() === now.getMonth() ? `Earlier in ${month('short')}` : month('long');
 }

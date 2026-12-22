@@ -1,300 +1,1102 @@
-import { useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type FormEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 import { useSearchParams } from 'react-router';
-import { ARTIFACT_PAGE_SIZE } from '../api';
-import { useArtifacts, useCreateArtifact, useDeleteArtifact } from '../api/queries';
-import type { ArtifactSort, ArtifactSummary } from '../api/types';
-import { ARTIFACT_SORTS, ARTIFACT_TYPES } from '../api/types';
-import { Avatar, Empty, Icon, PageHeader } from '../components/ui';
-import { ArtifactLink } from '../components/ArtifactLink';
-import { ARTIFACT_LABEL, isArtifactType, toCreateArtifact } from '../lib/artifacts';
-import { ago, cx } from '../lib/format';
-import { Field, isInvalid, useProblems } from '../components/Field';
-import { nudge } from '../lib/nudge';
+import {
+  useArtifact,
+  useArtifactTickets,
+  useArtifacts,
+  useCreateArtifact,
+  useDeleteArtifact,
+  useLinkArtifact,
+  useTicketsQuietly,
+} from '../api/queries';
+import type { ArtifactSummary, ArtifactType, CreateArtifact, TicketSummary } from '../api/types';
+import { ARTIFACT_TYPES } from '../api/types';
+import { ArtifactContent, ContentSkeleton } from '../components/ArtifactLink';
+import { Dialog } from '../components/Dialog';
+import { isInvalid, type Invalid } from '../components/Field';
+import { Avatar, ColumnIcon, Icon } from '../components/ui';
+import {
+  ARTIFACT_LABEL,
+  MAX_CONTENT,
+  authorOf,
+  dayOf,
+  guessType,
+  isAgent,
+  isArtifactType,
+  linkIn,
+  suggestName,
+  tableIn,
+  toCreateArtifact,
+} from '../lib/artifacts';
+import { COLUMNS, columnOf } from '../lib/board';
+import { ago, cx, dateTime, plural } from '../lib/format';
+import { usePref } from '../lib/prefs';
+import { useShortcut } from '../lib/shortcut';
 import { toast } from '../lib/toast';
 
-const TYPE_COLOR = {
-  plan: 'var(--color-plan)',
-  design: 'var(--color-claude)',
-  data: 'var(--color-run)',
-  link: 'var(--color-soft)',
-} as const;
-const SORT_LABEL: Record<ArtifactSort, string> = {
-  '-created': 'Newest first',
-  created: 'Oldest first',
-  '-modified': 'Latest change first',
-  modified: 'Earliest change first',
+/** How many rows the list starts with, and how many more "Show older" brings. */
+const PAGE = 25;
+/** How long a delete can be undone: forge's own is for good, so it is sent only after this. */
+const UNDO_MS = 7000;
+/** How long the side's card takes to go. */
+const LEAVE_MS = 450;
+
+const TYPE_LOOK: Record<ArtifactType, { many: string; color: string; icon: string }> = {
+  plan: {
+    many: 'Plans',
+    color: 'var(--color-plan)',
+    icon: 'M2 4.4l1.3 1.3L5.6 3M8.2 4.4H14M2 11.4l1.3 1.3L5.6 10M8.2 11.4H14',
+  },
+  design: {
+    many: 'Designs',
+    color: 'var(--artifact-design)',
+    icon: 'M3.75 1.75h5.25L12.25 5v9.25h-8.5zM8.75 1.75V5.25h3.5M6 8.5h4M6 11h2.75',
+  },
+  data: {
+    many: 'Data',
+    color: 'var(--color-ok)',
+    icon: 'M2.5 13.5h11M4.5 11V8M8 11V3M11.5 11V5.8',
+  },
+  link: {
+    many: 'Links',
+    color: 'var(--artifact-link)',
+    icon: 'M6.67 8.67a3.33 3.33 0 0 0 5.03.36l2-2a3.33 3.33 0 0 0-4.71-4.71l-1.15 1.14M9.33 7.33a3.33 3.33 0 0 0-5.03-.36l-2 2a3.33 3.33 0 0 0 4.71 4.71l1.14-1.14',
+  },
 };
-function NewArtifact({ type }: { type: string }) {
-  const create = useCreateArtifact();
-  const { problems, setProblems, onInput } = useProblems();
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const body = toCreateArtifact(Object.fromEntries(new FormData(form)) as Record<string, string>);
-    if (isInvalid(body)) {
-      setProblems(body.problems);
-      nudge(form, body.problems);
-      return;
-    }
-    setProblems({});
-    create.mutate(body, {
-      onSuccess: (artifact) => {
-        toast(`"${artifact.name}" saved.`);
-        form.reset();
-      },
-    });
-  };
+
+/** An outline drawn from one path. */
+function Glyph({ d, size = 14 }: { d: string; size?: number }) {
   return (
-    <form
-      onSubmit={submit}
-      onInput={onInput}
-      noValidate
-      aria-label="New artifact"
-      className="grid gap-1.5"
-    >
-      <div className="flex flex-wrap items-start gap-2">
-        {/* Keyed so the type follows the tab you are on. */}
-        <select
-          key={type}
-          name="type"
-          aria-label="Type"
-          defaultValue={isArtifactType(type) ? type : 'link'}
-          className="field h-9 py-0"
+    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden className="block shrink-0">
+      <path
+        d={d}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function Kbd({ children }: { children: ReactNode }) {
+  return (
+    <kbd className="bg-panel2 text-muted rounded-[5px] px-1.5 py-0.5 font-sans text-micro font-medium">
+      {children}
+    </kbd>
+  );
+}
+const dot = <span className="text-dim">·</span>;
+const ICON_BTN =
+  'text-muted hover:bg-panel2 hover:text-ink grid size-7.5 shrink-0 place-items-center rounded-md transition-colors';
+
+// ---- the list ----
+
+function Row({
+  artifact,
+  on,
+  dim,
+  fresh,
+  showAuthor,
+  delay,
+  onPick,
+}: {
+  artifact: ArtifactSummary;
+  on: boolean;
+  dim: boolean;
+  fresh: boolean;
+  showAuthor: boolean;
+  delay: number;
+  onPick: () => void;
+}) {
+  const { color, icon } = TYPE_LOOK[artifact.type];
+  const author: string = authorOf(artifact);
+  return (
+    <div className="art-rise" style={{ animationDelay: `${delay}ms` }}>
+      <button
+        type="button"
+        aria-pressed={on}
+        onClick={onPick}
+        className={cx(
+          'flex h-9.5 w-full min-w-0 items-center gap-3 rounded-lg pr-3 pl-2 text-left transition-[background-color,opacity] duration-150',
+          on ? 'bg-panel2' : 'hover:bg-panel2/60',
+          fresh && !on && 'art-fresh',
+          dim && 'opacity-30',
+        )}
+      >
+        <span
+          title={ARTIFACT_LABEL[artifact.type]}
+          className="grid size-7 shrink-0 place-items-center"
+          style={{ color }}
         >
-          {ARTIFACT_TYPES.map((t) => (
-            <option key={t} value={t}>
-              {ARTIFACT_LABEL[t]}
-            </option>
-          ))}
-        </select>
-        <Field name="name" problems={problems} className="min-w-40 flex-1">
-          {(props) => (
-            <input
-              {...props}
-              aria-label="Name"
-              placeholder="Name"
-              maxLength={300}
-              required
-              autoComplete="off"
-              className="field h-9 w-full py-0"
-            />
-          )}
-        </Field>
-        <button type="submit" className="btn btn-pri" disabled={create.isPending}>
-          <Icon name="plus" />
-          Add
+          <Glyph d={icon} size={17} />
+          <span className="sr-only">{ARTIFACT_LABEL[artifact.type]}</span>
+        </span>
+        <span className="min-w-0 flex-1 truncate text-subtitle font-medium">{artifact.name}</span>
+        {showAuthor && (
+          <span className="art-author text-muted flex w-33 shrink-0 items-center gap-2 text-body max-md:hidden">
+            {isAgent(artifact) ? (
+              <span aria-hidden className="art-agent" />
+            ) : (
+              <Avatar name={author} size={18} />
+            )}
+            <span className="truncate">{author}</span>
+          </span>
+        )}
+        <time
+          dateTime={artifact.created}
+          title={dateTime(artifact.created)}
+          className="text-muted w-18.5 shrink-0 text-right text-caption whitespace-nowrap tabular-nums first-letter:uppercase"
+        >
+          {ago(artifact.created)}
+        </time>
+      </button>
+    </div>
+  );
+}
+
+const bar = (width: number, height: number, round = 'rounded-md') => (
+  <span className={cx('orbit-sk', round)} style={{ width, height }} />
+);
+
+/** A darker shimmer, for one that stands on a grey box: its own grey would not show there. */
+const SK_ON_GREY = '[--color-panel2:color-mix(in_srgb,var(--color-ink)_9%,var(--color-bg))]';
+
+/** The list before forge answers. */
+function Skeleton() {
+  return (
+    <div role="status" aria-label="Loading artifacts" className="flex flex-col gap-3.5">
+      {[
+        [38, 318, 142],
+        [58, 304, 472, 336],
+        [56, 164, 158, 118],
+      ].map(([day = 0, ...names]) => (
+        <div key={day} className="art-group">
+          <span className="pt-3.5">{bar(day, 11)}</span>
+          <div className="flex flex-col gap-0.5">
+            {names.map((width) => (
+              <div key={width} className="flex h-9.5 items-center gap-3 pr-3 pl-2">
+                <span className="grid w-7 place-items-center">{bar(17, 17)}</span>
+                <span className="min-w-0 flex-1">{bar(width, 12)}</span>
+                <span className="flex w-33 items-center gap-2 max-md:hidden">
+                  {bar(18, 18, 'rounded-full')}
+                  {bar(64, 11)}
+                </span>
+                <span className="flex w-18.5 justify-end">{bar(42, 10)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---- an artifact's tickets ----
+
+const TICKET_ROW_PX = 32;
+
+function TicketLine({ ticket }: { ticket: TicketSummary }) {
+  const column = columnOf(ticket);
+  return (
+    <>
+      <ColumnIcon id={column} color={COLUMNS.find((c) => c.id === column)!.color} />
+      <span className="text-muted shrink-0 font-mono text-micro font-medium">{ticket.key}</span>
+      <span className="min-w-0 flex-1 truncate text-body">{ticket.title}</span>
+    </>
+  );
+}
+
+/** Finds tickets to attach the artifact to, or to take it off. */
+function TicketPicker({
+  tickets,
+  attached,
+  onToggle,
+  onDone,
+}: {
+  tickets: TicketSummary[];
+  attached: string[];
+  onToggle: (ticket: TicketSummary) => void;
+  onDone: () => void;
+}) {
+  const [q, setQ] = useState('');
+  const [at, setAt] = useState(0);
+  const needle: string = q.trim().toLowerCase();
+  const found: TicketSummary[] = tickets
+    .filter((t) => `${t.key} ${t.title}`.toLowerCase().includes(needle))
+    .sort((a, b) => b.created.localeCompare(a.created))
+    .slice(0, 5);
+  const active: number = Math.min(at, Math.max(0, found.length - 1));
+  return (
+    <>
+      <div className="flex h-7 items-center gap-2">
+        <input
+          ref={(el) => el?.focus({ preventScroll: true })}
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setAt(0);
+          }}
+          onKeyDown={(e) => {
+            const by: number | undefined = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+            const ticket: TicketSummary | undefined = found[active];
+            if (by) setAt(Math.max(0, Math.min(found.length - 1, active + by)));
+            else if (e.key === 'Enter' && ticket) onToggle(ticket);
+            else if (e.key === 'Escape') onDone();
+            else return;
+            e.preventDefault();
+            // The field may be gone by the time the page's own keys hear of it: Escape would close the card.
+            e.stopPropagation();
+          }}
+          placeholder="Find a ticket"
+          aria-label="Find a ticket"
+          autoComplete="off"
+          className="placeholder:text-soft min-w-0 flex-1 bg-transparent text-body font-medium outline-none"
+        />
+        <button
+          type="button"
+          onClick={onDone}
+          className="text-muted hover:bg-panel2 hover:text-ink -mr-1 h-6.5 rounded-md px-2 text-caption font-medium transition-colors"
+        >
+          Done
         </button>
       </div>
-      <Field name="content" problems={problems}>
-        {(props) => (
-          <textarea
-            {...props}
-            aria-label="Content"
-            placeholder="Its content: a plan's Markdown, or for a link, its https:// address"
-            rows={3}
-            required
-            spellCheck={false}
-            className="field w-full font-mono text-caption"
-          />
-        )}
-      </Field>
-      <p role="alert" className="text-bad text-caption empty:hidden">
-        {problems.form ?? problems.type}
+      <div className="-mx-2 h-40">
+        {found.map((ticket, i) => {
+          const on: boolean = attached.includes(ticket.id);
+          return (
+            <button
+              key={ticket.id}
+              type="button"
+              aria-pressed={on}
+              onClick={() => onToggle(ticket)}
+              onPointerEnter={() => setAt(i)}
+              className={cx(
+                'flex h-8 w-full items-center gap-2 rounded-md pr-2.5 pl-2 text-left',
+                i === active && 'bg-panel2',
+              )}
+            >
+              <TicketLine ticket={ticket} />
+              <Icon name="check" className={cx('text-claude shrink-0', !on && 'invisible')} />
+            </button>
+          );
+        })}
+        {!found.length && <p className="text-muted p-2 text-body">No ticket matches</p>}
+      </div>
+    </>
+  );
+}
+
+/** The tickets before forge answers: their count and one ticket, each where it will stand. */
+function TicketsSkeleton() {
+  return (
+    <div role="status" aria-label="Loading tickets">
+      <div className="flex h-7 items-center justify-between pr-1">
+        {bar(48, 12)}
+        {bar(14, 14)}
+      </div>
+      <div className="ml-6 flex h-8 items-center gap-2 pl-1.5">
+        {bar(14, 14, 'rounded-full')}
+        {bar(40, 10)}
+        {bar(210, 12)}
+      </div>
+    </div>
+  );
+}
+
+/** The tickets that have the artifact, on a branch, and the way to change them. */
+function Tickets({
+  artifact,
+  attached,
+  error,
+  onHover,
+  onShow,
+}: {
+  artifact: ArtifactSummary;
+  /** Ticket ids; nothing when they could not be read. */
+  attached?: string[];
+  error: Error | null;
+  onHover: (ticketId?: string) => void;
+  onShow: (ticket: TicketSummary) => void;
+}) {
+  const tickets: TicketSummary[] = useTicketsQuietly();
+  const link = useLinkArtifact();
+  const [picking, setPicking] = useState(false);
+  const [hot, setHot] = useState<string>();
+  const hover = (id?: string) => {
+    setHot(id);
+    onHover(id);
+  };
+  const change = (ticketId: string, on: boolean) =>
+    link.mutate({ artifactId: artifact.id, ticketId, on });
+
+  if (!attached)
+    return (
+      <p className="text-bad flex h-7 items-center text-body">
+        Could not read its tickets. {error?.message}
       </p>
+    );
+  if (picking)
+    return (
+      <TicketPicker
+        tickets={tickets}
+        attached={attached}
+        onToggle={({ id }) => change(id, !attached.includes(id))}
+        onDone={() => setPicking(false)}
+      />
+    );
+  const on: TicketSummary[] = attached.flatMap((id) => tickets.find((t) => t.id === id) ?? []);
+  const twig = (i: number): string => {
+    const y: number = i * TICKET_ROW_PX + TICKET_ROW_PX / 2;
+    return `M 7 -4 L 7 ${y - 10} Q 7 ${y} 17 ${y} L 24 ${y}`;
+  };
+  return (
+    <>
+      <div className="flex h-7 items-center justify-between">
+        <span className={cx('text-body font-medium', !on.length && 'text-muted')}>
+          {on.length ? plural(on.length, 'ticket') : 'No tickets yet'}
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            hover();
+            setPicking(true);
+          }}
+          aria-label="Attach to a ticket"
+          title="Attach to a ticket"
+          className={cx(ICON_BTN, 'art-plus -mr-1')}
+        >
+          <Icon name="plus" size={12} />
+        </button>
+      </div>
+      <div className="relative max-h-37 overflow-y-auto">
+        <svg
+          width="26"
+          height={on.length * TICKET_ROW_PX}
+          aria-hidden
+          className="pointer-events-none absolute top-0 left-0 overflow-visible"
+        >
+          {on.map(({ id }, i) => (
+            <path
+              key={id}
+              d={twig(i)}
+              pathLength="1"
+              className="art-twig"
+              style={{ animationDelay: `${i * 70}ms` }}
+            />
+          ))}
+          {on.map(({ id }, i) => (
+            <path key={id} d={twig(i)} pathLength="1" className="art-trace" data-hot={hot === id} />
+          ))}
+        </svg>
+        {on.map((ticket) => (
+          <div
+            key={ticket.id}
+            onPointerEnter={() => hover(ticket.id)}
+            onPointerLeave={() => hover()}
+            className="group hover:bg-panel2/60 ml-6 flex h-8 items-center rounded-md transition-colors"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                hover();
+                onShow(ticket);
+              }}
+              title={`Show everything on ${ticket.key}`}
+              className="flex h-8 min-w-0 flex-1 items-center gap-2 pr-1 pl-1.5 text-left"
+            >
+              <TicketLine ticket={ticket} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                hover();
+                change(ticket.id, false);
+              }}
+              aria-label={`Detach from ${ticket.key}`}
+              title="Detach"
+              className="text-soft hover:text-bad hover:bg-bad/10 mr-1 grid size-6 shrink-0 place-items-center rounded-[5px] transition group-focus-within:opacity-100 group-hover:opacity-100 pointer-fine:opacity-0"
+            >
+              <Icon name="close" size={10} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+// ---- a new artifact ----
+
+interface Draft {
+  /** Undefined until it is typed: the text suggests one. */
+  name?: string;
+  text: string;
+  /** Undefined until it is picked: the text tells. */
+  type?: ArtifactType;
+  /** The dropped file's name, without its extension. */
+  file?: string;
+}
+const NO_DRAFT: Draft = { text: '' };
+
+interface Checked {
+  type?: ArtifactType;
+  name: string;
+  body: CreateArtifact | Invalid;
+}
+
+/** The draft as forge would get it: its type and name filled in from its text. */
+function check(draft: Draft): Checked {
+  const type: ArtifactType | undefined = draft.type ?? guessType(draft.text);
+  const name: string = draft.name ?? (suggestName(draft.text) || (draft.file ?? ''));
+  const content: string =
+    type === 'link' || type === 'design' ? (linkIn(draft.text) ?? draft.text) : draft.text;
+  return { type, name, body: toCreateArtifact({ type: type ?? '', name, content }) };
+}
+
+/** What the composer says of the draft: what it looks like, and what is missing. */
+function lineOf({ text }: Draft, { type, body }: Checked): string {
+  if (!type || !text.trim()) return 'What should the factory work from?';
+  const problems = isInvalid(body) ? body.problems : {};
+  if (problems.content)
+    return type === 'link' && !linkIn(text) ? 'That isn’t a web address yet' : problems.content;
+  const rows: number = type === 'data' ? (tableIn(text)?.length ?? 0) - 1 : 0;
+  const reads: string = {
+    plan: 'Reads like a plan',
+    design: linkIn(text) ? 'A link to a design' : 'A design, in words',
+    data: rows > 0 ? `A table, ${plural(rows, 'row')}` : 'Data',
+    link: 'That’s a link',
+  }[type];
+  return problems.name ? `${reads}. ${problems.name}` : reads;
+}
+
+/** Out here, as a ref written inline runs on every render, and would take the focus from the name. */
+const focusOnce = (el: HTMLElement | null) => el?.focus({ preventScroll: true });
+
+function Composer({
+  draft,
+  setDraft,
+  onSaved,
+  onClose,
+}: {
+  draft: Draft;
+  setDraft: (draft: Draft) => void;
+  onSaved: (id: string) => void;
+  onClose: () => void;
+}) {
+  const create = useCreateArtifact();
+  const checked: Checked = check(draft);
+  const { body } = checked;
+  const ready: boolean = !isInvalid(body) && !create.isPending;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (isInvalid(body) || create.isPending) return;
+    create.mutate(body, { onSuccess: ({ id }) => onSaved(id) });
+  };
+  return (
+    // Escape and ⌘ Enter work from inside the fields; the buttons do the same.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+    <form
+      onSubmit={submit}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose();
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          e.currentTarget.requestSubmit();
+        }
+      }}
+      noValidate
+      aria-label="New artifact"
+      className="orbit-card orbit-card-new"
+    >
+      <div className="bg-panel relative flex flex-col gap-3 rounded-[14.5px] px-4.5 pt-4.5 pb-3.5">
+        <div className="flex items-center gap-2">
+          <input
+            value={checked.name}
+            onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+            placeholder="Name"
+            aria-label="Name"
+            maxLength={300}
+            autoComplete="off"
+            className="placeholder:text-soft min-w-0 flex-1 bg-transparent text-[18px]/6 font-semibold tracking-[-0.015em] outline-none"
+          />
+          <CloseButton onClose={onClose} />
+        </div>
+        <span aria-live="polite" className="orbit-shimmer art-line self-start text-caption">
+          {lineOf(draft, checked)}
+        </span>
+        <textarea
+          ref={focusOnce}
+          value={draft.text}
+          onChange={({ target: { value } }) =>
+            setDraft({ ...draft, text: value, type: value.trim() ? draft.type : undefined })
+          }
+          placeholder="Paste a link, write Markdown, or drop a text file"
+          aria-label="Content"
+          spellCheck={false}
+          className="placeholder:text-soft block h-65 w-full resize-none bg-transparent text-subtitle leading-relaxed outline-none"
+        />
+        <div className="border-line flex items-center gap-0.5 border-t pt-3">
+          {ARTIFACT_TYPES.map((type) => (
+            <button
+              key={type}
+              type="button"
+              aria-pressed={checked.type === type}
+              onClick={() => setDraft({ ...draft, type })}
+              className={cx(
+                'inline-flex h-7 items-center gap-1.5 rounded-md pr-2 pl-1.5 text-caption font-medium transition-colors',
+                checked.type === type
+                  ? 'bg-claude/12 text-(--orbit-lead) dark:text-claude'
+                  : 'text-muted hover:text-ink',
+              )}
+            >
+              <Glyph d={TYPE_LOOK[type].icon} />
+              {ARTIFACT_LABEL[type]}
+            </button>
+          ))}
+          <button
+            type="submit"
+            disabled={!ready}
+            aria-label="Add artifact"
+            title="Add artifact"
+            className="ml-auto grid size-8 place-items-center rounded-lg bg-(--orbit-lead) text-white transition hover:-translate-y-px disabled:translate-y-0 disabled:opacity-35"
+          >
+            <Glyph d="M8 13V3.5M3.5 8 8 3.5 12.5 8" />
+          </button>
+        </div>
+        <div className="text-muted flex items-center gap-1.5 text-caption">
+          <Kbd>⌘ Enter</Kbd>to add{dot}
+          <Kbd>Esc</Kbd>to close
+        </div>
+      </div>
     </form>
   );
 }
 
-function Row({ artifact }: { artifact: ArtifactSummary }) {
-  const remove = useDeleteArtifact();
-  const [armed, setArmed] = useState(false);
+// ---- the side ----
+
+/** Only where the card covers the list; elsewhere a click beside it closes it. */
+function CloseButton({ onClose }: { onClose: () => void }) {
   return (
-    <tr className="hover:bg-panel2/60 [&:last-child>td]:border-b-0">
-      <td className="td">
-        <span
-          className="inline-flex items-center gap-1.5 font-mono text-micro whitespace-nowrap"
-          style={{ color: TYPE_COLOR[artifact.type] }}
-        >
-          <i className="size-1.5 rounded-full bg-current" />
-          {ARTIFACT_LABEL[artifact.type]}
-        </span>
-      </td>
-      <td className="td w-[50%] max-w-0">
-        <span className="flex font-semibold">
-          <ArtifactLink artifact={artifact} />
-        </span>
-      </td>
-      <td className="td">
-        <span className="text-muted flex items-center gap-1.5 text-caption">
-          <Avatar name={artifact.user_id} size={20} />
-          {artifact.user_id}
-        </span>
-      </td>
-      <td className="td label whitespace-nowrap">
-        <time dateTime={artifact.created}>{ago(artifact.created)}</time>
-      </td>
-      <td className="td text-right">
-        <button
-          type="button"
-          data-armed={armed}
-          disabled={remove.isPending}
-          aria-label={armed ? `Click again to delete ${artifact.name}` : `Delete ${artifact.name}`}
-          onClick={() =>
-            armed
-              ? remove.mutate(artifact.id, {
-                  onSuccess: () => toast(`"${artifact.name}" deleted.`),
-                })
-              : setArmed(true)
-          }
-          onBlur={() => setArmed(false)}
-          className="btn btn-sm btn-danger whitespace-nowrap"
-        >
-          {armed ? 'Click again' : 'Delete'}
-        </button>
-      </td>
-    </tr>
+    <button
+      type="button"
+      onClick={onClose}
+      aria-label="Close"
+      className={cx(ICON_BTN, 'lg:hidden')}
+    >
+      <Icon name="close" />
+    </button>
   );
 }
 
+function Reader({
+  artifact,
+  ticketsPending,
+  onClose,
+  onDelete,
+  children,
+}: {
+  artifact: ArtifactSummary;
+  ticketsPending: boolean;
+  onClose: () => void;
+  onDelete: () => void;
+  children: ReactNode;
+}) {
+  // The whole card shimmers until both its content and its tickets are in.
+  const { data, isPending } = useArtifact(artifact.id);
+  const loading: boolean = isPending || ticketsPending;
+  // A link is a card of its own, all there: no box round it, and nothing more to open.
+  const isLink: boolean = data ? !!linkIn(data.content) : artifact.type === 'link';
+  const [open, setOpen] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [artifact.id]);
+  return (
+    <section
+      aria-label={artifact.name}
+      aria-busy={loading}
+      className="bg-panel flex max-h-full flex-col rounded-xl shadow-[var(--shadow-card),var(--shadow-lift)]"
+    >
+      <div className="flex items-start gap-2.5 pt-4.5 pr-3.5 pb-3.5 pl-5">
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <h2
+            className={cx(
+              'text-[18px]/[1.3] font-semibold tracking-[-0.015em] [overflow-wrap:anywhere]',
+              loading && 'orbit-sk self-start rounded-md text-transparent',
+            )}
+          >
+            {artifact.name}
+          </h2>
+          <p
+            className={cx(
+              'text-caption',
+              loading ? 'orbit-sk self-start rounded-md text-transparent' : 'text-muted',
+            )}
+          >
+            {authorOf(artifact)} · {ago(artifact.created)}
+          </p>
+        </div>
+        <CloseButton onClose={onClose} />
+      </div>
+      {isLink ? (
+        <div className="mx-5 mb-3.5">
+          {loading ? (
+            <span className="orbit-sk h-16.5 rounded-lg" />
+          ) : (
+            <ArtifactContent id={artifact.id} />
+          )}
+        </div>
+      ) : (
+        <div className="bg-panel2/70 relative mx-5 mb-3.5 flex min-h-0 flex-col rounded-[10px]">
+          <div
+            ref={scroller}
+            className={cx(
+              'h-80 min-h-0 overflow-y-auto px-3.5 pt-3 pb-10 [scrollbar-gutter:stable]',
+              loading && SK_ON_GREY,
+            )}
+          >
+            {loading ? <ContentSkeleton /> : <ArtifactContent id={artifact.id} />}
+          </div>
+          {loading ? (
+            <span
+              className={cx(
+                'orbit-sk absolute right-4 bottom-2.5 h-6.5 w-17 rounded-full',
+                SK_ON_GREY,
+              )}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className="bg-panel shadow-card absolute right-4 bottom-2.5 h-6.5 rounded-full px-3 text-caption font-medium"
+            >
+              Open ↗
+            </button>
+          )}
+        </div>
+      )}
+      {open && (
+        <Dialog
+          title={artifact.name}
+          onClose={() => setOpen(false)}
+          className="orbit-sheet art-sheet"
+        >
+          <div className="min-h-0 flex-1 overflow-y-auto px-5.5 pt-5.5 pb-7">
+            <ArtifactContent id={artifact.id} />
+          </div>
+        </Dialog>
+      )}
+      <div className="border-line mx-5 shrink-0 border-t pt-2.5 pb-3">
+        {loading ? <TicketsSkeleton /> : children}
+      </div>
+      <div className="border-line text-muted mx-5 flex shrink-0 items-center gap-1.5 border-t pt-3 pb-3.5 text-caption whitespace-nowrap">
+        {loading ? (
+          <span className="flex h-4.5 items-center gap-1.5">
+            <span className="flex items-center gap-1.5 max-lg:hidden">
+              {bar(20, 18)}
+              {bar(20, 18)}
+              {bar(46, 10)}
+              {bar(30, 18)}
+              {bar(46, 10)}
+            </span>
+            {bar(24, 18)}
+            {bar(50, 10)}
+          </span>
+        ) : (
+          <>
+            <span className="flex items-center gap-1.5 max-lg:hidden">
+              <Kbd>↑</Kbd>
+              <Kbd>↓</Kbd>to move{dot}
+              <Kbd>Esc</Kbd>to close{dot}
+            </span>
+            <button
+              type="button"
+              onClick={onDelete}
+              className="hover:text-bad flex items-center gap-1.5 transition-colors"
+            >
+              <Kbd>⌫</Kbd>to delete
+            </button>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+// ---- the page ----
+
+interface Removal {
+  /** The one that can still be undone. */
+  last?: ArtifactSummary;
+  isGone: (id: string) => boolean;
+  remove: (artifact: ArtifactSummary) => void;
+  undo: () => void;
+}
+
+/** Deletes that can be undone: the row goes at once, forge hears of it once the time is up. */
+function useRemoval(): Removal {
+  const { mutate } = useDeleteArtifact();
+  const [last, setLast] = useState<ArtifactSummary>();
+  const [gone, setGone] = useState<readonly string[]>([]);
+  const waiting = useRef<{ id: string; timer: ReturnType<typeof setTimeout> }>(undefined);
+  const back = (id: string) => setGone((ids) => ids.filter((x) => x !== id));
+
+  const send = () => {
+    const now = waiting.current;
+    if (!now) return;
+    clearTimeout(now.timer);
+    waiting.current = undefined;
+    setLast(undefined);
+    mutate(now.id, { onError: () => back(now.id) });
+  };
+  // Leaving the page is no undo. Closing the tab is: the artifact then stays.
+  const sendRef = useRef(send);
+  useEffect(() => {
+    sendRef.current = send;
+  });
+  useEffect(() => () => sendRef.current(), []);
+
+  return {
+    last,
+    isGone: (id) => gone.includes(id),
+    remove: (artifact) => {
+      send();
+      setGone((ids) => [...ids, artifact.id]);
+      setLast(artifact);
+      waiting.current = {
+        id: artifact.id,
+        timer: setTimeout(() => sendRef.current(), UNDO_MS),
+      };
+    },
+    undo: () => {
+      if (!waiting.current) return;
+      clearTimeout(waiting.current.timer);
+      back(waiting.current.id);
+      waiting.current = undefined;
+      setLast(undefined);
+    },
+  };
+}
+
+type Side = { show: 'new' } | { show: 'artifact'; id: string };
+
+const hasFiles = (e: DragEvent): boolean => e.dataTransfer.types.includes('Files');
+
 export function Component() {
   const [params, setParams] = useSearchParams();
-  const typeParam = params.get('type');
-  const type = isArtifactType(typeParam) ? typeParam : undefined;
-  const sortParam = params.get('sort') as ArtifactSort;
-  const sort = ARTIFACT_SORTS.includes(sortParam) ? sortParam : '-created';
-  const page = Math.max(1, Number(params.get('page')) || 1);
+  const typeParam: string | null = params.get('type');
+  const type: ArtifactType | undefined = isArtifactType(typeParam) ? typeParam : undefined;
+  const me: string = usePref('me');
   const [q, setQ] = useState('');
-  const { data, error, isPending, isPlaceholderData } = useArtifacts({ type, sort, page });
+  const [limit, setLimit] = useState(PAGE);
+  const [side, setSide] = useState<Side>();
+  const [leaving, setLeaving] = useState(false);
+  const [draft, setDraft] = useState<Draft>(NO_DRAFT);
+  const [fresh, setFresh] = useState<string>();
+  const [hotTicket, setHotTicket] = useState<string>();
+  const search = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const leave = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const removal: Removal = useRemoval();
 
-  // The filters live in the URL, so a view can be linked to. Changing one goes back to page 1.
-  const set = (key: string, value: string) => {
-    const next = new URLSearchParams(params);
-    if (value) next.set(key, value);
-    else next.delete(key);
-    if (key !== 'page') next.delete('page');
-    setParams(next, { replace: true });
+  const { data, error, isPending } = useArtifacts();
+  const all: ArtifactSummary[] = (data ?? []).filter((a) => !removal.isGone(a.id));
+  const needle: string = q.trim().toLowerCase();
+  const links = useArtifactTickets(!!needle || side?.show === 'artifact');
+  const tickets: TicketSummary[] = useTicketsQuietly();
+  const ticketsOf = (id: string): string[] => links.data?.[id] ?? [];
+  const keysOf = (id: string): string =>
+    tickets
+      .filter((t) => ticketsOf(id).includes(t.id))
+      .map((t) => t.key)
+      .join(' ');
+
+  const matching: ArtifactSummary[] = all.filter(
+    (a) =>
+      (!type || a.type === type) &&
+      (!needle || `${a.name} ${authorOf(a)} ${keysOf(a.id)}`.toLowerCase().includes(needle)),
+  );
+  const shown: ArtifactSummary[] = matching.slice(0, limit);
+  const days = new Map<string, ArtifactSummary[]>();
+  for (const a of shown) days.set(dayOf(a.created), [...(days.get(dayOf(a.created)) ?? []), a]);
+  const read: ArtifactSummary | undefined =
+    side?.show === 'artifact' ? all.find((a) => a.id === side.id) : undefined;
+  const open: boolean = !leaving && (side?.show === 'new' || !!read);
+  const picked: string | undefined = open ? read?.id : undefined;
+
+  const show = (next: Side) => {
+    clearTimeout(leave.current);
+    setLeaving(false);
+    setSide(next);
+  };
+  const close = () => {
+    if (!open) return;
+    setHotTicket(undefined);
+    setLeaving(true);
+    leave.current = setTimeout(() => {
+      setSide(undefined);
+      setLeaving(false);
+    }, LEAVE_MS);
+  };
+  // The type lives in the URL, so a view can be linked to.
+  const pickType = (next?: ArtifactType) => {
+    setParams(next ? { type: next } : {}, { replace: true });
+    setLimit(PAGE);
+  };
+  const find = (text: string) => {
+    setQ(text);
+    setLimit(PAGE);
+  };
+  const remove = () => {
+    if (!read || !open) return;
+    if (!me) return toast('Say who you are in Settings first.');
+    // Forge refuses it too (409), but only once the time to undo is up.
+    const count: number = ticketsOf(read.id).length;
+    if (count) return toast(`Detach it from its ${plural(count, 'ticket')} first, then delete it.`);
+    const i: number = shown.findIndex((a) => a.id === read.id);
+    const next: ArtifactSummary | undefined = shown[i + 1] ?? shown[i - 1];
+    removal.remove(read);
+    if (next) show({ show: 'artifact', id: next.id });
+    else close();
+  };
+  const move = (by: number) => {
+    if (side?.show === 'new' || !matching.length) return;
+    const i: number = matching.findIndex((a) => a.id === picked);
+    const to: number = i < 0 ? 0 : Math.max(0, Math.min(matching.length - 1, i + by));
+    if (to >= limit) setLimit(limit + PAGE);
+    show({ show: 'artifact', id: matching[to]!.id });
   };
 
-  const total = data?.metadata.total ?? 0;
-  const pages = Math.max(1, Math.ceil(total / ARTIFACT_PAGE_SIZE));
-  const needle = q.trim().toLowerCase();
-  const rows = (data?.data ?? []).filter((a) => !needle || a.name.toLowerCase().includes(needle));
+  useShortcut('n', () => show({ show: 'new' }));
+  useShortcut('/', () => search.current?.focus());
+  useShortcut('escape', close);
+  useShortcut('arrowdown', () => move(1));
+  useShortcut('arrowup', () => move(-1));
+  // A held key must not go on through the list.
+  useShortcut('backspace', (e) => !e.repeat && remove());
+  useShortcut('delete', (e) => !e.repeat && remove());
 
+  useEffect(() => {
+    if (picked)
+      list.current?.querySelector(`[aria-pressed='true']`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [picked]);
+
+  const take = async (file: File) => {
+    if (file.size > MAX_CONTENT) return toast('Forge takes up to 1 MB of content.');
+    const text: string = await file.text();
+    if (text.includes('\0'))
+      return toast('Forge keeps text only. For an image or another file, paste a link to it.');
+    setDraft({ text, file: file.name.replace(/\.[^.]+$/, '') });
+    show({ show: 'new' });
+  };
+  /** A click on nothing closes the card. */
+  const pressed = ({ target, nativeEvent }: PointerEvent) => {
+    if (!(target instanceof Element) || target.closest('.art-side,button,input,label,a')) return;
+    const onScrollbar: boolean =
+      target === list.current && nativeEvent.offsetX >= list.current.clientWidth;
+    if (!onScrollbar) close();
+  };
+
+  const noun: string = type ? TYPE_LOOK[type].many.toLowerCase() : 'artifacts';
+  const vars: Record<`--${string}`, string> = {
+    '--side': open ? '420px' : '0px',
+    '--gap': open ? '32px' : '0px',
+    '--card': '420px',
+  };
   return (
-    <>
-      <PageHeader
-        title="What the factory"
-        accent="works from."
-        lede="Plans, designs, data sets and links the factory made or uses. Click one to read it."
-      />
-      <div className="grid gap-3 px-6 pb-8">
-        <NewArtifact type={type ?? ''} />
-        <div className="flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="Type" className="flex flex-wrap gap-1.5">
-            {(['', ...ARTIFACT_TYPES] as const).map((t) => (
+    <div
+      onPointerDown={pressed}
+      onDragOver={(e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        if (side?.show !== 'new') show({ show: 'new' });
+      }}
+      onDrop={(e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        const file: File | undefined = e.dataTransfer.files[0];
+        if (file) void take(file);
+      }}
+      // Clipped: the side's card is at its full width before the list has made room for it.
+      className="flex h-[calc(100dvh-1.5rem)] flex-col gap-5.5 overflow-x-clip px-6 pt-6 max-sm:h-[calc(100dvh-5rem)] max-sm:px-3"
+    >
+      <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <h1 className="text-display font-bold">Artifacts</h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="bg-panel2 text-muted flex h-8.5 w-47.5 items-center gap-2 rounded-[7px] pr-2 pl-2.5">
+            <Icon name="search" size={13} />
+            <input
+              ref={search}
+              value={q}
+              onChange={(e) => find(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Escape') return;
+                e.stopPropagation();
+                find('');
+                e.currentTarget.blur();
+              }}
+              placeholder="Search"
+              aria-label="Search artifacts"
+              className="text-ink placeholder:text-soft min-w-0 flex-1 bg-transparent text-body outline-none"
+            />
+            <kbd className="bg-bg rounded-[5px] px-1.5 py-0.5 font-sans text-micro font-medium">
+              /
+            </kbd>
+          </label>
+          <div role="group" aria-label="Type" className="bg-panel2 flex rounded-[7px] p-[3px]">
+            {([undefined, ...ARTIFACT_TYPES] as const).map((t) => (
               <button
-                key={t}
+                key={t ?? 'all'}
                 type="button"
-                className="chip"
-                aria-pressed={(type ?? '') === t}
-                onClick={() => set('type', t)}
+                aria-pressed={type === t}
+                onClick={() => pickType(t)}
+                className={cx(
+                  'h-7 rounded-[5px] px-2.75 text-caption font-medium transition-[background-color,color,box-shadow] duration-200 max-sm:px-2',
+                  type === t ? 'bg-bg text-ink shadow-card' : 'text-muted hover:text-ink',
+                )}
               >
-                {t ? `${ARTIFACT_LABEL[t]}${t === 'data' ? '' : 's'}` : 'All'}
+                {t ? TYPE_LOOK[t].many : 'All'}
               </button>
             ))}
           </div>
-          <label className="field ml-auto flex h-9 items-center gap-2 py-0">
-            <Icon name="search" className="text-soft" />
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              type="search"
-              placeholder="Search this page"
-              aria-label="Search the names on this page"
-              className="placeholder:text-soft w-40 bg-transparent outline-none"
-            />
-          </label>
-          <select
-            aria-label="Sort"
-            value={sort}
-            onChange={(e) => set('sort', e.target.value === '-created' ? '' : e.target.value)}
-            className="field h-9 py-0"
+          <button
+            type="button"
+            onClick={() => show({ show: 'new' })}
+            className="art-plus bg-ink text-bg inline-flex h-8.5 items-center gap-2 rounded-md pr-2 pl-2.75 text-body font-medium whitespace-nowrap transition-opacity hover:opacity-85"
           >
-            {ARTIFACT_SORTS.map((s) => (
-              <option key={s} value={s}>
-                {SORT_LABEL[s]}
-              </option>
-            ))}
-          </select>
+            <Icon name="plus" size={12} />
+            New artifact
+            <kbd className="bg-bg/15 text-bg/80 rounded-[5px] px-1.5 py-0.5 font-sans text-micro font-medium">
+              N
+            </kbd>
+          </button>
         </div>
-        <section
+      </header>
+
+      <div className="art-body" style={vars as CSSProperties}>
+        <div
+          ref={list}
           aria-label="Artifacts"
-          aria-busy={isPlaceholderData}
-          className={cx(
-            'panel overflow-x-auto transition-opacity',
-            isPlaceholderData && 'opacity-60',
-          )}
+          role="region"
+          className="relative flex min-h-0 min-w-0 flex-col gap-3.5 overflow-y-auto pb-15"
         >
-          {error ? (
-            <p className="text-bad p-4 text-body">{error.message}</p>
-          ) : isPending ? (
-            <p className="label animate-breathe p-4">loading…</p>
-          ) : rows.length ? (
-            <table className="w-full min-w-[640px] border-collapse">
-              <thead>
-                <tr>
-                  <th className="th rounded-tl-xl">Type</th>
-                  <th className="th">Name</th>
-                  <th className="th">Added by</th>
-                  <th className="th">Created</th>
-                  <th className="th rounded-tr-xl" />
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((a) => (
-                  <Row key={a.id} artifact={a} />
+          {isPending && <Skeleton />}
+          {error && <p className="text-bad text-body">{error.message}</p>}
+          {[...days].map(([day, artifacts]) => (
+            <section key={day} aria-label={day} className="art-group">
+              <h2 className="text-muted pt-2.5 text-caption">{day}</h2>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                {artifacts.map((a) => (
+                  <Row
+                    key={a.id}
+                    artifact={a}
+                    on={a.id === picked}
+                    dim={!!hotTicket && !ticketsOf(a.id).includes(hotTicket)}
+                    fresh={a.id === fresh}
+                    showAuthor={!side}
+                    delay={Math.min(400, shown.indexOf(a) * 35)}
+                    onPick={() => show({ show: 'artifact', id: a.id })}
+                  />
                 ))}
-              </tbody>
-            </table>
-          ) : (
-            <div className="p-4">
-              <Empty>
-                {needle
-                  ? 'Nothing on this page matches the search'
-                  : type
-                    ? `No ${ARTIFACT_LABEL[type].toLowerCase()} artifacts yet`
-                    : 'No artifacts yet'}
-              </Empty>
+              </div>
+            </section>
+          ))}
+          {matching.length > limit && (
+            <div className="art-group">
+              <button
+                type="button"
+                onClick={() => setLimit(limit + PAGE)}
+                className="text-muted hover:bg-panel2/60 flex h-9.5 items-center gap-3 rounded-lg pr-3 pl-2 text-body font-medium transition-colors sm:col-start-2"
+              >
+                <span className="grid size-7 place-items-center">
+                  <Glyph d="M8 3v10M4 9l4 4 4-4" />
+                </span>
+                Show older
+              </button>
             </div>
           )}
-        </section>
-        <nav aria-label="Pages" className="label flex items-center gap-2">
-          <span className="mr-auto tabular-nums">
-            {total} {total === 1 ? 'artifact' : 'artifacts'}
-            {pages > 1 && ` · page ${page} of ${pages}`}
-          </span>
-          {pages > 1 && (
-            <>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={page <= 1}
-                onClick={() => set('page', page > 2 ? String(page - 1) : '')}
-              >
-                Previous
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={page >= pages}
-                onClick={() => set('page', String(page + 1))}
-              >
-                Next
-              </button>
-            </>
+          {data && !matching.length && (
+            <p className="text-muted pt-3 text-subtitle sm:pl-25">
+              {!needle
+                ? `No ${noun} yet`
+                : links.isLoading
+                  ? 'Looking through the tickets…'
+                  : `No ${noun} match “${q.trim()}”`}
+            </p>
           )}
-        </nav>
+        </div>
+
+        {(side?.show === 'new' || read) && (
+          <div className="relative min-w-0">
+            <div className={cx('art-side', leaving && 'art-leaving')} inert={leaving}>
+              {read ? (
+                <Reader
+                  artifact={read}
+                  ticketsPending={links.isPending}
+                  onClose={close}
+                  onDelete={remove}
+                >
+                  <Tickets
+                    key={read.id}
+                    artifact={read}
+                    attached={links.data && ticketsOf(read.id)}
+                    error={links.error}
+                    onHover={setHotTicket}
+                    onShow={({ key }) => {
+                      pickType();
+                      find(key);
+                    }}
+                  />
+                </Reader>
+              ) : (
+                <Composer
+                  draft={draft}
+                  setDraft={setDraft}
+                  onClose={close}
+                  onSaved={(id) => {
+                    setDraft(NO_DRAFT);
+                    setFresh(id);
+                    pickType();
+                    find('');
+                    show({ show: 'artifact', id });
+                  }}
+                />
+              )}
+            </div>
+          </div>
+        )}
       </div>
-    </>
+
+      {removal.last && (
+        <div
+          role="status"
+          className="bg-panel animate-pop fixed bottom-6.5 left-1/2 z-40 flex h-11.5 max-w-[min(520px,92vw)] -translate-x-1/2 items-center gap-3.5 rounded-[10px] pr-1.75 pl-4 text-body shadow-[var(--shadow-card),var(--shadow-lift-lg)] max-sm:bottom-19"
+        >
+          <span className="truncate">Deleted “{removal.last.name}”</span>
+          <button
+            type="button"
+            onClick={() => {
+              const id: string | undefined = removal.last?.id;
+              removal.undo();
+              if (id) show({ show: 'artifact', id });
+            }}
+            className="bg-ink text-bg h-8 shrink-0 rounded-md px-3 font-medium transition-opacity hover:opacity-85"
+          >
+            Undo
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

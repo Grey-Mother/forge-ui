@@ -142,7 +142,7 @@ export function Avatar({ name, size = 22 }: { name?: string; size?: number }) {
         background: `color-mix(in srgb, ${color} 18%, transparent)`,
         boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color} 35%, transparent)`,
       }}
-      className="grid shrink-0 place-items-center rounded-full font-mono font-semibold"
+      className="grid shrink-0 place-items-center rounded-full font-mono leading-none font-semibold"
     >
       {name[0]!.toUpperCase()}
     </span>

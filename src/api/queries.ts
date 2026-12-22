@@ -1,5 +1,4 @@
 import {
-  keepPreviousData,
   useSuspenseQuery,
   useQueryClient,
   useIsMutating,
@@ -320,13 +319,40 @@ export function useEditTicket() {
   });
 }
 
-/** One page of artifacts. The last page stays on screen while the next one loads. */
-export const useArtifacts = (query: api.ArtifactQuery) =>
-  useQuery({
-    queryKey: ['artifacts', query],
-    queryFn: () => api.listArtifacts(query),
-    placeholderData: keepPreviousData,
+export const useArtifacts = () => useQuery({ queryKey: ['artifacts'], queryFn: api.listArtifacts });
+
+const ARTIFACT_TICKETS = { queryKey: ['artifact-tickets'], queryFn: api.listArtifactTickets };
+/** Which tickets have each artifact. It reads every ticket, so only when `enabled`. */
+export const useArtifactTickets = (enabled: boolean) =>
+  useQuery({ ...ARTIFACT_TICKETS, enabled, staleTime: 60_000 });
+
+export interface ArtifactLinkChange {
+  artifactId: string;
+  ticketId: string;
+  /** Attach it, or detach it. */
+  on: boolean;
+}
+
+/** Attaches an artifact to a ticket or detaches it. Shown at once, and read again when refused. */
+export function useLinkArtifact() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ artifactId, ticketId, on }: ArtifactLinkChange): Promise<unknown> =>
+      on ? api.attachArtifact(ticketId, artifactId) : api.detachArtifact(ticketId, artifactId),
+    onMutate: async ({ artifactId, ticketId, on }) => {
+      await qc.cancelQueries({ queryKey: ARTIFACT_TICKETS.queryKey });
+      qc.setQueryData<api.ArtifactTickets>(ARTIFACT_TICKETS.queryKey, (all) => {
+        const others: string[] = (all?.[artifactId] ?? []).filter((id) => id !== ticketId);
+        return all && { ...all, [artifactId]: on ? [...others, ticketId] : others };
+      });
+    },
+    onError: (error) => {
+      say(error);
+      return qc.invalidateQueries({ queryKey: ARTIFACT_TICKETS.queryKey });
+    },
+    onSuccess: (_, { ticketId }) => qc.invalidateQueries({ queryKey: ['tickets', ticketId] }),
   });
+}
 
 /** One artifact with its content. Forge never changes one behind the UI's back but by an edit. */
 export const useArtifact = (id: string) =>
