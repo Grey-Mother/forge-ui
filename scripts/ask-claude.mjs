@@ -14,7 +14,9 @@ let session;
 
 /**
  * Has Claude Code handle one comment, and answers with what it says it did. It has no shell and
- * reaches only `cwd`: a comment carries the page's text, which anyone may have written.
+ * edits only `cwd`, as a comment carries the page's text, which anyone may have written. That is no
+ * sandbox: what it writes there is run by the page, the tests and the dev server itself (Tailwind
+ * loads a script named in a CSS `@plugin` line).
  */
 export function askClaude(comment, { cwd, signal }) {
   const id = session ?? randomUUID();
