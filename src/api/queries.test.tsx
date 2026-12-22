@@ -1,10 +1,17 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setPref } from '../lib/prefs';
 import { useToast } from '../lib/toast';
-import { useRefetching, useTicketAction, type TicketChange } from './queries';
+import {
+  useArtifactTickets,
+  useDeleteTicket,
+  useLinkArtifact,
+  useRefetching,
+  useTicketAction,
+  type TicketChange,
+} from './queries';
 import type { TicketSummary } from './types';
 
 describe('useTicketAction', () => {
@@ -196,5 +203,84 @@ describe('useTicketAction', () => {
     expect(init).toMatchObject({ method: 'PATCH', body: '{"status":"approved"}' });
     expect(list()).toEqual(LIST);
     expect(result.current.toast).toBe("Gate 'g1' was already decided");
+  });
+});
+
+describe('the tickets of each artifact', () => {
+  const KEY = ['artifact-tickets'];
+  let qc: QueryClient;
+  /** The writes forge has yet to answer. */
+  let answers: ((response: Response) => void)[];
+  /** What forge has: whether the ticket has the artifact. */
+  let attached: boolean;
+  let reads: number;
+  const setup = () =>
+    renderHook(
+      () => ({ link: useLinkArtifact(), del: useDeleteTicket(), map: useArtifactTickets(true) }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+        ),
+      },
+    ).result;
+
+  beforeEach(() => {
+    answers = [];
+    attached = false;
+    reads = 0;
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      if (init?.method) return new Promise((resolve) => answers.push(resolve));
+      const isList: boolean = url.includes('/v1/tickets?');
+      if (isList) reads += 1;
+      const body: unknown = isList
+        ? { data: [{ id: 't1' }], metadata: { total: 1 } }
+        : { id: 't1', artifacts: attached ? [{ id: 'a1' }] : [] };
+      return Promise.resolve(new Response(JSON.stringify(body)));
+    });
+    setPref('me', 'maya');
+    qc = new QueryClient();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    act(() => focusManager.setFocused(undefined));
+  });
+
+  it('sends changes one after another, and reads what forge has after the last', async () => {
+    const hook = setup();
+    await waitFor(() => expect(hook.current.map.data).toEqual({}));
+    act(() => hook.current.link.mutate({ artifactId: 'a1', ticketId: 't1', on: true }));
+    act(() => hook.current.link.mutate({ artifactId: 'a1', ticketId: 't1', on: false }));
+    act(() => hook.current.link.mutate({ artifactId: 'a1', ticketId: 't1', on: true }));
+    await waitFor(() => expect(hook.current.map.data).toEqual({ a1: ['t1'] }));
+    expect(answers).toHaveLength(1);
+
+    await act(async () => answers[0]!(new Response('{}')));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    // Old enough to be read again, which coming back to the window would do.
+    act(() => {
+      qc.setQueryData(KEY, { a1: ['t1'] }, { updatedAt: 1 });
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await act(async () => answers[1]!(new Response('{}')));
+    await waitFor(() => expect(answers).toHaveLength(3));
+    expect(reads).toBe(1);
+    expect(hook.current.map.data).toEqual({ a1: ['t1'] });
+
+    // Forge refuses the last one, so the page goes back to what forge has.
+    await act(async () => answers[2]!(new Response('{}', { status: 409 })));
+    await waitFor(() => expect(hook.current.map.data).toEqual({}));
+    expect(reads).toBe(2);
+  });
+
+  it('are read again once a ticket is deleted', async () => {
+    attached = true;
+    const hook = setup();
+    await waitFor(() => expect(hook.current.map.data).toEqual({ a1: ['t1'] }));
+    act(() => hook.current.del.mutate('t1'));
+    await waitFor(() => expect(answers).toHaveLength(1));
+    attached = false;
+    await act(async () => answers[0]!(new Response(null, { status: 204 })));
+    await waitFor(() => expect(hook.current.map.data).toEqual({}));
   });
 });

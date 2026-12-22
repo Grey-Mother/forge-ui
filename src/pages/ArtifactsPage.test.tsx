@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setPref } from '../lib/prefs';
+import { useToast } from '../lib/toast';
 import { Component as ArtifactsPage } from './ArtifactsPage';
 
 const NOW: string = new Date().toISOString();
@@ -25,7 +26,16 @@ const TICKET = {
   created: NOW,
 };
 
+/** What forge has on the ticket. */
+let onTicket = [PLAN];
+/** Answers a request in forge's place, for a test that needs it late or refused. */
+let answer: (call: string) => Promise<Response> | undefined;
+const refusal = () => new Response('{"description":"Forge said no"}', { status: 409 });
+
 const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+  const own = answer(`${init?.method ?? 'GET'} ${url}`);
+  if (own) return own;
+  if (init?.method === 'DELETE' && url.includes('/v1/tickets/t1/artifacts/')) onTicket = [];
   const list = (data: unknown[]) => ({ data, metadata: { total: data.length } });
   const body: unknown =
     init?.method === 'DELETE'
@@ -35,21 +45,39 @@ const fetchMock = vi.fn((url: string, init?: RequestInit) => {
         : url.includes('/v1/artifacts?')
           ? list([PLAN, DATA])
           : url.endsWith('/v1/tickets/t1')
-            ? { ...TICKET, artifacts: [PLAN] }
+            ? { ...TICKET, artifacts: onTicket }
             : { ...DATA, content: 'Stage,Runs\nPlan,2' };
   return Promise.resolve(new Response(JSON.stringify(body)));
 });
 const writes = (): string[] =>
   fetchMock.mock.calls.flatMap(([url, init]) => (init?.method ? [`${init.method} ${url}`] : []));
+/** Where the app's shell shows them. */
+function Toast() {
+  return <p data-testid="toast">{useToast()}</p>;
+}
+const toasted = (text: string | RegExp) =>
+  waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent(text));
+const row = (name: RegExp) => screen.queryByRole('button', { name });
+const drop = (file: File) =>
+  fireEvent.drop(screen.getByRole('region', { name: 'Artifacts' }), {
+    dataTransfer: { types: ['Files'], files: [file] },
+  });
+const write = (value: string) =>
+  fireEvent.change(screen.getByLabelText('Content'), { target: { value } });
 const press = (key: string) => fireEvent.keyDown(document.body, { key });
 
 beforeEach(() => {
+  onTicket = [PLAN];
+  answer = () => undefined;
   setPref('me', 'maya');
   vi.stubGlobal('fetch', fetchMock);
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
       <MemoryRouter>
         <ArtifactsPage />
+        <Toast />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -127,10 +155,155 @@ it('tells what a new artifact is from its text, and names it', async () => {
   expect(screen.getByLabelText('Name')).toHaveProperty('value', 'example.com/docs');
   fireEvent.click(add);
   await waitFor(() => expect(writes()).toEqual(['POST /api/v1/artifacts']));
+  // It opens once it is saved.
+  await screen.findByRole('region', { name: 'Runs and cost' });
   const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
   expect(JSON.parse(String(post?.[1]?.body))).toEqual({
     type: 'link',
     name: 'example.com/docs',
     content: 'https://example.com/docs',
   });
+});
+
+describe('deletes', () => {
+  /** Opens the first artifact, deletes it, and a second later the other, which opens by itself. */
+  const deleteBoth = async () => {
+    onTicket = [];
+    fireEvent.click(await screen.findByRole('button', { name: /Flow metrics/ }));
+    await screen.findByText('No tickets yet');
+    vi.useFakeTimers();
+    press('Backspace');
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    press('Backspace');
+  };
+
+  it('gives each its own time, and offers the newest one still waiting', async () => {
+    await deleteBoth();
+    expect(writes()).toEqual([]);
+    expect(screen.getByText('Deleted “Runs and cost”')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(row(/Runs and cost/)).toBeInTheDocument();
+    expect(screen.getByText('Deleted “Flow metrics”')).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(5900));
+    expect(writes()).toEqual([]);
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(writes()).toEqual(['DELETE /api/v1/artifacts/a1']);
+    expect(screen.queryByText('Undo')).toBeNull();
+  });
+
+  it('sends all that wait when the page is left', async () => {
+    await deleteBoth();
+    cleanup();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writes()).toEqual(['DELETE /api/v1/artifacts/a1', 'DELETE /api/v1/artifacts/a2']);
+  });
+
+  it('brings back the one forge refuses, with another still in flight', async () => {
+    let refuse: (response: Response) => void = () => {};
+    answer = (call) => {
+      if (call === 'DELETE /api/v1/artifacts/a1') return new Promise((done) => (refuse = done));
+      return call.startsWith('DELETE') ? new Promise(() => {}) : undefined;
+    };
+    await deleteBoth();
+    await act(() => vi.advanceTimersByTimeAsync(8000));
+    expect(writes()).toHaveLength(2);
+    expect(row(/Flow metrics/)).toBeNull();
+    refuse(refusal());
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(row(/Flow metrics/)).toBeInTheDocument();
+    expect(row(/Runs and cost/)).toBeNull();
+    expect(screen.getByTestId('toast')).toHaveTextContent('Forge said no');
+  });
+
+  it.each([
+    { tickets: 'not read yet', reply: () => new Promise<Response>(() => {}), says: /being read/ },
+    { tickets: 'unreadable', reply: () => Promise.resolve(refusal()), says: /could not be read/ },
+  ])('deletes nothing while its tickets are $tickets', async ({ reply, says }) => {
+    answer = (call) => (call === 'GET /api/v1/tickets/t1' ? reply() : undefined);
+    fireEvent.click(await screen.findByRole('button', { name: /Flow metrics/ }));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.map(([url]) => url)).toContain('/api/v1/tickets/t1'),
+    );
+    await act(async () => {});
+    press('Backspace');
+    await toasted(says);
+    expect(row(/Flow metrics/)).toBeInTheDocument();
+    expect(screen.queryByText('Undo')).toBeNull();
+  });
+});
+
+describe('drafts', () => {
+  const openDraft = async () => {
+    await screen.findByRole('button', { name: /Flow metrics/ });
+    press('n');
+  };
+  /** Adds the draft, and hands back the way to let forge answer. */
+  const addSlowly = () => {
+    let saved: (response: Response) => void = () => {};
+    answer = (call) =>
+      call.startsWith('POST') ? new Promise((done) => (saved = done)) : undefined;
+    fireEvent.click(screen.getByRole('button', { name: 'Add artifact' }));
+    return async () => {
+      await waitFor(() => expect(writes()).toEqual(['POST /api/v1/artifacts']));
+      await act(async () => saved(new Response(JSON.stringify(DATA))));
+    };
+  };
+  const close = () => fireEvent.keyDown(screen.getByLabelText('Content'), { key: 'Escape' });
+
+  it('takes a dropped file only while it is empty', async () => {
+    await openDraft();
+    drop(new File(['# Dropped'], 'notes.md'));
+    await waitFor(() => expect(screen.getByLabelText('Content')).toHaveValue('# Dropped'));
+    drop(new File(['# Another'], 'other.md'));
+    await toasted(/already has text/);
+    expect(screen.getByLabelText('Content')).toHaveValue('# Dropped');
+  });
+
+  it('says so when what was dropped cannot be read', async () => {
+    await openDraft();
+    const folder = new File([], 'folder');
+    folder.text = () => Promise.reject(new DOMException('', 'NotFoundError'));
+    drop(folder);
+    await toasted(/could not be read/);
+  });
+
+  it('clears a draft that was saved after the composer was closed, and stays put', async () => {
+    await openDraft();
+    write('example.com/docs');
+    const answerSave = addSlowly();
+    close();
+    fireEvent.click(screen.getByRole('button', { name: /Flow metrics/ }));
+    // Back in it before forge answers: the same draft cannot be added twice.
+    press('n');
+    expect(screen.getByRole('button', { name: 'Add artifact' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /Flow metrics/ }));
+    await answerSave();
+    await screen.findByText('1 ticket');
+    expect(row(/Flow metrics/)).toHaveAttribute('aria-pressed', 'true');
+    press('n');
+    expect(screen.getByLabelText('Content')).toHaveValue('');
+  });
+
+  it('keeps what was written while the last one was saved', async () => {
+    await openDraft();
+    write('example.com/docs');
+    const answerSave = addSlowly();
+    write('example.com/next');
+    await answerSave();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add artifact' })).toBeEnabled());
+    expect(screen.getByLabelText('Content')).toHaveValue('example.com/next');
+  });
+});
+
+it('puts the focus in the ticket search once, not on every render', async () => {
+  fireEvent.click(await screen.findByRole('button', { name: /Flow metrics/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Attach to a ticket' }));
+  expect(screen.getByLabelText('Find a ticket')).toHaveFocus();
+  const done = screen.getByRole('button', { name: 'Done' });
+  done.focus();
+  fireEvent.click(screen.getByRole('button', { name: /GM-017/ }));
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: /GM-017/ })).toHaveAttribute('aria-pressed', 'false'),
+  );
+  expect(done).toHaveFocus();
 });

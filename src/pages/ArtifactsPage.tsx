@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type CSSProperties,
@@ -241,7 +242,7 @@ function TicketPicker({
     <>
       <div className="flex h-7 items-center gap-2">
         <input
-          ref={(el) => el?.focus({ preventScroll: true })}
+          ref={focusOnce}
           value={q}
           onChange={(e) => {
             setQ(e.target.value);
@@ -486,22 +487,23 @@ const focusOnce = (el: HTMLElement | null) => el?.focus({ preventScroll: true })
 function Composer({
   draft,
   setDraft,
-  onSaved,
+  saving,
+  onSave,
   onClose,
 }: {
   draft: Draft;
   setDraft: (draft: Draft) => void;
-  onSaved: (id: string) => void;
+  saving: boolean;
+  onSave: (body: CreateArtifact) => void;
   onClose: () => void;
 }) {
-  const create = useCreateArtifact();
   const checked: Checked = check(draft);
   const { body } = checked;
-  const ready: boolean = !isInvalid(body) && !create.isPending;
+  const ready: boolean = !isInvalid(body) && !saving;
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (isInvalid(body) || create.isPending) return;
-    create.mutate(body, { onSuccess: ({ id }) => onSaved(id) });
+    if (isInvalid(body) || saving) return;
+    onSave(body);
   };
   return (
     // Escape and ⌘ Enter work from inside the fields; the buttons do the same.
@@ -737,59 +739,74 @@ function Reader({
 // ---- the page ----
 
 interface Removal {
-  /** The one that can still be undone. */
+  /** The newest one that can still be undone. */
   last?: ArtifactSummary;
   isGone: (id: string) => boolean;
   remove: (artifact: ArtifactSummary) => void;
   undo: () => void;
 }
 
-/** Deletes that can be undone: the row goes at once, forge hears of it once the time is up. */
+/** Deletes that can be undone: the row goes at once, forge hears of it once its own time is up. */
 function useRemoval(): Removal {
-  const { mutate } = useDeleteArtifact();
-  const [last, setLast] = useState<ArtifactSummary>();
+  const { mutateAsync } = useDeleteArtifact();
+  const [waiting, setWaiting] = useState<readonly ArtifactSummary[]>([]);
   const [gone, setGone] = useState<readonly string[]>([]);
-  const waiting = useRef<{ id: string; timer: ReturnType<typeof setTimeout> }>(undefined);
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const last: ArtifactSummary | undefined = waiting.at(-1);
   const back = (id: string) => setGone((ids) => ids.filter((x) => x !== id));
+  const stopWaiting = (id: string) => {
+    clearTimeout(timers.current.get(id));
+    timers.current.delete(id);
+    setWaiting((all) => all.filter((a) => a.id !== id));
+  };
 
-  const send = () => {
-    const now = waiting.current;
-    if (!now) return;
-    clearTimeout(now.timer);
-    waiting.current = undefined;
-    setLast(undefined);
-    mutate(now.id, { onError: () => back(now.id) });
+  const send = async (id: string): Promise<void> => {
+    stopWaiting(id);
+    // NOTE: awaited, as the callbacks of `mutate` run for the latest delete only.
+    try {
+      await mutateAsync(id);
+    } catch {
+      // NOTE: the mutation's own toast says why.
+      back(id);
+    }
   };
   // Leaving the page is no undo. Closing the tab is: the artifact then stays.
-  const sendRef = useRef(send);
-  useEffect(() => {
-    sendRef.current = send;
-  });
-  useEffect(() => () => sendRef.current(), []);
+  const sendAll = useEffectEvent(() => [...timers.current.keys()].forEach((id) => void send(id)));
+  useEffect(() => () => sendAll(), []);
 
   return {
     last,
     isGone: (id) => gone.includes(id),
     remove: (artifact) => {
-      send();
-      setGone((ids) => [...ids, artifact.id]);
-      setLast(artifact);
-      waiting.current = {
-        id: artifact.id,
-        timer: setTimeout(() => sendRef.current(), UNDO_MS),
-      };
+      const { id } = artifact;
+      setGone((ids) => [...ids, id]);
+      setWaiting((all) => [...all, artifact]);
+      timers.current.set(
+        id,
+        setTimeout(() => void send(id), UNDO_MS),
+      );
     },
     undo: () => {
-      if (!waiting.current) return;
-      clearTimeout(waiting.current.timer);
-      back(waiting.current.id);
-      waiting.current = undefined;
-      setLast(undefined);
+      if (!last) return;
+      stopWaiting(last.id);
+      back(last.id);
     },
   };
 }
 
 type Side = { show: 'new' } | { show: 'artifact'; id: string };
+
+const isBlank = ({ text }: Draft): boolean => !text.trim();
+/** The file's text; nothing for a folder, or a file the browser may not read. */
+async function textIn(file: File): Promise<string | undefined> {
+  try {
+    const text: string = await file.text();
+
+    return text;
+  } catch {
+    return undefined;
+  }
+}
 
 const hasFiles = (e: DragEvent): boolean => e.dataTransfer.types.includes('Files');
 
@@ -809,6 +826,8 @@ export function Component() {
   const list = useRef<HTMLDivElement>(null);
   const leave = useRef<ReturnType<typeof setTimeout>>(undefined);
   const removal: Removal = useRemoval();
+  // Here, not in the composer: a save goes on when that is closed.
+  const create = useCreateArtifact();
 
   const { data, error, isPending } = useArtifacts();
   const all: ArtifactSummary[] = (data ?? []).filter((a) => !removal.isGone(a.id));
@@ -861,6 +880,12 @@ export function Component() {
   const remove = () => {
     if (!read || !open) return;
     if (!me) return toast('Say who you are in Settings first.');
+    if (!links.data)
+      return toast(
+        links.error
+          ? 'Its tickets could not be read, so it cannot be deleted now.'
+          : 'Its tickets are still being read. Try again in a moment.',
+      );
     // Forge refuses it too (409), but only once the time to undo is up.
     const count: number = ticketsOf(read.id).length;
     if (count) return toast(`Detach it from its ${plural(count, 'ticket')} first, then delete it.`);
@@ -892,13 +917,34 @@ export function Component() {
       list.current?.querySelector(`[aria-pressed='true']`)?.scrollIntoView?.({ block: 'nearest' });
   }, [picked]);
 
+  /** What is on the page by the time a file is read or a save comes back. */
+  const now = useRef({ draft, composing: false });
+  useEffect(() => {
+    now.current = { draft, composing: side?.show === 'new' && !leaving };
+  });
+  const save = (body: CreateArtifact) =>
+    create.mutate(body, {
+      onSuccess: ({ id }) => {
+        setFresh(id);
+        // Written on since: that text is not saved yet.
+        if (now.current.draft !== draft) return;
+        setDraft(NO_DRAFT);
+        if (!now.current.composing) return;
+        pickType();
+        find('');
+        show({ show: 'artifact', id });
+      },
+    });
   const take = async (file: File) => {
     if (file.size > MAX_CONTENT) return toast('Forge takes up to 1 MB of content.');
-    const text: string = await file.text();
+    const text: string | undefined = await textIn(file);
+    if (text === undefined) return toast('That could not be read. Drop one text file, no folder.');
     if (text.includes('\0'))
       return toast('Forge keeps text only. For an image or another file, paste a link to it.');
-    setDraft({ text, file: file.name.replace(/\.[^.]+$/, '') });
     show({ show: 'new' });
+    if (!isBlank(now.current.draft))
+      return toast('Your draft already has text, so the file was left out.');
+    setDraft({ ...now.current.draft, text, file: file.name.replace(/\.[^.]+$/, '') });
   };
   /** A click on nothing closes the card. */
   const pressed = ({ target, nativeEvent }: PointerEvent) => {
@@ -1064,13 +1110,8 @@ export function Component() {
                   draft={draft}
                   setDraft={setDraft}
                   onClose={close}
-                  onSaved={(id) => {
-                    setDraft(NO_DRAFT);
-                    setFresh(id);
-                    pickType();
-                    find('');
-                    show({ show: 'artifact', id });
-                  }}
+                  saving={create.isPending}
+                  onSave={save}
                 />
               )}
             </div>

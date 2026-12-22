@@ -47,12 +47,16 @@ export function useRefetching(): Refetching {
   return refetching;
 }
 
-/** Reads the list again once forge has answered every ticket change still in flight. */
-function refreshAfterLast(qc: QueryClient): Promise<void> | undefined {
+/** Reads `queryKey` again once forge has answered every change of `mutationKey` still in flight. */
+function refreshAfterLast(
+  qc: QueryClient,
+  mutationKey: readonly string[] = TICKET_MUTATION,
+  queryKey: readonly string[] = LIST_KEY,
+): Promise<void> | undefined {
   // NOTE: this change still counts as in flight here; a refetch now would wipe another's patch.
-  const inFlight: number = qc.isMutating({ mutationKey: TICKET_MUTATION });
+  const inFlight: number = qc.isMutating({ mutationKey });
   if (!isLast(inFlight)) return undefined;
-  const refreshed: Promise<void> = qc.invalidateQueries({ queryKey: LIST_KEY });
+  const refreshed: Promise<void> = qc.invalidateQueries({ queryKey });
 
   return refreshed;
 }
@@ -144,8 +148,12 @@ export function useDeleteTicket() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: api.deleteTicket,
-    // Only the list: the deleted ticket's own page is about to close, and asking for it again is a 404.
-    onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY, exact: true }),
+    onSuccess: async () => {
+      // NOTE: marked, not awaited: its read asks for every ticket.
+      void qc.invalidateQueries({ queryKey: ARTIFACT_TICKETS.queryKey });
+      // Only the list: the deleted ticket's own page is about to close, and asking for it again is a 404.
+      await qc.invalidateQueries({ queryKey: LIST_KEY, exact: true });
+    },
     onError: say,
   });
 }
@@ -322,9 +330,16 @@ export function useEditTicket() {
 export const useArtifacts = () => useQuery({ queryKey: ['artifacts'], queryFn: api.listArtifacts });
 
 const ARTIFACT_TICKETS = { queryKey: ['artifact-tickets'], queryFn: api.listArtifactTickets };
+const ARTIFACT_TICKETS_STALE_MS: number = 60_000;
+const LINK_MUTATION = ['artifact-tickets', 'change'] as const;
+
 /** Which tickets have each artifact. It reads every ticket, so only when `enabled`. */
-export const useArtifactTickets = (enabled: boolean) =>
-  useQuery({ ...ARTIFACT_TICKETS, enabled, staleTime: 60_000 });
+export function useArtifactTickets(enabled: boolean) {
+  const inFlight: number = useIsMutating({ mutationKey: LINK_MUTATION });
+  // NOTE: a refetch in the middle of a series of changes would undo the ones forge has yet to hear of.
+  const staleTime: number = isAny(inFlight) ? Infinity : ARTIFACT_TICKETS_STALE_MS;
+  return useQuery({ ...ARTIFACT_TICKETS, enabled, staleTime });
+}
 
 export interface ArtifactLinkChange {
   artifactId: string;
@@ -333,10 +348,15 @@ export interface ArtifactLinkChange {
   on: boolean;
 }
 
-/** Attaches an artifact to a ticket or detaches it. Shown at once, and read again when refused. */
+/**
+ * Attaches an artifact to a ticket or detaches it. Shown at once; forge hears of the changes one
+ * after another, and what it has is read again after the last.
+ */
 export function useLinkArtifact() {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: LINK_MUTATION,
+    scope: { id: 'artifact-tickets' },
     mutationFn: ({ artifactId, ticketId, on }: ArtifactLinkChange): Promise<unknown> =>
       on ? api.attachArtifact(ticketId, artifactId) : api.detachArtifact(ticketId, artifactId),
     onMutate: async ({ artifactId, ticketId, on }) => {
@@ -346,11 +366,9 @@ export function useLinkArtifact() {
         return all && { ...all, [artifactId]: on ? [...others, ticketId] : others };
       });
     },
-    onError: (error) => {
-      say(error);
-      return qc.invalidateQueries({ queryKey: ARTIFACT_TICKETS.queryKey });
-    },
+    onError: say,
     onSuccess: (_, { ticketId }) => qc.invalidateQueries({ queryKey: ['tickets', ticketId] }),
+    onSettled: () => refreshAfterLast(qc, LINK_MUTATION, ARTIFACT_TICKETS.queryKey),
   });
 }
 
