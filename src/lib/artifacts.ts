@@ -58,6 +58,10 @@ export function linkIn(text: string): string | undefined {
   return WEB_ADDRESS.test(trimmed) ? `https://${trimmed}` : undefined;
 }
 
+const SURE_LINK = /^((https?|s3):\/\/|www\.|([\w-]+\.)+[a-z]{2,}\/)\S+$/i;
+/** Whether a text is surely a link: `README.md`, with no path, may as well be a file's name. */
+export const isLink = (text: string): boolean => SURE_LINK.test(text.trim());
+
 function cellsOf(line: string, separator: string): string[] {
   const cells: string[] = [];
   let cell = '';
@@ -88,11 +92,19 @@ export function tableIn(text: string): string[][] | undefined {
   return width > 1 && rows.every((row) => row.length === width) ? rows : undefined;
 }
 
+/** Whether a text is surely a table: a comma with a space after it, out of quotes, is prose. */
+function isTable(text: string): boolean {
+  const [head = []] = tableIn(text) ?? [];
+  const isTsv: boolean = text.trimStart().split('\n')[0]!.includes('\t');
+  const isProse: boolean = !isTsv && /, /.test(text.replace(/"[^"]*"/g, ''));
+  return head.length > 0 && head.every(Boolean) && !isProse;
+}
+
 /** What a new artifact's text looks like: a link, a table, or else a plan. */
 export function guessType(text: string): ArtifactType | undefined {
   if (!text.trim()) return undefined;
-  if (linkIn(text)) return 'link';
-  return tableIn(text) ? 'data' : 'plan';
+  if (isLink(text)) return 'link';
+  return isTable(text) ? 'data' : 'plan';
 }
 
 /** A name from the text itself: a link's address, or a plan's first heading. */

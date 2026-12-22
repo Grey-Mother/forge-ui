@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useArtifact } from '../api/queries';
 import type { ArtifactSummary } from '../api/types';
-import { linkIn, openable, tableIn } from '../lib/artifacts';
+import { isLink, linkIn, openable, tableIn } from '../lib/artifacts';
 import { Dialog } from './Dialog';
 import { Markdown } from './Markdown';
 import { Icon } from './ui';
@@ -95,7 +95,7 @@ export function ContentSkeleton() {
 /** What an artifact holds, read when shown: a link, a table, or else Markdown. */
 export function ArtifactContent({ id }: { id: string }) {
   const { data, error, isPending } = useArtifact(id);
-  const link: string | undefined = data && linkIn(data.content);
+  const link: string | undefined = data && isLink(data.content) ? linkIn(data.content) : undefined;
   const table: string[][] | undefined = useMemo(
     () => (data?.type === 'data' ? tableIn(data.content) : undefined),
     [data],

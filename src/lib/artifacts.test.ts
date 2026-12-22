@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import {
   dayOf,
   guessType,
+  isLink,
   linkIn,
   openable,
   suggestName,
@@ -66,14 +67,26 @@ it('tells a link, a table and a plan apart, and names them', () => {
     ['Plan, first', '$1 "ok"'],
   ]);
   expect(tableIn('a,b\nc')).toBeUndefined();
-  expect(['', 'example.com', 'a,b\n1,2', '# Plan\n\nDo it.'].map(guessType)).toEqual([
-    undefined,
-    'link',
-    'data',
-    'plan',
-  ]);
   expect(suggestName('https://www.example.com/docs/?a=1')).toBe('example.com/docs');
   expect(suggestName('Intro\n## The goal')).toBe('The goal');
+});
+
+it.each([
+  { text: '', type: undefined },
+  { text: 'https://example.com', type: 'link' },
+  { text: 'www.example.com/docs', type: 'link' },
+  { text: 'example.com/docs', type: 'link' },
+  { text: 'README.md', type: 'plan' },
+  { text: 'Node.js', type: 'plan' },
+  { text: 'a,b\n1,2', type: 'data' },
+  { text: 'Stage,Cost\n"Plan, first",1', type: 'data' },
+  { text: 'Stage\tNote\nPlan\tFirst, then build', type: 'data' },
+  { text: 'Fix the login page, then deploy.\nAdd a test, then merge.', type: 'plan' },
+  { text: 'Hi Omer,\nThanks,', type: 'plan' },
+  { text: '# Plan\n\nDo it.', type: 'plan' },
+])('guesses $type from "$text"', ({ text, type }) => {
+  expect(guessType(text)).toBe(type);
+  expect(isLink(text)).toBe(type === 'link');
 });
 
 it('groups times by day, week and month', () => {

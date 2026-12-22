@@ -33,6 +33,7 @@ import {
   guessType,
   isAgent,
   isArtifactType,
+  isLink,
   linkIn,
   suggestName,
   tableIn,
@@ -460,8 +461,9 @@ interface Checked {
 function check(draft: Draft): Checked {
   const type: ArtifactType | undefined = draft.type ?? guessType(draft.text);
   const name: string = draft.name ?? (suggestName(draft.text) || (draft.file ?? ''));
-  const content: string =
-    type === 'link' || type === 'design' ? (linkIn(draft.text) ?? draft.text) : draft.text;
+  // A design may be in words, so it is a link only when it surely is one.
+  const link: boolean = type === 'link' || (type === 'design' && isLink(draft.text));
+  const content: string = (link && linkIn(draft.text)) || draft.text;
   return { type, name, body: toCreateArtifact({ type: type ?? '', name, content }) };
 }
 
@@ -474,7 +476,7 @@ function lineOf({ text }: Draft, { type, body }: Checked): string {
   const rows: number = type === 'data' ? (tableIn(text)?.length ?? 0) - 1 : 0;
   const reads: string = {
     plan: 'Reads like a plan',
-    design: linkIn(text) ? 'A link to a design' : 'A design, in words',
+    design: isLink(text) ? 'A link to a design' : 'A design, in words',
     data: rows > 0 ? `A table, ${plural(rows, 'row')}` : 'Data',
     link: 'That’s a link',
   }[type];
@@ -618,7 +620,7 @@ function Reader({
   const { data, isPending } = useArtifact(artifact.id);
   const loading: boolean = isPending || ticketsPending;
   // A link is a card of its own, all there: no box round it, and nothing more to open.
-  const isLink: boolean = data ? !!linkIn(data.content) : artifact.type === 'link';
+  const linked: boolean = data ? isLink(data.content) : artifact.type === 'link';
   const [open, setOpen] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -651,7 +653,7 @@ function Reader({
         </div>
         <CloseButton onClose={onClose} />
       </div>
-      {isLink ? (
+      {linked ? (
         <div className="mx-5 mb-3.5">
           {loading ? (
             <span className="orbit-sk h-16.5 rounded-lg" />
