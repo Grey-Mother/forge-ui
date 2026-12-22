@@ -1,4 +1,4 @@
-# A released forge with its Postgres and Kafka, and optionally the UI's image. Started by
+# A forge with its Postgres and Kafka, and optionally the UI's image. Started by
 # scripts/devstack.sh, which sets the variables. Only forge and the UI publish a port, and no name
 # is shared with forge's own devstack, so both can run at once.
 name: forge-ui-devstack
@@ -41,7 +41,7 @@ services:
       retries: 12
 
   forge:
-    image: ghcr.io/grey-mother/forge/tags:${FORGE_VERSION:?}
+    image: ${FORGE_IMAGE:?}
     # In the Helm chart a Job runs the migrations first.
     entrypoint:
       ['sh', '-c', 'node dist/integrations/postgres/migrate.js && exec node dist/index.js']

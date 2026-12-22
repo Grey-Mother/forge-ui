@@ -5,7 +5,8 @@
 #   pnpm devstack --app-image <image>  # and that UI image on http://localhost:8090
 #   pnpm devstack down                 # stop it all and delete its data
 #
-# Overrides: FORGE_VERSION (a release of Grey-Mother/forge, such as 1.4.0), FORGE_PORT, UI_PORT.
+# Overrides: FORGE_VERSION (a release of Grey-Mother/forge, such as 1.4.0), FORGE_PORT, UI_PORT, and
+# FORGE_BRANCH (a branch of forge, built from its source) for a change that needs an unreleased forge.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -19,7 +20,7 @@ case "${1:-}" in
   '') ;;
   down)
     # The compose file wants these set, but stopping uses none of them.
-    FORGE_VERSION=- PIPELINE_FILE=/dev/null GITHUB_APP_PRIVATE_KEY=- compose --profile ui down --volumes
+    FORGE_IMAGE=- PIPELINE_FILE=/dev/null GITHUB_APP_PRIVATE_KEY=- compose --profile ui down --volumes
     exit
     ;;
   --app-image)
@@ -32,7 +33,7 @@ case "${1:-}" in
     ;;
 esac
 
-if [ -z "${FORGE_VERSION:-}" ]; then
+if [ -z "${FORGE_BRANCH:-}${FORGE_VERSION:-}" ]; then
   # GitHub redirects this to the latest release's page, .../releases/tag/v<version>.
   latest="$(curl -fsSL --retry 3 -o /dev/null -w '%{url_effective}' \
     https://github.com/Grey-Mother/forge/releases/latest)" || {
@@ -41,14 +42,26 @@ if [ -z "${FORGE_VERSION:-}" ]; then
   }
   FORGE_VERSION="${latest##*/v}"
 fi
-export FORGE_VERSION
-export PIPELINE_FILE="$CACHE_DIR/pipeline-$FORGE_VERSION.yaml"
 
 mkdir -p "$CACHE_DIR"
-# Forge's image holds no pipeline file, so take the one of the same release.
+if [ -n "${FORGE_BRANCH:-}" ]; then
+  FORGE_VERSION="branch $FORGE_BRANCH"
+  ref="refs/heads/$FORGE_BRANCH"
+  export FORGE_IMAGE=forge-ui-devstack-forge
+  export PIPELINE_FILE="$CACHE_DIR/pipeline-branch.yaml"
+  rm -f "$PIPELINE_FILE" # a branch moves, a release does not
+  # From source: forge's branch images are private.
+  docker build -t "$FORGE_IMAGE" "https://github.com/Grey-Mother/forge.git#$ref"
+else
+  ref="v$FORGE_VERSION"
+  export FORGE_IMAGE="ghcr.io/grey-mother/forge/tags:$FORGE_VERSION"
+  export PIPELINE_FILE="$CACHE_DIR/pipeline-$FORGE_VERSION.yaml"
+fi
+
+# Forge's image holds no pipeline file, so take the one of the same source.
 if [ ! -s "$PIPELINE_FILE" ]; then
   curl -fsSL --retry 3 -o "$PIPELINE_FILE.tmp" \
-    "https://raw.githubusercontent.com/Grey-Mother/forge/v$FORGE_VERSION/chart/forge/pipeline.yaml"
+    "https://raw.githubusercontent.com/Grey-Mother/forge/$ref/chart/forge/pipeline.yaml"
   mv "$PIPELINE_FILE.tmp" "$PIPELINE_FILE"
 fi
 # A throwaway key: forge wants a valid one at startup, and only a fake GitHub address ever sees it.
