@@ -13,7 +13,7 @@ type IconName =
   | 'search'
   | 'board'
   | 'pipeline'
-  | 'list'
+  | 'ticket'
   | 'design'
   | 'artifact'
   | 'agent'
@@ -34,7 +34,12 @@ const PATHS: Record<IconName, ReactNode> = {
   arrow: <path d="M5 11 11 5M6 5h5v5" />,
   check: <path d="m3.5 8.3 3 3 6-6.4" />,
   search: <path d="M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10ZM11 11l3 3" />,
-  board: <path d="M2.5 2.5h3v11h-3zM6.5 2.5h3v7h-3zM10.5 2.5h3v9h-3z" strokeLinejoin="round" />,
+  board: (
+    <>
+      <rect x="2" y="2" width="12" height="12" rx="2" />
+      <path d="M5 5v6M8 5v3M11 5v4.5" />
+    </>
+  ),
   pipeline: (
     <>
       <circle cx="3" cy="8" r="1.6" />
@@ -43,7 +48,12 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M4.6 8h1.8M9.6 8h1.8" />
     </>
   ),
-  list: <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />,
+  ticket: (
+    <path
+      d="M2 4h12v2.5a1.5 1.5 0 0 0 0 3V12H2V9.5a1.5 1.5 0 0 0 0-3zM9.5 7v2"
+      strokeLinejoin="round"
+    />
+  ),
   design: (
     <path d="M2.5 3h11v8h-11zM2.5 8.5l3-2.5 3 2.5 2-1.5 3 2.5M6 13.5h4" strokeLinejoin="round" />
   ),
@@ -132,7 +142,7 @@ export function Avatar({ name, size = 22 }: { name?: string; size?: number }) {
         background: `color-mix(in srgb, ${color} 18%, transparent)`,
         boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color} 35%, transparent)`,
       }}
-      className="grid shrink-0 place-items-center rounded-full font-mono font-semibold"
+      className="grid shrink-0 place-items-center rounded-full font-mono leading-none font-semibold"
     >
       {name[0]!.toUpperCase()}
     </span>

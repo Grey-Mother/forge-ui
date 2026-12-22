@@ -10,8 +10,7 @@ import {
   type PointerEvent,
   type RefObject,
 } from 'react';
-import { Link } from 'react-router';
-import { usePipeline, useTicketsQuietly } from '../api/queries';
+import { usePipeline, usePipelineSettled } from '../api/queries';
 import type { Pipeline } from '../api/types';
 import { Dialog } from '../components/Dialog';
 import { Markdown } from '../components/Markdown';
@@ -19,12 +18,10 @@ import { NewTicketDialog } from '../components/NewTicketDialog';
 import { Icon, PageHeader } from '../components/ui';
 import {
   changesOf,
-  grouped,
   isOff,
   loopsOf,
   move,
   nameOf,
-  roleAt,
   ticketOf,
   undo,
   type Change,
@@ -33,6 +30,7 @@ import {
   type Member,
   type Role,
 } from '../lib/agentsDraft';
+import { hideFocusRing } from '../lib/focus-ring';
 import { cx, plural } from '../lib/format';
 import { STATION_LABEL } from '../lib/pipeline';
 
@@ -40,6 +38,13 @@ const ROLE: Record<Role, string> = {
   work: 'does the work',
   check: 'checks the work, can send it back',
   advise: 'advises, never blocks',
+};
+
+/** The same on the agent's card, as a tag. */
+const ROLE_TAG: Record<Role, string> = {
+  work: 'Worker',
+  check: 'Checker',
+  advise: 'Advisor',
 };
 
 const loopName = (key: Loop): string => `${STATION_LABEL[key]} loop`;
@@ -50,6 +55,10 @@ export function roundsOf(members: Member[], maxRounds: number): string | undefin
   if (!members.some((m) => m.role === 'check' && m.on)) return undefined;
   return maxRounds > 1 ? `up to ${maxRounds} rounds` : 'one round';
 }
+
+/** Who stands where on each ring: kept too, though it changes nothing in forge. */
+const namesOf = (loops: Loops): string =>
+  JSON.stringify(Object.values(loops).map((list) => list.map((m) => m.agent.name)));
 
 const DRAFT_KEY = 'forge-ui:agents-draft';
 
@@ -69,13 +78,13 @@ function useDraft(pipeline: Pipeline) {
   const changes: Change[] = useMemo(() => changesOf(base, draft), [base, draft]);
   useEffect(() => {
     try {
-      if (changes.length)
+      if (changes.length || namesOf(draft) !== namesOf(base))
         localStorage.setItem(DRAFT_KEY, JSON.stringify({ config: pipeline.config, loops: draft }));
       else localStorage.removeItem(DRAFT_KEY);
     } catch {
       // Storage is blocked: the draft lasts until reload.
     }
-  }, [draft, changes.length, pipeline.config]);
+  }, [base, draft, changes.length, pipeline.config]);
   return { base, draft, setDraft, changes };
 }
 
@@ -97,7 +106,8 @@ function useSpin(
       last = now;
       if (parkAt === undefined) {
         if (still) return;
-        rot.current = (rot.current + (dt * 360) / 70_000) % 360;
+        // Never back to 0 after a lap: the agents' transition would play that as a spin backwards.
+        rot.current += (dt * 360) / 70_000;
       } else {
         // The shortest way round to 270°, the right side, which faces the agent's panel.
         const delta = ((((270 - parkAt - rot.current) % 360) + 540) % 360) - 180;
@@ -139,7 +149,7 @@ function Rail({
     <div className="orbit-row shrink-0">
       <span className="orbit-node">
         {done ? (
-          <span className="bg-ok grid size-5 place-items-center rounded-full text-white">
+          <span className="bg-ok orbit-joy grid size-5 place-items-center rounded-full text-white">
             <Icon name="check" size={11} />
           </span>
         ) : (
@@ -154,7 +164,7 @@ function Rail({
   return (
     <nav
       aria-label="Loops"
-      className="relative flex min-w-0 items-center gap-x-4 overflow-x-auto pb-2 lg:flex-col lg:items-stretch lg:justify-between lg:overflow-visible lg:py-1"
+      className="relative flex min-w-0 items-center gap-x-4 overflow-x-auto pb-2 lg:flex-col lg:items-stretch lg:h-[560px] lg:justify-between lg:overflow-visible lg:py-1"
     >
       <span aria-hidden className="orbit-spine" />
       <span aria-hidden className="orbit-dot" />
@@ -167,7 +177,7 @@ function Rail({
               type="button"
               aria-pressed={on}
               onClick={() => onPick(station.key)}
-              className="orbit-row group min-h-11 shrink-0 text-left"
+              className="orbit-row group min-h-11.5 shrink-0 text-left"
             >
               <span className="orbit-node">
                 <span
@@ -179,11 +189,11 @@ function Rail({
                   )}
                 />
               </span>
-              <span className="flex flex-col">
+              <span className="flex flex-col gap-px">
                 <span
                   className={cx(
-                    'text-subtitle whitespace-nowrap',
-                    on ? 'font-semibold' : 'text-muted group-hover:text-ink',
+                    'text-[15px] leading-5 font-semibold tracking-[-0.01em] whitespace-nowrap',
+                    !on && 'text-ink/75 group-hover:text-ink',
                   )}
                 >
                   {loopName(station.key)}
@@ -203,7 +213,7 @@ function Rail({
                       <Icon name={gate.name === 'code_review' ? 'merged' : 'check'} size={11} />
                     </span>
                   </span>
-                  <span className="text-human text-caption font-medium whitespace-nowrap">
+                  <span className="text-(--orbit-gate) text-caption font-medium whitespace-nowrap">
                     {gate.title}
                   </span>
                 </div>
@@ -223,8 +233,6 @@ interface Drag {
   y: number;
   /** Where the agent would land. */
   to: number;
-  /** The kind it takes there: a check among the checks, an advisor among the advisors. */
-  role: Role;
 }
 
 /** Dragging an agent round the ring: anywhere after the worker, which stays first. */
@@ -232,7 +240,7 @@ function useDrag(
   ring: RefObject<HTMLDivElement | null>,
   members: Member[],
   step: number,
-  onMove: (name: string, to: number, role: Role) => void,
+  onMove: (name: string, to: number) => void,
   onStuck: (name: string) => void,
 ) {
   const [drag, setDrag] = useState<Drag>();
@@ -259,16 +267,14 @@ function useDrag(
     const y = e.clientY - (r.top + r.height / 2);
     const rot = parseFloat(ring.current.style.getPropertyValue('--rot') || '0');
     const deg = ((((Math.atan2(-x, y) * 180) / Math.PI - rot) % 360) + 360) % 360;
-    const role: Role = members.find((m) => m.agent.name === s.name)?.role ?? 'check';
     const near = Math.round(deg / step) % (members.length + 1);
-    const to = Math.min(members.length - 1, Math.max(1, near));
-    setDrag({ name: s.name, x, y, to, role: roleAt(members, s.name, to, role) });
+    setDrag({ name: s.name, x, y, to: Math.min(members.length - 1, Math.max(1, near)) });
   };
   const up = () => {
     start.current = undefined;
     if (!drag) return;
     dragged.current = true;
-    onMove(drag.name, drag.to, drag.role);
+    onMove(drag.name, drag.to);
     setDrag(undefined);
   };
   const cancel = () => {
@@ -320,37 +326,7 @@ function Arrow({ deg, delay }: { deg: number; delay: CSSProperties }) {
   );
 }
 
-/** The tickets now in the loop, circling it outside the ring; each opens its ticket. */
-function Comets({ loop }: { loop: Loop }) {
-  const tickets = useTicketsQuietly()
-    .filter((t) => t.station === loop && (t.status === 'in_progress' || t.status === 'waiting'))
-    .slice(0, 6);
-  return (
-    <div className="orbit-comets">
-      {tickets.map((t, i) => {
-        const deg: number = (360 * i) / tickets.length + 180;
-        return (
-          <span
-            key={t.id}
-            className="orbit-at"
-            style={{
-              transform: `rotate(${deg}deg) translateY(calc(var(--ring) / 2 + 36px * var(--k))) rotate(${-deg}deg)`,
-            }}
-          >
-            <Link to={`/tickets/${t.id}`} title={`${t.key}: ${t.title}`} className="orbit-comet">
-              <span className={cx('orbit-comet-dot', t.status === 'waiting' && 'waiting')}>
-                {(t.type ?? 'ticket').charAt(0).toUpperCase()}
-              </span>
-              {t.key}
-            </Link>
-          </span>
-        );
-      })}
-    </div>
-  );
-}
-
-/** How big the orbit is: as big as its place on the screen lets it be, its labels included. */
+/** How big the orbit is: 380px, or as much of it as fits its place, its labels included. */
 function useFit(stage: RefObject<HTMLDivElement | null>): number {
   const [k, setK] = useState(1);
   useEffect(() => {
@@ -358,10 +334,10 @@ function useFit(stage: RefObject<HTMLDivElement | null>): number {
     if (!el || typeof ResizeObserver === 'undefined') return;
     const fit = () => {
       const wide: boolean = window.matchMedia?.('(min-width: 64rem)').matches ?? false;
-      // The ring is 380 wide at 1; its labels and the tickets round it need 540 by 530.
+      // The ring is 380 wide at 1; with its labels it needs 540 by 530.
       const byWidth: number = el.clientWidth / 540;
       const byHeight: number = wide ? el.clientHeight / 530 : Infinity;
-      setK(Math.max(0.6, Math.min(1.7, byWidth, byHeight)));
+      setK(Math.max(0.6, Math.min(1, byWidth, byHeight)));
     };
     const observer = new ResizeObserver(fit);
     observer.observe(el);
@@ -389,8 +365,8 @@ function Ring({
   picked?: string;
   adding: boolean;
   onPick: (name: string) => void;
-  onMove: (name: string, to: number, role: Role) => void;
-  /** The base agent someone tried to move: it shakes its head and the ring says why. */
+  onMove: (name: string, to: number) => void;
+  /** The base agent someone tried to move: it shakes its head. */
   stuck?: string;
   onStuck: (name: string) => void;
   onAdd: () => void;
@@ -425,42 +401,16 @@ function Ring({
       )}
       <div ref={ring} className="orbit-ring">
         <OrbitPath />
-        <Comets loop={loop} />
-        <div className="orbit-center" aria-live="polite">
-          {stuck ? (
-            <>
-              <span className="text-claude font-mono text-micro tracking-wide uppercase">
-                {title(stuck)} is the base agent
-              </span>
-              <span className="text-body leading-snug font-medium text-balance">
-                It always runs first. Move the others round it.
-              </span>
-            </>
-          ) : drag && dragged ? (
-            <>
-              <span className="text-claude font-mono text-micro tracking-wide uppercase">
-                Moving {dragged.agent.title}
-              </span>
-              <span className="text-body leading-snug font-medium text-balance">
-                {`Between ${title(order[drag.to - 1])} and ${title(order[drag.to + 1]) ?? 'the end'}`}
-              </span>
-              {drag.role !== dragged.role && (
-                <span className="text-claude text-caption text-balance">
-                  {drag.role === 'check'
-                    ? 'Becomes a check: it can send the work back'
-                    : 'Becomes an advisor: it runs once, never blocks'}
-                </span>
-              )}
-            </>
-          ) : (
-            <>
-              <span className="orbit-title">{loopName(loop)}</span>
-              <span className="text-muted font-mono text-micro">
-                {[plural(onCount(members), 'agent'), rounds].filter(Boolean).join(' · ')}
-              </span>
-            </>
-          )}
+        <div className="orbit-center">
+          <span className="orbit-title">{loopName(loop)}</span>
+          <span className="text-muted font-mono text-micro">
+            {[plural(onCount(members), 'agent'), rounds].filter(Boolean).join(' · ')}
+          </span>
         </div>
+        {/* The middle stays as it is while agents move; who can't see the shake hears why. */}
+        <span role="status" className="sr-only">
+          {stuck && `${title(stuck)} always runs first. Move the others round it.`}
+        </span>
         {order.slice(0, -1).map((name, i) => (
           <Arrow key={`arrow-${name}`} deg={(i + 0.5) * step} delay={arrive(i + 0.5)} />
         ))}
@@ -489,9 +439,7 @@ function Ring({
             >
               <span className="orbit-agent orbit-arrive" style={arrive(i)}>
                 {m.role === 'work' && (
-                  <span className={cx('orbit-start', held && 'opacity-0')}>
-                    ▶ {loop === 'plan' ? 'Tickets start here' : 'Starts here'}
-                  </span>
+                  <span className={cx('orbit-start', held && 'opacity-0')}>Starts here</span>
                 )}
                 <button
                   type="button"
@@ -540,11 +488,13 @@ function Ring({
               onClick={onAdd}
               className="orbit-hit orbit-add"
             >
-              <span className={cx('orbit-blob', adding && 'big')}>
+              <span className={cx('orbit-blob', adding && 'big glow')}>
                 <Icon name="plus" size={14} />
               </span>
             </button>
-            <span className="orbit-label text-claude">Add agent</span>
+            <span className={cx('orbit-label text-(--orbit-lead)', adding && 'font-bold')}>
+              Add agent
+            </span>
           </span>
         </span>
       </div>
@@ -559,100 +509,163 @@ const words = (text: string): string => {
   return `${n} words · ${lines} lines`;
 };
 
+const FIELD_LABEL = 'text-muted mb-1 block text-caption font-medium';
+
+/** Checker or Advisor. In a form it answers as `role`; given `role`, it shows that one. */
+function RolePair({ role, onSwitch }: { role?: Role; onSwitch?: () => void }) {
+  return (
+    <fieldset className="group text-caption">
+      <legend className={role ? 'sr-only' : FIELD_LABEL}>Role</legend>
+      <div className="flex items-center gap-2.5">
+        <span className="bg-panel2 flex rounded-[10px] p-[3px] font-medium">
+          {(['check', 'advise'] as const).map((r) => (
+            <label
+              key={r}
+              className="text-muted hover:text-ink has-checked:bg-panel has-checked:text-ink has-checked:shadow-card flex h-6.5 cursor-pointer items-center rounded-[7px] px-2.5"
+            >
+              <input
+                type="radio"
+                name="role"
+                value={r}
+                {...(role
+                  ? { checked: r === role, onChange: onSwitch }
+                  : { defaultChecked: r === 'check' })}
+                className="sr-only"
+              />
+              {ROLE_TAG[r]}
+            </label>
+          ))}
+        </span>
+        <span className="text-soft group-has-[[value=advise]:checked]:hidden">
+          Can send work back
+        </span>
+        <span className="text-soft hidden group-has-[[value=advise]:checked]:inline">
+          Never blocks
+        </span>
+      </div>
+    </fieldset>
+  );
+}
+
 function PromptSheet({
   member,
   edited,
   onPrompt,
+  onRole,
   onClose,
 }: {
   member: Member;
   edited: boolean;
   onPrompt: (prompt: string) => void;
+  onRole: () => void;
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<'preview' | 'edit'>('preview');
   const prompt: string = member.agent.system_prompt;
-  const tabClass = (on: boolean) =>
-    cx(
-      'h-7 rounded-full px-3 text-caption font-medium',
-      on ? 'bg-panel shadow-card' : 'text-muted hover:text-ink',
-    );
+  const seg = (key: 'preview' | 'edit', label: string) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === key}
+      onClick={() => setTab(key)}
+      className={cx(
+        'h-7 rounded-[7px] px-3 text-caption font-medium',
+        tab === key ? 'bg-panel shadow-card' : 'text-muted hover:text-ink',
+      )}
+    >
+      {label}
+    </button>
+  );
   return (
     <Dialog
       title={member.agent.title}
       onClose={onClose}
-      className="w-[min(720px,calc(100vw-2rem))]"
-    >
-      <div className="border-line flex items-center gap-2 border-b px-5 py-2.5">
-        <div role="tablist" aria-label="Prompt" className="bg-panel2 flex rounded-full p-0.5">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'preview'}
-            onClick={() => setTab('preview')}
-            className={tabClass(tab === 'preview')}
-          >
-            Preview
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'edit'}
-            onClick={() => setTab('edit')}
-            className={tabClass(tab === 'edit')}
-          >
-            Edit
-          </button>
+      className={cx('orbit-sheet', member.role === 'work' && 'lead')}
+      header={
+        <div role="tablist" aria-label="Prompt" className="bg-panel2 flex rounded-[10px] p-[3px]">
+          {seg('preview', 'Preview')}
+          {seg('edit', 'Edit')}
         </div>
-        <span
-          className={cx(
-            'ml-auto flex items-center gap-1.5 text-caption',
-            edited ? 'text-claude' : 'text-soft',
-          )}
-        >
-          <span className={cx('size-1.5 rounded-full', edited ? 'bg-claude' : 'bg-dim')} />
-          {edited ? 'Edited · in your draft, not live yet' : 'Changes go to your draft'}
-        </span>
-      </div>
+      }
+    >
       {tab === 'preview' ? (
-        <div className="max-h-[65vh] overflow-y-auto px-5 py-5">
+        <div className="min-h-0 flex-1 overflow-y-auto px-5.5 pt-5.5 pb-7">
           <Markdown>{prompt}</Markdown>
         </div>
       ) : (
-        <textarea
-          aria-label={`${member.agent.title}'s system prompt`}
-          value={prompt}
-          onChange={(e) => onPrompt(e.target.value)}
-          spellCheck={false}
-          autoFocus
-          className="bg-panel h-[65vh] w-full resize-none px-5 py-4 font-mono text-caption leading-relaxed outline-none"
-        />
+        <>
+          {member.role !== 'work' && (
+            <div className="border-line border-b px-5.5 py-3">
+              <RolePair role={member.role} onSwitch={onRole} />
+            </div>
+          )}
+          <textarea
+            aria-label={`${member.agent.title}'s system prompt`}
+            value={prompt}
+            onChange={(e) => onPrompt(e.target.value)}
+            spellCheck={false}
+            autoFocus
+            className="bg-panel2/40 min-h-0 w-full flex-1 resize-none px-5.5 pt-5.5 pb-7 font-mono text-body leading-[1.75] outline-none"
+          />
+        </>
       )}
-      <div className="border-line text-soft flex items-center border-t px-5 py-3 text-caption">
+      <div className="border-line text-soft flex items-center gap-2.5 border-t py-3 pr-4 pl-5.5 text-caption">
         {words(prompt)}
-        <span className="ml-auto">It goes live once the ticket you send is merged.</span>
+        {edited && <span className="text-claude">Edited · in your draft, not live yet</span>}
+        <button type="button" onClick={onClose} className="btn btn-pri ml-auto">
+          Done
+        </button>
       </div>
     </Dialog>
   );
 }
 
-/** Whether the agent runs in its loop. The worker always does. */
+/** A key and what it does; a click does it too, for a hand with no keyboard. */
+function KeyHint({
+  keys,
+  label,
+  name,
+  danger,
+  onClick,
+}: {
+  keys: string;
+  label: string;
+  name?: string;
+  danger?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={name}
+      onClick={onClick}
+      className={cx(
+        'inline-flex items-center gap-1.5 whitespace-nowrap',
+        danger ? 'hover:text-bad' : 'hover:text-ink',
+      )}
+    >
+      <kbd className="bg-panel2 text-muted rounded-[5px] px-1.5 py-0.5 font-sans text-micro font-medium">
+        {keys}
+      </kbd>
+      {label}
+    </button>
+  );
+}
+
+/** Whether the agent runs in its loop. The worker always does: its switch is on and stays so. */
 function OnSwitch({ member, onChange }: { member: Member; onChange: (member: Member) => void }) {
   const { agent, role, on } = member;
-  if (role === 'work')
-    return (
-      <span className="text-muted shrink-0 text-caption" title="The worker always runs">
-        Always on
-      </span>
-    );
+  const always: boolean = role === 'work';
   return (
     <button
       type="button"
       role="switch"
-      aria-checked={on}
+      aria-checked={always || on}
       aria-label={`Run ${agent.title}`}
+      disabled={always}
+      title={always ? 'The worker always runs' : undefined}
       onClick={() => onChange({ ...member, on: !on })}
-      className="text-muted hover:text-ink inline-flex shrink-0 items-center"
+      className="inline-flex shrink-0 items-center disabled:cursor-not-allowed disabled:opacity-45"
     >
       <span aria-hidden className="orbit-switch" />
     </button>
@@ -661,15 +674,15 @@ function OnSwitch({ member, onChange }: { member: Member; onChange: (member: Mem
 
 function AgentCard({
   member,
-  loop,
   promptEdited,
   onChange,
+  onRemove,
   onClose,
 }: {
   member: Member;
-  loop: Loop;
   promptEdited: boolean;
   onChange: (member: Member) => void;
+  onRemove: () => void;
   onClose: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -697,81 +710,69 @@ function AgentCard({
           </span>
           <OnSwitch member={member} onChange={onChange} />
         </div>
-        <p className="-mt-1.5 text-body">
-          {agent.description}
-          <span className="text-muted block">
-            In the {loop} loop it {ROLE[role]}.
+        <p className="text-muted -mt-1.5 text-body text-pretty">{agent.description}</p>
+        <div className="-mt-1 flex flex-wrap items-center gap-1.5 font-mono text-micro">
+          <span
+            title={`It ${ROLE[role]}`}
+            className="bg-claude/10 rounded-full px-2.5 py-1 font-sans font-medium text-(--orbit-gate)"
+          >
+            {ROLE_TAG[role]}
           </span>
-        </p>
-        {(agent.model || agent.skills.length > 0) && (
-          <div className="flex flex-wrap items-center gap-1.5 font-mono text-micro">
-            {agent.model && <span className="bg-panel2 rounded px-1.5 py-0.5">{agent.model}</span>}
-            {agent.skills.map((s) => {
-              const off: boolean = isOff(member, s.name);
-              return (
-                <button
-                  key={s.name}
-                  type="button"
-                  aria-pressed={!off}
-                  title={`${s.description ? `${s.description}. ` : ''}Click to turn it ${off ? 'on' : 'off'}`}
-                  onClick={() => toggleSkill(s.name)}
-                  className={cx(
-                    'border-line hover:border-muted rounded border px-1.5 py-0.5',
-                    off ? 'text-soft line-through' : 'text-muted',
-                  )}
-                >
-                  {s.name}
-                </button>
-              );
-            })}
-          </div>
-        )}
-        <div className="bg-panel2 relative rounded-[10px]">
-          <div className="h-[min(300px,32vh)] min-h-[180px] overflow-y-auto px-3.5 pt-3 pb-10 [scrollbar-gutter:stable]">
+          {agent.model && (
+            <span className="bg-panel2 text-muted rounded-full px-2.5 py-1">{agent.model}</span>
+          )}
+          {agent.skills.map((s) => {
+            const off: boolean = isOff(member, s.name);
+            return (
+              <button
+                key={s.name}
+                type="button"
+                aria-pressed={!off}
+                title={`${s.description ? `${s.description}. ` : ''}Click to turn it ${off ? 'on' : 'off'}`}
+                onClick={() => toggleSkill(s.name)}
+                className={cx(
+                  'border-line hover:border-muted rounded-full border px-2.5 py-[3px]',
+                  off ? 'text-soft line-through' : 'text-muted',
+                )}
+              >
+                {s.name}
+              </button>
+            );
+          })}
+        </div>
+        <div className="bg-panel2/70 relative rounded-[10px]">
+          <div className="h-[200px] overflow-y-auto px-3.5 pt-3 pb-10 [scrollbar-gutter:stable]">
             <Markdown className="text-body!">{agent.system_prompt}</Markdown>
           </div>
           <button
             type="button"
             onClick={() => setOpen(true)}
-            className="bg-panel shadow-card absolute right-4 bottom-2.5 h-6.5 rounded-full px-3 text-caption font-medium hover:-translate-y-px"
+            className="bg-panel shadow-card absolute right-4 bottom-2.5 h-6.5 rounded-full px-3 text-caption font-medium"
           >
             {promptEdited ? 'Edited · Open ↗' : 'Open ↗'}
           </button>
         </div>
         <div className="border-line text-soft flex items-center gap-1.5 border-t pt-2.5 text-caption">
-          <kbd className="bg-panel2 text-muted rounded px-1.5 py-0.5 font-sans text-micro">Esc</kbd>
-          to close
+          <KeyHint keys="Esc" label="to close" onClick={onClose} />
           {!lead && (
             <>
               <span aria-hidden>·</span>
-              <kbd
-                aria-label="Delete"
-                className="bg-panel2 text-muted rounded px-1.5 py-0.5 font-sans text-micro"
-              >
-                ⌫
-              </kbd>
-              to remove
-              <span aria-hidden>·</span>
-              <kbd className="bg-panel2 text-muted rounded px-1.5 py-0.5 font-sans text-micro">
-                ← →
-              </kbd>
-              to move
+              <KeyHint
+                keys="⌫"
+                label="to remove"
+                name={`Remove ${agent.title}`}
+                danger
+                onClick={onRemove}
+              />
             </>
           )}
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="hover:text-ink ml-auto"
-          >
-            <Icon name="close" size={12} />
-          </button>
         </div>
       </div>
       {open && (
         <PromptSheet
           member={member}
           edited={promptEdited}
+          onRole={() => onChange({ ...member, role: role === 'check' ? 'advise' : 'check' })}
           onPrompt={(system_prompt) => onChange({ ...member, agent: { ...agent, system_prompt } })}
           onClose={() => setOpen(false)}
         />
@@ -792,6 +793,15 @@ function AddCard({
   onCancel: () => void;
 }) {
   const [problem, setProblem] = useState('');
+  const [line, setLine] = useState('A new agent is joining the orbit…');
+  const onInput = (e: FormEvent<HTMLFormElement>) => {
+    setProblem('');
+    const form = new FormData(e.currentTarget);
+    const title: string = String(form.get('title') ?? '').trim();
+    if (!title) setLine('A new agent is joining the orbit…');
+    else if (!String(form.get('prompt') ?? '').trim()) setLine(`Tell ${title} what to look for…`);
+    else setLine(`${title} is ready to join the ${loop} loop`);
+  };
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
@@ -799,8 +809,10 @@ function AddCard({
     const title: string = text('title');
     const name: string = nameOf(title);
     const role: Role = text('role') === 'advise' ? 'advise' : 'check';
-    if (!title || !text('description') || !text('prompt'))
-      return setProblem('Give it a title, what it does and a prompt.');
+    if (!title || !text('description') || !text('prompt')) {
+      e.currentTarget.querySelector<HTMLElement>('.field:invalid')?.focus();
+      return setProblem('Give it a name, what it does and a prompt.');
+    }
     if (taken.has(name)) return setProblem(`The pipeline already has an agent named ${name}.`);
     onAdd({
       role,
@@ -815,54 +827,81 @@ function AddCard({
     });
   };
   return (
+    // Escape and ⌘ Enter work from inside the fields; the buttons below do the same.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <form
       onSubmit={submit}
-      onInput={() => setProblem('')}
+      onInput={onInput}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onCancel();
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          e.currentTarget.requestSubmit();
+        }
+      }}
       noValidate
-      className="orbit-card animate-pop"
+      className="orbit-card orbit-card-new animate-pop"
     >
-      <div className="bg-panel relative flex flex-col gap-3 rounded-[14.5px] p-4.5">
-        <h2 className="text-[18px] leading-tight font-semibold tracking-tight">
-          A new agent for the {loop} loop
-        </h2>
-        <input
-          name="title"
-          aria-label="Title"
-          placeholder="Title, like Security checker"
-          required
-          autoFocus
-          autoComplete="off"
-          className="field w-full"
-        />
-        <input
-          name="description"
-          aria-label="What it does"
-          placeholder="What it does, in one line"
-          required
-          autoComplete="off"
-          className="field w-full"
-        />
-        <select name="role" aria-label="Role" defaultValue="check" className="field w-full">
-          <option value="check">A check: it can send the work back</option>
-          <option value="advise">An advisor: it advises, never blocks</option>
-        </select>
-        <textarea
-          name="prompt"
-          aria-label="Prompt"
-          placeholder="Its system prompt: what to look for, and how to answer"
-          rows={6}
-          required
-          className="field w-full resize-y font-mono text-caption"
-        />
+      <div className="bg-panel relative flex flex-col gap-3 rounded-[14.5px] px-4 pt-4 pb-3">
+        <div className="flex items-center gap-2.5">
+          <span aria-hidden className="orbit-blob shrink-0" style={{ width: 22, height: 22 }} />
+          <span className="orbit-shimmer min-w-0 text-body font-medium">{line}</span>
+        </div>
+        <label>
+          <span className={FIELD_LABEL}>Name</span>
+          <input
+            name="title"
+            placeholder="Security checker"
+            required
+            autoFocus
+            autoComplete="off"
+            className="field w-full"
+          />
+        </label>
+        <label>
+          <span className={FIELD_LABEL}>What it does</span>
+          <input
+            name="description"
+            placeholder="Looks for security holes in the change"
+            required
+            autoComplete="off"
+            className="field w-full"
+          />
+        </label>
+        <label>
+          <span className={FIELD_LABEL}>Prompt</span>
+          <textarea
+            name="prompt"
+            placeholder="What should it check, and what counts as a problem?"
+            required
+            className="field block h-[120px] w-full resize-none leading-[1.6]"
+          />
+        </label>
+        <RolePair />
         <p role="alert" className="text-bad text-caption empty:hidden">
           {problem}
         </p>
-        <div className="flex justify-end gap-2">
-          <button type="button" className="btn" onClick={onCancel}>
-            Cancel
-          </button>
-          <button type="submit" className="btn btn-pri">
-            Add to the draft
+        <div className="border-line text-soft flex items-center gap-1.5 border-t pt-2.5 text-caption">
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <kbd className="bg-panel2 text-muted rounded-[5px] px-1.5 py-0.5 font-sans text-micro font-medium">
+              ⌘ Enter
+            </kbd>
+            to add
+          </span>
+          <span aria-hidden>·</span>
+          <KeyHint keys="Esc" label="to close" onClick={onCancel} />
+          <button
+            type="submit"
+            aria-label="Add to the draft"
+            className="ml-auto grid size-8 shrink-0 place-items-center rounded-full bg-(--orbit-lead) text-white"
+          >
+            <svg
+              aria-hidden
+              viewBox="0 0 16 16"
+              className="size-3.5 fill-none stroke-current stroke-[1.9] [stroke-linecap:round] [stroke-linejoin:round]"
+            >
+              <path d="M8 12.5V3.5M3.5 8 8 3.5 12.5 8" />
+            </svg>
           </button>
         </div>
       </div>
@@ -882,26 +921,25 @@ function DraftTray({
   onSend: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [sure, setSure] = useState(false);
   return (
     <section
       aria-label="Draft"
-      className="bg-panel border-line shadow-card animate-pop sticky bottom-4 z-20 mx-auto mt-2 w-[min(620px,calc(100%-2rem))] rounded-2xl border"
+      className="orbit-tray animate-pop sticky bottom-4 z-20 mx-auto max-sm:bottom-18 mt-2 w-[min(460px,calc(100%-2rem))] overflow-hidden rounded-[14px] lg:fixed lg:right-0 lg:bottom-7 lg:left-14"
     >
       {open && (
-        <ul className="border-line max-h-60 overflow-y-auto border-b px-2 py-1.5">
+        <ul className="border-line max-h-60 overflow-y-auto border-b p-1.5">
           {changes.map((c) => (
             <li
               key={c.key}
-              className="group hover:bg-panel2 flex items-center gap-2 rounded-lg px-2 py-1.5 text-body"
+              className="group hover:bg-ink/4 flex items-center gap-2.5 rounded-lg py-1 pr-1 pl-2 text-body"
             >
-              <span className="text-soft w-14 shrink-0 font-mono text-micro">{c.loop}</span>
               <span className="min-w-0 flex-1 truncate">{c.text}</span>
+              <span className="text-soft shrink-0 text-caption">{STATION_LABEL[c.loop]}</span>
               <button
                 type="button"
                 onClick={() => onUndo(c)}
                 aria-label={`Undo: ${c.text}`}
-                className="text-muted hover:text-ink text-caption opacity-60 group-hover:opacity-100 focus-visible:opacity-100"
+                className="text-muted hover:text-ink hover:bg-ink/6 h-6 shrink-0 rounded-md px-2 text-caption font-medium"
               >
                 Undo
               </button>
@@ -909,34 +947,39 @@ function DraftTray({
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">
-        <span className="bg-claude orbit-halo size-2 rounded-full" />
+      <div className="flex items-center gap-2.5 py-[9px] pr-2.5 pl-3.5 max-sm:gap-1">
+        {/* The count opens the list of changes, each with its Undo. */}
         <button
           type="button"
           aria-expanded={open}
+          title={open ? 'Hide the changes' : 'Show the changes'}
           onClick={() => setOpen(!open)}
-          className="text-left"
+          className="mr-auto flex h-8 items-center gap-2.5 text-body font-medium whitespace-nowrap"
         >
-          <span className="text-body font-semibold">
-            {plural(changes.length, 'unsaved change')}
-          </span>
-          <span className="text-muted ml-2 text-caption">
-            {open ? 'Hide' : 'Show'} · not live until reviewed
-          </span>
+          <span aria-hidden className="bg-claude size-[7px] rounded-full" />
+          {plural(changes.length, 'unsaved change')}
         </button>
-        <span className="ml-auto flex gap-2">
-          <button
-            type="button"
-            className={cx('btn', sure && 'text-bad')}
-            onClick={() => (sure ? onDiscard() : setSure(true))}
-            onBlur={() => setSure(false)}
+        <button
+          type="button"
+          className="text-muted hover:text-ink h-8 rounded-[9px] px-2.5 text-body font-medium"
+          onClick={onDiscard}
+        >
+          Discard
+        </button>
+        <button
+          type="button"
+          className="bg-ink text-bg inline-flex h-8 items-center gap-[7px] rounded-[9px] px-3.5 text-body font-medium whitespace-nowrap"
+          onClick={onSend}
+        >
+          Send for review
+          <svg
+            aria-hidden
+            viewBox="0 0 16 16"
+            className="size-3 fill-none stroke-current stroke-[1.8] max-sm:hidden [stroke-linecap:round] [stroke-linejoin:round]"
           >
-            {sure ? 'Click again to discard' : 'Discard'}
-          </button>
-          <button type="button" className="btn btn-pri" onClick={onSend}>
-            Send for review
-          </button>
-        </span>
+            <path d="M3.5 8h9M8.5 4l4 4-4 4" />
+          </svg>
+        </button>
       </div>
     </section>
   );
@@ -945,7 +988,121 @@ function DraftTray({
 const isTyping = (t: EventTarget | null): boolean =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
+/** The page's columns. The sides are equal, card or no card, so the ring stays in the middle. */
+const COLUMNS =
+  'grid gap-6 px-6 pb-8 lg:h-[calc(100dvh-9rem)] lg:min-h-[600px] lg:grid-cols-[200px_minmax(0,1fr)_310px] lg:gap-5.5 xl:grid-cols-[310px_minmax(0,1fr)_310px]';
+
+const bar = (width: number, height: number) => (
+  <span className="orbit-sk rounded-md" style={{ width, height }} />
+);
+
+/** The page before its pipeline is in: its rail and a four-place ring, shimmering. */
+function Skeleton({ leaving }: { leaving: boolean }) {
+  const stage = useRef<HTMLDivElement>(null);
+  const k: number = useFit(stage);
+  const row = (node: number, name: number, count?: number) => (
+    <div className={cx('orbit-row shrink-0', !!count && 'min-h-11.5')}>
+      <span className="orbit-node">
+        <span className="orbit-sk rounded-full" style={{ width: node, height: node }} />
+      </span>
+      <span className="flex flex-col gap-1.5">
+        {bar(name, 12)}
+        {count && bar(count, 9)}
+      </span>
+    </div>
+  );
+  return (
+    <div
+      aria-hidden
+      className={cx(
+        'bg-bg pointer-events-none z-30 min-w-0 [grid-area:1/1]',
+        leaving && 'orbit-leaving',
+      )}
+    >
+      <div className="flex flex-col gap-1 px-6 pt-6 pb-4">
+        <span className="flex h-8.5 items-center">{bar(196, 24)}</span>
+        <span className="flex h-5 items-center">{bar(570, 11)}</span>
+      </div>
+      <div className={COLUMNS}>
+        <div className="relative flex min-w-0 items-center gap-x-4 overflow-hidden pb-2 lg:h-[560px] lg:flex-col lg:items-stretch lg:justify-between lg:py-1">
+          <span className="orbit-spine" />
+          {row(14, 58)}
+          {row(14, 74, 60)}
+          {row(20, 96)}
+          {row(12, 78, 52)}
+          {row(12, 88, 52)}
+          {row(20, 100)}
+          {row(12, 86, 52)}
+          {row(20, 38)}
+        </div>
+        <div
+          ref={stage}
+          className="orbit-stage orbit-stage-empty"
+          style={{ '--k': k } as CSSProperties}
+        >
+          <div className="orbit-ring">
+            <svg viewBox={`${-R} ${-R} ${2 * R} ${2 * R}`} className="orbit-map">
+              <circle r={R} className="orbit-track opacity-40" />
+            </svg>
+            <div className="orbit-center gap-2.5">
+              {bar(96, 20)}
+              {bar(150, 10)}
+            </div>
+            {[
+              ['50%', '100%', 70],
+              ['0%', '50%', 96],
+              ['50%', '0%', 84],
+              ['100%', '50%', 64],
+            ].map(([left, top, name]) => (
+              <span key={`${left} ${top}`} className="orbit-sk-agent" style={{ left, top }}>
+                <span className="orbit-sk size-8 rounded-full" />
+                {bar(Number(name), 12)}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div />
+      </div>
+    </div>
+  );
+}
+
+/** How long the skeleton shows at least, so it reads as loading and not as a flash. */
+const HOLD_MS = 700;
+const LEAVE_MS = 350;
+/** Only a refresh shows it that long: later visits in the app have the pipeline already. */
+let booted = false;
+
 export const Component = () => {
+  const settled: boolean = usePipelineSettled();
+  const [held, setHeld] = useState(!booted);
+  const [gone, setGone] = useState(booted && settled);
+  const open: boolean = settled && !held;
+  useEffect(() => {
+    const t = setTimeout(() => {
+      booted = true;
+      setHeld(false);
+    }, HOLD_MS);
+    return () => clearTimeout(t);
+  }, []);
+  useEffect(() => {
+    if (!open) return;
+    const t = setTimeout(() => setGone(true), LEAVE_MS);
+    return () => clearTimeout(t);
+  }, [open]);
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)]">
+      {open && (
+        <div className="min-w-0 [grid-area:1/1]">
+          <AgentsPage />
+        </div>
+      )}
+      {!gone && <Skeleton leaving={open} />}
+    </div>
+  );
+};
+
+function AgentsPage() {
   const pipeline = usePipeline();
   const { base, draft, setDraft, changes } = useDraft(pipeline);
   const [sel, setSel] = useState<Loop>(pipeline.stations[0]?.key ?? 'plan');
@@ -971,13 +1128,7 @@ export const Component = () => {
     const t = setTimeout(() => setStuck(undefined), 2200);
     return () => clearTimeout(t);
   }, [stuck]);
-  /** Moves an agent to `to`: among the checks it becomes a check, among the advisors an advisor. */
-  const moveTo = (name: string, to: number) =>
-    setMembers((list) => {
-      const role: Role = list.find((m) => m.agent.name === name)?.role ?? 'check';
-      const now: Role = roleAt(list, name, to, role);
-      return move(list, name, to).map((m) => (m.agent.name === name ? { ...m, role: now } : m));
-    });
+  const moveTo = (name: string, to: number) => setMembers((list) => move(list, name, to));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -988,21 +1139,39 @@ export const Component = () => {
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && member && member.role !== 'work')
         remove(member.agent.name);
-      // Arrows move the picked agent one place, as a drag would; nothing goes before the worker.
+      // Arrows pick the next agent round the ring, or the one before; the focus goes along.
       const by: number | undefined = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[
         e.key
       ];
-      const onRing: boolean = e.target instanceof Element && !!e.target.closest('.orbit-stage');
-      if (by && onRing && member && member.role !== 'work') {
+      const plain: boolean = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+      const inCard: boolean = e.target instanceof Element && !!e.target.closest('.orbit-card');
+      if (by && plain && member && !inCard) {
         e.preventDefault();
-        const to: number = index + by;
-        if (to < 1) setStuck(members[0]?.agent.name);
-        else if (to < members.length) moveTo(member.agent.name, to);
+        const to: number = (index + by + members.length) % members.length;
+        setPicked(members[to]?.agent.name);
+        // The picked agent shows by itself: no ring round it.
+        hideFocusRing();
+        document.querySelectorAll<HTMLElement>('.orbit-ring button')[to]?.focus();
       }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   });
+
+  // A click outside the picked agent's card closes it. Not one on an agent, which picks or drops it,
+  // nor on the draft, a dialog or comment mode; nor the end of selecting the card's text.
+  useEffect(() => {
+    if (!picked) return;
+    const onClick = (e: MouseEvent) => {
+      const kept = '.orbit-card, .orbit-hit, .orbit-tray, dialog, [data-comment-ui]';
+      if (!(e.target instanceof Element) || e.target.closest(kept)) return;
+      if (document.querySelector('[data-commenting]') || !getSelection()?.isCollapsed) return;
+      setPicked(undefined);
+    };
+    // Capture: "Pick an agent" and Undo take themselves off the page as they are clicked.
+    document.addEventListener('click', onClick, true);
+    return () => document.removeEventListener('click', onClick, true);
+  }, [picked]);
 
   const pickLoop = (key: Loop) => {
     setSel(key);
@@ -1020,10 +1189,10 @@ export const Component = () => {
       <PageHeader
         title="Agents"
         accent="in orbit."
-        lede="Every ticket runs through these loops. Drag, edit, add or switch off agents in a draft, then send it for review: it goes to the board as one ticket."
+        lede="Every ticket runs through these loops. Your changes stay in a draft until you send them for review."
       />
       {station && loop ? (
-        <div className="grid gap-6 px-6 pb-8 lg:h-[calc(100dvh-9rem)] lg:min-h-[560px] lg:grid-cols-[200px_minmax(0,1fr)_360px] xl:grid-cols-[220px_minmax(0,1fr)_420px] lg:gap-5">
+        <div className={COLUMNS}>
           <Rail pipeline={pipeline} draft={draft} edited={edited} sel={loop} onPick={pickLoop} />
           <Ring
             key={loop}
@@ -1045,13 +1214,6 @@ export const Component = () => {
             }}
           />
           <aside aria-label="Agent" className="relative flex min-w-0 flex-col lg:justify-center">
-            {(member || adding) && (
-              <span
-                key={member?.agent.name ?? '+'}
-                aria-hidden
-                className="orbit-leash-end hidden lg:block"
-              />
-            )}
             {adding ? (
               <AddCard
                 key={loop}
@@ -1059,7 +1221,7 @@ export const Component = () => {
                 taken={taken}
                 onCancel={() => setAdding(false)}
                 onAdd={(m) => {
-                  setMembers((list) => grouped([...list, m]));
+                  setMembers((list) => [...list, m]);
                   setAdding(false);
                   setPicked(m.agent.name);
                 }}
@@ -1068,7 +1230,6 @@ export const Component = () => {
               <AgentCard
                 key={`${loop}:${member.agent.name}`}
                 member={member}
-                loop={loop}
                 promptEdited={changes.some(
                   (c) =>
                     c.loop === loop &&
@@ -1078,6 +1239,7 @@ export const Component = () => {
                 onChange={(m) =>
                   setMembers((list) => list.map((x) => (x.agent.name === m.agent.name ? m : x)))
                 }
+                onRemove={() => remove(member.agent.name)}
                 onClose={() => setPicked(undefined)}
               />
             ) : (
@@ -1122,4 +1284,4 @@ export const Component = () => {
       )}
     </>
   );
-};
+}

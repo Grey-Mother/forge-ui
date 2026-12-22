@@ -194,8 +194,6 @@ export interface Health {
 
 export const ARTIFACT_TYPES = ['plan', 'design', 'data', 'link'] as const;
 export type ArtifactType = (typeof ARTIFACT_TYPES)[number];
-export const ARTIFACT_SORTS = ['-created', 'created', '-modified', 'modified'] as const;
-export type ArtifactSort = (typeof ARTIFACT_SORTS)[number];
 
 /** An artifact as lists and tickets show it: without its content, which can be large. */
 export interface ArtifactSummary {

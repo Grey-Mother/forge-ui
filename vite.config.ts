@@ -2,6 +2,7 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv } from 'vite';
+import { comments } from './scripts/comments-plugin.mjs';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', ['FORGE_', 'COMPANY_']);
@@ -11,6 +12,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
+      comments(),
       {
         // Dev only: the built page stays empty, for nginx to fill in (docker/default.conf.template).
         name: 'company-name',

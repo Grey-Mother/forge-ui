@@ -177,17 +177,20 @@ async function send<T>(
 
 const request = async <T>(path: string, init?: SendInit) => (await send<T>(path, init)).body;
 
-/** Every ticket in the board's shared order, lowest rank first. Pages of 50, without the runs. */
-export async function listTickets(): Promise<Types.TicketSummary[]> {
-  const all: Types.TicketSummary[] = [];
+/** Every page of a list, 50 at a time. `path` ends where the page's own parameters go. */
+async function readAll<T>(path: string): Promise<T[]> {
+  const all: T[] = [];
   for (let page = 1; ; page++) {
-    const { data, metadata } = await request<Types.Page<Types.TicketSummary>>(
-      `/v1/tickets?sort=rank&limit=${PAGE_SIZE}&page=${page}`,
+    const { data, metadata } = await request<Types.Page<T>>(
+      `${path}&limit=${PAGE_SIZE}&page=${page}`,
     );
     all.push(...data);
     if (!data.length || all.length >= metadata.total) return all;
   }
 }
+
+/** Every ticket in the board's shared order, lowest rank first, without the runs. */
+export const listTickets = () => readAll<Types.TicketSummary>('/v1/tickets?sort=rank');
 
 export const getTicket = (id: string) =>
   request<Types.Ticket>(`/v1/tickets/${encodeURIComponent(id)}`);
@@ -238,24 +241,52 @@ export const getPipeline = () => request<Types.Pipeline>('/v1/pipeline');
 
 // ---- artifacts ----
 
-export const ARTIFACT_PAGE_SIZE = 25;
+/** Every artifact, newest first. All of them, since forge has no text search: the page has its own. */
+export const listArtifacts = () => readAll<Types.ArtifactSummary>('/v1/artifacts?sort=-created');
 
-export interface ArtifactQuery {
-  type?: Types.ArtifactType;
-  sort?: Types.ArtifactSort;
-  page?: number;
+/** The ids of an artifact's tickets, by the artifact's id. */
+export type ArtifactTickets = Record<string, string[]>;
+
+async function readArtifactsOf(ticketId: string): Promise<Types.ArtifactSummary[]> {
+  try {
+    const { artifacts = [] } = await getTicket(ticketId);
+
+    return artifacts;
+  } catch (error) {
+    // NOTE: deleted since the list was read, so it has none.
+    if (error instanceof ApiError && error.status === 404) return [];
+    throw error;
+  }
 }
 
-/** One page of artifacts. Forge filters by type and sorts; there is no text search. */
-export function listArtifacts({ type, sort = '-created', page = 1 }: ArtifactQuery = {}) {
-  const query = new URLSearchParams({
-    sort,
-    page: String(page),
-    limit: String(ARTIFACT_PAGE_SIZE),
+/** Which tickets have each artifact. */
+// ponytail: forge says which artifacts a ticket has, not the reverse, so this reads every ticket;
+// drop it once GET /v1/artifacts answers with the tickets.
+export async function listArtifactTickets(): Promise<ArtifactTickets> {
+  const tickets: Types.TicketSummary[] = await listTickets();
+  const lists: Types.ArtifactSummary[][] = await Promise.all(
+    tickets.map(({ id }) => readArtifactsOf(id)),
+  );
+  const byArtifact: ArtifactTickets = {};
+  lists.forEach((list, i) =>
+    list.forEach(({ id }) => (byArtifact[id] ??= []).push(tickets[i]!.id)),
+  );
+
+  return byArtifact;
+}
+
+/** Puts an artifact on a ticket, which has at most 20. */
+export const attachArtifact = (ticketId: string, id: string) =>
+  request<unknown>(`/v1/tickets/${encodeURIComponent(ticketId)}/artifacts`, {
+    method: 'POST',
+    body: JSON.stringify({ id }),
   });
-  if (type) query.set('type', type);
-  return request<Types.Page<Types.ArtifactSummary>>(`/v1/artifacts?${query}`);
-}
+
+/** Takes an artifact off a ticket. The artifact stays. */
+export const detachArtifact = (ticketId: string, id: string) =>
+  request<void>(`/v1/tickets/${encodeURIComponent(ticketId)}/artifacts/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
 
 /** One artifact with its content, which lists and tickets leave out. */
 export const getArtifact = (id: string) =>
