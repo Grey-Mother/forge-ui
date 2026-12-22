@@ -9,6 +9,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -711,7 +712,11 @@ export function Component() {
   const canWrite: boolean = useCan('tickets:write');
   const couldWrite: boolean = useStaysTrue(canWrite);
   const canDecide: boolean = useCan('gates:decide');
-  const tickets: TicketSummary[] = canDecide ? all : all.map(Board.withoutGate);
+  // NOTE: kept between renders: a dropped order shows only as long as the list is the same one.
+  const tickets: TicketSummary[] = useMemo(
+    () => (canDecide ? all : all.map(Board.withoutGate)),
+    [all, canDecide],
+  );
   const { filter, setFilter, pipeline, setPipeline } = useBoardView();
   const newTicket = useNewTicket();
   // NOTE: the ticket as it was when its gate was clicked; a poll must not swap the gate under you.

@@ -478,6 +478,21 @@ describe('dragging by keyboard', () => {
     expect(toastText()).toBe('');
   });
 
+  it.each<Role>(['member', 'admin'])('keeps the card where a %s dropped it', async (role) => {
+    const user = userEvent.setup();
+    const client = renderBoard('/', role);
+    // NOTE: held just before the list itself is changed, when only the drop knows the order.
+    vi.spyOn(client, 'cancelQueries').mockReturnValue(new Promise(() => {}));
+    (await column('Backlog')).getByRole('button', { name: /Export to CSV/ }).focus();
+    await user.keyboard(' ');
+    await user.keyboard('{ArrowUp}');
+    await user.keyboard(' ');
+    await waitFor(() => expect(client.cancelQueries).toHaveBeenCalled());
+    const cards = (await column('Backlog')).getAllByRole('button', { name: /Export|Audit log/ });
+    const titles = cards.map((card) => /Export|Audit log/.exec(card.textContent ?? '')?.[0]);
+    expect(titles).toEqual(['Export', 'Audit log']);
+  });
+
   it('refuses a drop on a column forge has no action for, and says why', async () => {
     await drag('Build', /Warm workers/, '{ArrowRight}');
     expect(toastText()).toBe(
