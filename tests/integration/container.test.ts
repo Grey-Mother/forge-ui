@@ -76,6 +76,8 @@ it.each([
   { method: 'GET', path: '/api/v1/tickets/some-id/runs/some-run/instructions' },
   { method: 'GET', path: '/api/v1/tickets/some-id/%72uns/some-run/instructions' },
   { method: 'GET', path: '/api/v1//tickets/some-id/runs/some-run/../some-run/instructions' },
+  { method: 'GET', path: '/api/v1/budget' },
+  { method: 'GET', path: '/api/v1/Budget/' },
 ])('keeps $method $path from the browser', async ({ method, path }) => {
   const response = await fetch(UI + path, { method, headers: headers() });
   expect(response.status).toBe(404);
@@ -94,7 +96,7 @@ it('creates, reads, lists and deletes a ticket through the proxy', async () => {
   const url = `${UI}/api/v1/tickets/${id}`;
 
   const read = await fetch(url, { headers: headers() });
-  expect(await read.json()).toMatchObject({ id, user_id: 'local' });
+  expect(await read.json()).toMatchObject({ id, user_id: 'anonymous' });
 
   const listed = await fetch(`${UI}/api/v1/tickets?sort=-created&limit=50&page=1`, {
     headers: headers(),

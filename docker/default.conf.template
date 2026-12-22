@@ -2,10 +2,12 @@
 
 # Forge answers the agent pods' routes to anyone in the cluster, with no sign-in, so a browser must
 # not reach them: everything below a run, and every change to one. Reading a run is fine.
+# The same goes for the budget, which the runner controller reads.
 map "$request_method $uri" $agents_only {
   default 0;
   "~*^GET /api/v1/tickets/[^/]+/runs/[^/]+/?$" 0;
   "~*^[A-Z]+ /api/v1/tickets/[^/]+/runs/[^/]+" 1;
+  "~*^[A-Z]+ /api/v1/budget" 1;
 }
 
 server {
