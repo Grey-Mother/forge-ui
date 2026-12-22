@@ -1,3 +1,4 @@
+import { useNameOf } from '../api/queries';
 import type { Gate, GateDecision, Ticket } from '../api/types';
 import { ago, dateTime, duration } from '../lib/format';
 import { GATE_AFTER, type PassNode } from '../lib/passes';
@@ -36,7 +37,9 @@ function outcome(ticket: Ticket, { kind, status }: Gate, again: boolean): string
 }
 
 function Decision({ ticket, gate, again }: { ticket: Ticket; gate: Gate; again: boolean }) {
+  const nameOf = useNameOf();
   const { status, decided, decided_by, comment } = gate;
+  const decider: string | undefined = decided_by && nameOf(decided_by);
   if (status === 'open' || !decided)
     return (
       <li className="text-body">
@@ -46,9 +49,11 @@ function Decision({ ticket, gate, again }: { ticket: Ticket; gate: Gate; again: 
     );
   return (
     <li className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 text-body">
-      <Avatar name={decided_by} />
+      <Avatar name={decided_by} label={decider} />
       <p className="self-center [overflow-wrap:anywhere]">
-        <span className="font-semibold">{decided_by}</span>{' '}
+        <span title={decided_by} className="font-semibold">
+          {decider}
+        </span>{' '}
         <span style={{ color: GATE_STATUS[status].color }}>{DID[status]}</span>
       </p>
       <div className="col-start-2 grid grid-cols-1 gap-1.5">

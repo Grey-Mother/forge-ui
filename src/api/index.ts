@@ -238,6 +238,7 @@ export const getPipeline = () => request<Types.Pipeline>('/v1/pipeline');
 /** Where the browser goes to sign in. Forge sends it to the provider, and then back to this app. */
 export const SIGN_IN_URL: string = `${API_BASE}/v1/auth/login`;
 
+const BAD_REQUEST: number = 400;
 const UNAUTHORIZED: number = 401;
 const FORBIDDEN: number = 403;
 const CONFLICT: number = 409;
@@ -250,6 +251,10 @@ export const isSignedOut = (error: unknown): boolean =>
 export const isForbidden = (error: unknown): boolean =>
   error instanceof ApiError && error.status === FORBIDDEN;
 
+/** Forge's contract does not take what was sent. */
+export const isInvalidRequest = (error: unknown): boolean =>
+  error instanceof ApiError && error.status === BAD_REQUEST;
+
 /** What forge has does not allow it: an email that is taken, or an admin it is deployed with. */
 export const isConflict = (error: unknown): boolean =>
   error instanceof ApiError && error.status === CONFLICT;
@@ -260,6 +265,10 @@ export const mayHaveChanged = (error: unknown): boolean =>
 
 /** Who is signed in. Fails with a 401 when nobody is. */
 export const getMe = (): Promise<Types.Me> => request<Types.Me>('/v1/users/me');
+
+/** Changes what the signed-in person is called. */
+export const updateMe = (body: Types.UpdateMe) =>
+  request<Types.Me>('/v1/users/me', { method: 'PATCH', body: JSON.stringify(body) });
 
 export const signOut = (): Promise<void> => request<void>('/v1/auth/session', { method: 'DELETE' });
 

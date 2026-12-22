@@ -238,6 +238,8 @@ export interface User {
   email: string;
   /** As Google has it; left out until the first sign-in. */
   name?: string;
+  /** What they want to be called; left out when they set none. */
+  nickname?: string;
   role: Role;
   status: UserStatus;
   /** The email of who invited them; left out for the admins forge is deployed with. */
@@ -247,12 +249,15 @@ export interface User {
 }
 
 /** Who is signed in, and what their role lets them do besides reading. */
-export interface Me extends Pick<User, 'id' | 'email' | 'name' | 'role'> {
+export interface Me extends Pick<User, 'id' | 'email' | 'name' | 'nickname' | 'role'> {
   permissions: Permission[];
 }
 
 /** The body of POST /v1/users. */
 export type InviteUser = Pick<User, 'email' | 'role'>;
+
+/** The body of PATCH /v1/users/me. An empty nickname takes it away. */
+export type UpdateMe = Required<Pick<User, 'nickname'>>;
 
 /** The body of PATCH /v1/users/{id}: at least one field. */
 export interface UpdateUser {

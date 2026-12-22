@@ -526,3 +526,27 @@ describe('dragging by keyboard', () => {
     expect((await column('Review')).getByText('Rate limit the API')).toBeInTheDocument();
   });
 });
+
+it('shows, filters and finds creators by the name they go by, with the email on hover', async () => {
+  const people = [
+    { email: 'maya', name: 'Maya Cohen', nickname: 'Captain' },
+    { email: 'jonas', name: 'Jonas Levi' },
+  ];
+  vi.mocked(fetch).mockImplementation((url) =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify(
+          String(url).includes('/v1/users?')
+            ? { metadata: { limit: 50, page: 1, total: people.length }, data: people }
+            : LIST,
+        ),
+      ),
+    ),
+  );
+  renderBoard('/?q=captain&user=maya');
+  expect((await screen.findAllByText('by Captain'))[0]).toHaveAttribute('title', 'Created by maya');
+  expect(screen.queryByText('by Jonas Levi')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: 'Remove the creator filter Captain' }));
+  expect(screen.queryByText('by Jonas Levi')).toBeNull();
+  expect(screen.getAllByText('by Captain').length).toBeGreaterThan(0);
+});

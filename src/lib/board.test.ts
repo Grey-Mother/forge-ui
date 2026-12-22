@@ -87,6 +87,8 @@ describe('filters', () => {
     expect(Board.matchesFilter(t, { user: ['theo'] })).toBe(false);
     expect(Board.matchesFilter(t, { tag: ['web'] })).toBe(false);
     expect(Board.matchesFilter(t, { q: 'webhook' })).toBe(false);
+    expect(Board.matchesFilter(t, { q: 'cohen' }, () => 'Maya Cohen')).toBe(true);
+    expect(Board.matchesFilter(t, { q: 'maya' }, () => 'May')).toBe(true);
   });
 
   it('counts values, most used first', () => {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { useCan, useTicketsQuietly } from '../api/queries';
+import { useCan, useNameOf, useTicketsQuietly } from '../api/queries';
 import type { TicketSummary } from '../api/types';
 import { matchesFilter } from '../lib/board';
 import { useBackdrop } from '../lib/dismiss';
@@ -23,6 +23,7 @@ const MAX_TICKETS = 8;
 export function CommandBar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const tickets: TicketSummary[] = useTicketsQuietly();
+  const nameOf = useNameOf();
   const canWrite: boolean = useCan('tickets:write');
   const navigate = useNavigate();
   const [q, setQ] = useState('');
@@ -38,7 +39,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
   const commands: Command[] = useMemo(() => {
     const go = (to: string) => () => navigate(to);
     const found = tickets
-      .filter((t) => matchesFilter(t, { q }))
+      .filter((t) => matchesFilter(t, { q }, nameOf))
       .slice(0, q ? MAX_TICKETS : 5)
       .map<Command>((t) => ({
         id: t.id,
@@ -49,7 +50,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
             {t.title}
           </>
         ),
-        hint: `by ${t.user_id}`,
+        hint: `by ${nameOf(t.user_id)}`,
         icon: <StatusIcon status={t.status} />,
         run: go(`/tickets/${t.id}`),
       }));
@@ -121,7 +122,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
     const needle: string = q.trim().toLowerCase();
     const named = rest.filter((c) => !needle || String(c.label).toLowerCase().includes(needle));
     return [...found, ...named];
-  }, [tickets, q, navigate, canWrite]);
+  }, [tickets, q, navigate, canWrite, nameOf]);
 
   const pick = (c: Command | undefined) => {
     if (!c) return;

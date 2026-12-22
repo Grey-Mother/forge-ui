@@ -38,8 +38,37 @@ export function fullRole(role: Role): string {
   return full;
 }
 
-/** What to call a person: their name once they signed in, their email until then. */
-export const nameOf = ({ name, email }: Pick<User, 'name' | 'email'>): string => name ?? email;
+type Named = Pick<User, 'nickname' | 'name' | 'email'>;
+
+/** What to call a person: their nickname, else their Google name, else their email. */
+export const nameOf = ({ nickname, name, email }: Named): string => nickname ?? name ?? email;
+
+/** The longest nickname forge takes. */
+export const MAX_NICKNAME: number = 50;
+
+/**
+ * What to call each person, by email. People who share a name get their email with it, so nobody
+ * passes for another.
+ */
+export function namesByEmail(people: Named[]): Map<string, string> {
+  const same = (name: string): string => name.toLowerCase();
+  const uses: Map<string, number> = new Map();
+  for (const person of people) {
+    const name: string = same(nameOf(person));
+    uses.set(name, (uses.get(name) ?? 0) + 1);
+  }
+
+  const names: Map<string, string> = new Map(
+    people.map((person) => {
+      const name: string = nameOf(person);
+      const isShared: boolean = uses.get(same(name)) !== 1;
+
+      return [person.email, isShared ? `${name} (${person.email})` : name];
+    }),
+  );
+
+  return names;
+}
 
 /**
  * Why forge did not change someone's access, in plain words. It refuses a change to the admins it

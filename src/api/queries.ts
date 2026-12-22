@@ -9,9 +9,10 @@ import {
   useQueries,
   useQuery,
 } from '@tanstack/react-query';
+import { useCallback } from 'react';
 import { moveOutcome, plainReason } from '../lib/board';
 import type { ColumnId, TicketAction } from '../lib/board';
-import { NO_REASON, isTaken, type InviteOutcome } from '../lib/people';
+import { NO_REASON, isTaken, namesByEmail, type InviteOutcome } from '../lib/people';
 import { leaveEverywhere } from '../lib/signIn';
 import { toast } from '../lib/toast';
 import * as api from './index';
@@ -25,6 +26,7 @@ import type {
   StationRecord,
   Ticket,
   TicketSummary,
+  UpdateMe,
   UpdateTicket,
   UpdateUser,
   User,
@@ -452,6 +454,35 @@ export const useSignOut = () =>
   useMutation({ mutationFn: api.signOut, onSuccess: leaveEverywhere });
 
 export const useUsers = () => useQuery({ queryKey: USERS_KEY, queryFn: api.listUsers });
+
+/**
+ * What to call the person behind the email forge saved. What belongs to nobody forge knows stays as
+ * it is: an agent's `*`, a name from before sign-in, and every email until the people are here.
+ */
+export function useNameOf(): (email: string) => string {
+  const { data } = useQuery({
+    queryKey: USERS_KEY,
+    queryFn: api.listUsers,
+    staleTime: ME_STALE_MS,
+    select: namesByEmail,
+  });
+
+  return useCallback((email) => data?.get(email) ?? email, [data]);
+}
+
+/** Changes the signed-in person's nickname. */
+export function useUpdateMe() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: UpdateMe) => api.updateMe(body),
+    // NOTE: after a failure too: forge may have saved it and only the answer got lost.
+    onSettled: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ME_KEY }),
+        qc.invalidateQueries({ queryKey: USERS_KEY }),
+      ]),
+  });
+}
 
 /** What forge's refusal of one address, or its silence, means for that address. */
 function refusedInvite(email: string, error: unknown): InviteOutcome {

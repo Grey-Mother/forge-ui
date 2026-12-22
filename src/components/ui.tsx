@@ -142,16 +142,20 @@ export function RailLabel({ children }: { children: ReactNode }) {
 
 export function Avatar({
   name,
+  label = name,
   size = 22,
   pending = false,
 }: {
+  /** Picks the colour: an email, so it stays when the person is renamed. */
   name?: string;
+  /** What its letter comes from. */
+  label?: string;
   size?: number;
   /** Someone who has not been here yet: only a dashed outline. */
   pending?: boolean;
 }) {
   const style = { width: size, height: size, fontSize: size * 0.45 };
-  if (!name)
+  if (!name || !label)
     return (
       <span
         aria-hidden="true"
@@ -177,7 +181,7 @@ export function Avatar({
       }}
       className="grid shrink-0 place-items-center rounded-full font-mono leading-none font-semibold"
     >
-      {name[0]!.toUpperCase()}
+      {[...label][0]!.toUpperCase()}
     </span>
   );
 }

@@ -9,7 +9,8 @@ import { GateDialog, NeedsPerson } from '../components/GateDialog';
 import { FoldedMarkdown, Markdown } from '../components/Markdown';
 import { PipelineFlow, type Picked } from '../components/PipelineFlow';
 import { ArtifactList, PullList } from '../components/RunDetail';
-import { Avatar, PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
+import { PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
+import { Who } from '../components/Who';
 import {
   columnName,
   isSettled,
@@ -472,8 +473,7 @@ export function Component() {
           <State ticket={ticket} onDecide={canDecide ? decide : undefined} />
           <span className="text-muted flex items-center gap-1.5 text-caption">
             created by
-            <Avatar name={ticket.user_id} size={18} />
-            {ticket.user_id}
+            <Who email={ticket.user_id} size={18} />
           </span>
           <PriorityTag prio={ticket.priority} />
           {ticket.risk && <RiskBadge risk={ticket.risk} />}

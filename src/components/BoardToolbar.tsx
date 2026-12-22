@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useNameOf } from '../api/queries';
 import { PRIORITIES, RISK_LEVELS, type Priority, type TicketSummary } from '../api/types';
 import * as Board from '../lib/board';
 import { useDismiss } from '../lib/dismiss';
 import { cx } from '../lib/format';
 import { useShortcut } from '../lib/shortcut';
-import { Avatar, Icon, PriorityTag, Tag } from './ui';
+import { Icon, PriorityTag, Tag } from './ui';
+import { Who } from './Who';
 
 const SCOPE_LABEL: Record<Board.Scope, string> = {
   all: 'All',
@@ -199,20 +201,28 @@ function Search({ filter, onFilter }: Filtering) {
 
 /** The picked filters, each a click from gone, and what is left of the board. */
 function FilterChips({ filter, onFilter, shown }: Filtering & { shown: number }) {
-  const chips = Board.FACETS.flatMap((facet) => filter[facet].map((value) => ({ facet, value })));
+  const nameOf = useNameOf();
+  const chips = Board.FACETS.flatMap((facet) =>
+    filter[facet].map((value) => ({
+      facet,
+      value,
+      label: facet === 'user' ? nameOf(value) : value,
+    })),
+  );
   if (!chips.length) return null;
   return (
     <div className="flex flex-wrap items-center gap-1.5 px-3.5 pb-3">
-      {chips.map(({ facet, value }) => (
+      {chips.map(({ facet, value, label }) => (
         <button
           key={`${facet}:${value}`}
           type="button"
           className="chip animate-pop group"
-          aria-label={`Remove the ${FACET_LABEL[facet]} filter ${value}`}
+          aria-label={`Remove the ${FACET_LABEL[facet]} filter ${label}`}
+          title={label === value ? undefined : value}
           onClick={() => onFilter((f) => Board.toggleFacet(f, facet, value))}
         >
           <span className="opacity-60">{FACET_LABEL[facet]}</span>
-          {value}
+          {label}
           <Icon name="close" size={10} className="opacity-50 group-hover:opacity-100" />
         </button>
       ))}
@@ -325,13 +335,7 @@ const isPriority = (value: string): value is Priority => PRIORITIES.some((p) => 
 function FacetValue({ facet, value }: { facet: Board.Facet; value: string }): ReactNode {
   if (facet === 'tag') return <Tag name={value} />;
   if (facet === 'priority' && isPriority(value)) return <PriorityTag prio={value} />;
-  if (facet === 'user')
-    return (
-      <>
-        <Avatar name={value} size={18} />
-        {value}
-      </>
-    );
+  if (facet === 'user') return <Who email={value} size={18} />;
 
   return value;
 }

@@ -71,7 +71,8 @@ function renderPeople({
   );
 }
 
-const row = async (name: string) => within(await screen.findByRole('row', { name: RegExp(name) }));
+const row = async (name: string) =>
+  within(await screen.findByRole('row', { name: RegExp(`^${name}`) }));
 const press = async (name: string | RegExp) =>
   userEvent.click((await screen.findAllByRole('button', { name }))[0]!);
 

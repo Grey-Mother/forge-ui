@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { useCan, useMe, useUpdateUser, useUsers } from '../api/queries';
+import { useCan, useMe, useNameOf, useUpdateUser, useUsers } from '../api/queries';
 import type { Me, UpdateUser, User } from '../api/types';
 import { ConfirmRemoveDialog } from '../components/ConfirmRemoveDialog';
 import { ChangeRoleDialog } from '../components/ChangeRoleDialog';
@@ -45,13 +45,13 @@ function Badge({ children }: { children: ReactNode }) {
 function Person({ user, me, added }: { user: User; me: Me; added: ReactNode }) {
   return (
     <div className="flex items-center gap-3 max-sm:items-start">
-      <Avatar name={user.email} size={30} pending={isInvited(user)} />
+      <Avatar name={user.email} label={nameOf(user)} size={30} pending={isInvited(user)} />
       <div className="min-w-0">
         <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-subtitle font-semibold [overflow-wrap:anywhere]">
           {nameOf(user)}
           {user.id === me.id && <Badge>You</Badge>}
         </p>
-        {user.name && (
+        {nameOf(user) !== user.email && (
           <p className="text-muted text-caption font-normal [overflow-wrap:anywhere]">
             {user.email}
           </p>
@@ -62,12 +62,21 @@ function Person({ user, me, added }: { user: User; me: Me; added: ReactNode }) {
   );
 }
 
+function InvitedBy({ email }: { email: string }) {
+  const name: string = useNameOf()(email);
+  return (
+    <span title={email} className="[overflow-wrap:anywhere]">
+      by {name}
+    </span>
+  );
+}
+
 const Added = ({ user }: { user: User }) => (
   <>
     <time dateTime={user.created} className="block whitespace-nowrap tabular-nums">
       {day(user.created)}
     </time>
-    {user.invited_by && <span className="[overflow-wrap:anywhere]">by {user.invited_by}</span>}
+    {user.invited_by && <InvitedBy email={user.invited_by} />}
   </>
 );
 

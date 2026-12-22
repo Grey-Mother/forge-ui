@@ -19,7 +19,7 @@ The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API 
 - **Agents**: every loop of forge's pipeline (`GET /v1/pipeline`) as a ring of its agents, base agent first. Pick an agent for its description, model, skills and prompt. Changes go into a draft, kept in the browser until forge's pipeline file changes: drag an agent round the ring to reorder it (a checker and an advisor can trade places, each keeping its role: forge has no order between the two, so that alone is no change to send), change its role in its prompt's Edit tab, switch it or one of its skills off, edit its prompt, add one with `+`, or remove the picked one with ⌫. "Send for review" turns the draft into one R3 chore ticket, tagged `pipeline`, asking for those changes to `chart/forge/pipeline.yaml`; they go live once that ticket is merged and forge rolls out.
 - **Sign-in**: with your work Google account. Nobody signs up: an admin invites you by email first.
 - **People**: who has access and what each role can do. An admin invites people, changes their role, and removes them. Forge sends no email, so the page gives you the link to send.
-- **Settings**: the theme, and forge's health.
+- **Settings**: your nickname, the theme, and forge's health. Everyone sees your nickname, or else your Google name, instead of your email; the email shows on hover, and next to the name when two people share one.
 
 ## Quick start
 

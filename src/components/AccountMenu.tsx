@@ -26,7 +26,7 @@ export function AccountMenu() {
         onClick={() => setOpen(!open)}
         className={RAIL_ITEM}
       >
-        <Avatar name={me.email} size={24} />
+        <Avatar name={me.email} label={nameOf(me)} size={24} />
         {!open && <RailLabel>{nameOf(me)}</RailLabel>}
       </button>
       {open && (
@@ -35,7 +35,9 @@ export function AccountMenu() {
             <p dir="auto" className="truncate text-left text-subtitle font-semibold">
               {nameOf(me)}
             </p>
-            {me.name && <p className="text-muted truncate text-caption">{me.email}</p>}
+            {nameOf(me) !== me.email && (
+              <p className="text-muted truncate text-caption">{me.email}</p>
+            )}
           </div>
           <div className="border-line flex gap-2.5 border-y px-4 py-3">
             <RoleMark role={me.role} />

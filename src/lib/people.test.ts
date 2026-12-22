@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { isEmail, readEmails } from './people';
+import { isEmail, namesByEmail, readEmails } from './people';
 
 it('reads addresses however they were pasted, each once', () => {
   expect(
@@ -49,3 +49,18 @@ it.each([
 ])('tells whether $text is an email forge takes: $ok', ({ text, ok }) =>
   expect(isEmail(text)).toBe(ok),
 );
+
+it('names people by nickname, then Google name, then email, and tells namesakes apart', () => {
+  const names = namesByEmail([
+    { email: 'maya@example.com', name: 'Maya Cohen', nickname: 'May' },
+    { email: 'noa@example.com', name: 'Noa Levi' },
+    { email: 'sam@example.com' },
+    { email: 'theo@example.com', nickname: 'noa levi' },
+  ]);
+  expect(Object.fromEntries(names)).toEqual({
+    'maya@example.com': 'May',
+    'noa@example.com': 'Noa Levi (noa@example.com)',
+    'sam@example.com': 'sam@example.com',
+    'theo@example.com': 'noa levi (theo@example.com)',
+  });
+});

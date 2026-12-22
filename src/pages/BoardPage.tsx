@@ -16,7 +16,14 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router';
-import { useCan, useMe, useTicketAction, useTickets, type TicketChange } from '../api/queries';
+import {
+  useCan,
+  useMe,
+  useNameOf,
+  useTicketAction,
+  useTickets,
+  type TicketChange,
+} from '../api/queries';
 import type { TicketSummary } from '../api/types';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
 import { BoardToolbar, type EditFilter } from '../components/BoardToolbar';
@@ -700,6 +707,7 @@ function DoneLabel({ done, total, canAdd }: { done: number; total: number; canAd
 export function Component() {
   const all = useTickets();
   const me: string = useMe()?.email ?? '';
+  const nameOf = useNameOf();
   const canWrite: boolean = useCan('tickets:write');
   const couldWrite: boolean = useStaysTrue(canWrite);
   const canDecide: boolean = useCan('gates:decide');
@@ -711,7 +719,7 @@ export function Component() {
 
   const onBoard = tickets.filter((t) => filter.closed || !Board.isClosed(t));
   const shown = onBoard.filter(
-    (t) => Board.inScope(t, filter.scope, me) && Board.matchesFilter(t, filter),
+    (t) => Board.inScope(t, filter.scope, me) && Board.matchesFilter(t, filter, nameOf),
   );
   const filtered = shown.length !== onBoard.length;
   const columns = Board.toColumns(onBoard);

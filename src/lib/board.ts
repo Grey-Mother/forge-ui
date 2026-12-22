@@ -462,13 +462,18 @@ export function inScope(t: TicketSummary, scope: Scope, me: string): boolean {
 export const filterCount = (f: TicketFilter): number =>
   FACETS.reduce((n, facet) => n + f[facet].length, 0);
 
-export function matchesFilter(t: TicketSummary, f: Partial<TicketFilter>) {
+/** `nameOf` finds a ticket by what its creator is called too, not only by their email. */
+export function matchesFilter(
+  t: TicketSummary,
+  f: Partial<TicketFilter>,
+  nameOf: (email: string) => string = String,
+) {
   const matchesFacet = (facet: Facet): boolean =>
     !f[facet]?.length || FACET_VALUES[facet](t).some((value) => f[facet]!.includes(value));
   if (!FACETS.every(matchesFacet)) return false;
   const q = f.q?.trim().toLowerCase();
   if (!q) return true;
-  return [t.key, t.title, t.description, t.user_id, ...t.tags].some((s) =>
+  return [t.key, t.title, t.description, t.user_id, nameOf(t.user_id), ...t.tags].some((s) =>
     s.toLowerCase().includes(q),
   );
 }

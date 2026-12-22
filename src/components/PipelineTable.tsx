@@ -3,7 +3,8 @@ import type { TicketSummary } from '../api/types';
 import { STATIONS } from '../api/types';
 import { STEP_COLOR, StationBar } from './StationTrack';
 import { NeedsPerson } from './GateDialog';
-import { Avatar, Empty, RiskBadge, StatusBadge } from './ui';
+import { Who } from './Who';
+import { Empty, RiskBadge, StatusBadge } from './ui';
 import { isClosed } from '../lib/board';
 import { ago, ticketTransition } from '../lib/format';
 import { STATION_LABEL, STEP_LABEL } from '../lib/pipeline';
@@ -77,9 +78,8 @@ export function PipelineTable({
                     <span className="label block">at {t.station}</span>
                   </td>
                   <td className="td">
-                    <span className="text-muted flex items-center gap-1.5 text-caption">
-                      <Avatar name={t.user_id} size={20} />
-                      {t.user_id}
+                    <span className="text-muted text-caption">
+                      <Who email={t.user_id} />
                     </span>
                   </td>
                   <td className="td label text-right whitespace-nowrap">{ago(t.modified)}</td>
