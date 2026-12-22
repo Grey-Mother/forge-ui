@@ -3,8 +3,11 @@ import { useSyncExternalStore } from 'react';
 type Pref = 'theme';
 const key = (p: Pref) => `forge-ui:${p}`;
 const listeners = new Set<() => void>();
+/** What storage did not take: it lasts until reload. */
+const unsaved: Partial<Record<Pref, string>> = {};
 
 export function getPref(p: Pref) {
+  if (unsaved[p] !== undefined) return unsaved[p];
   try {
     return localStorage.getItem(key(p)) ?? '';
   } catch {
@@ -15,8 +18,9 @@ export function getPref(p: Pref) {
 export function setPref(p: Pref, value: string) {
   try {
     localStorage.setItem(key(p), value);
+    delete unsaved[p];
   } catch {
-    // Storage is blocked: the choice lasts until reload.
+    unsaved[p] = value;
   }
   document.documentElement.classList.toggle('dark', value === 'dark');
   listeners.forEach((l) => l());

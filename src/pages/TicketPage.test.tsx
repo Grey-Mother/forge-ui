@@ -356,13 +356,15 @@ it('shows who decided a gate, when, why and what came of it, on a click', async 
       },
     ],
   });
-  await user.click(await screen.findByRole('button', { name: /^Plan approval: approved by dana/ }));
+  await user.click(
+    await screen.findByRole('button', { name: /^Plan approval: approved by \u2068dana\u2069, / }),
+  );
   const plan = screen.getByRole('region', { name: 'Plan approval' });
   expect(plan).toHaveTextContent('dana approved');
   expect(plan).toHaveTextContent('Waited 35m for a decision.');
 
   await user.click(
-    screen.getByRole('button', { name: /^Code review: changes requested by jonas/ }),
+    screen.getByRole('button', { name: /^Code review: changes requested by \u2068jonas\u2069, / }),
   );
   const review = screen.getByRole('region', { name: 'Code review' });
   expect(review).toHaveTextContent('jonas asked for changes');

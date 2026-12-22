@@ -197,7 +197,7 @@ function NotInvited({
   if (People.isRemoved(user))
     return (
       <>
-        <span>{People.nameOf(user)} was removed.</span>
+        <span>{People.fullNameOf(user)} was removed.</span>
         <RestoreButtons user={user} role={role} onRestored={onRestored} />
       </>
     );
@@ -205,7 +205,7 @@ function NotInvited({
   const roleName: string = People.ROLE_NAME[user.role];
   const said: string = People.isInvited(user)
     ? `${email} is already invited as ${roleName}.`
-    : `${People.nameOf(user)} already has access as ${roleName}.`;
+    : `${People.fullNameOf(user)} already has access as ${roleName}.`;
 
   return said;
 }
@@ -269,7 +269,7 @@ function InviteResult({
                   className="border-line flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b py-2.5 [overflow-wrap:anywhere]"
                 >
                   {back ? (
-                    `${People.nameOf(back)} is invited again as ${People.ROLE_NAME[back.role]}.`
+                    `${People.fullNameOf(back)} is invited again as ${People.ROLE_NAME[back.role]}.`
                   ) : (
                     <NotInvited
                       outcome={outcome}

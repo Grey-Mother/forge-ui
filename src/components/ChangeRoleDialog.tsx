@@ -35,7 +35,8 @@ export function ChangeRoleDialog({
       className="w-[min(480px,94vw)]"
     >
       <form onSubmit={submit} className="flex min-h-0 flex-col">
-        <div className="overflow-y-auto p-4">
+        <div className="grid gap-3 overflow-y-auto p-4">
+          <p className="text-muted text-body [overflow-wrap:anywhere]">{user.email}</p>
           <RolePicker
             legend="What can they do?"
             value={role}

@@ -22,9 +22,9 @@ function wordsFor(user: User): Words {
 
   return {
     title: `Remove ${name}?`,
-    text: 'They are signed out everywhere and can’t sign in again. Their tickets and decisions stay. You can restore them later.',
+    text: `${user.email} is signed out everywhere and can’t sign in again. Their tickets and decisions stay. You can restore them later.`,
     keep: 'Keep access',
-    go: `Remove ${user.name?.split(' ')[0] ?? 'them'}`,
+    go: 'Remove access',
   };
 }
 
@@ -45,7 +45,7 @@ export function ConfirmRemoveDialog({
   return (
     <Dialog title={title} asks onClose={onClose} busy={busy} className="w-[min(440px,94vw)]">
       <div className="grid gap-2 p-4 text-body">
-        <p>{text}</p>
+        <p className="[overflow-wrap:anywhere]">{text}</p>
         <p role="alert" className="text-bad empty:hidden">
           {refusal}
         </p>

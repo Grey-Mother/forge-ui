@@ -14,6 +14,7 @@ import {
   ROLE_NAME,
   aRole,
   accessRefusal,
+  fullNameOf,
   isActive,
   isAdmin,
   isInvited,
@@ -32,7 +33,7 @@ type Open =
   | { kind: 'role' | 'remove'; user: User }
   | { kind: 'share'; user: User; restored?: boolean };
 
-const invitedAgain = (user: User): string => `${nameOf(user)} is invited again`;
+const invitedAgain = (user: User): string => `${fullNameOf(user)} is invited again`;
 
 function Badge({ children }: { children: ReactNode }) {
   return (
@@ -413,7 +414,7 @@ function PeopleDialogs({
             void change(
               open.user,
               { role },
-              (after) => `${nameOf(after)} is now ${aRole(after.role)}.`,
+              (after) => `${fullNameOf(after)} is now ${aRole(after.role)}.`,
             )
           }
         />
@@ -429,7 +430,7 @@ function PeopleDialogs({
             void change(open.user, { status: 'disabled' }, () =>
               isInvited(open.user)
                 ? 'The invite was withdrawn.'
-                : `${nameOf(open.user)} was removed.`,
+                : `${fullNameOf(open.user)} was removed.`,
             )
           }
         />

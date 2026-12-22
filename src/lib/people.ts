@@ -43,27 +43,45 @@ type Named = Pick<User, 'nickname' | 'name' | 'email'>;
 /** What to call a person: their nickname, else their Google name, else their email. */
 export const nameOf = ({ nickname, name, email }: Named): string => nickname ?? name ?? email;
 
+/** The name with the email, where it must be clear who is meant. */
+export function fullNameOf(person: Named): string {
+  const name: string = nameOf(person);
+
+  return name === person.email ? name : `${name} (${person.email})`;
+}
+
+/**
+ * A name as it looks: without what the screen does not show.
+ * ponytail: look-alike letters of other alphabets still differ; Unicode's confusables table would catch them.
+ */
+const looksOf = (name: string): string =>
+  name
+    .normalize('NFKC')
+    .replace(/[\p{Default_Ignorable_Code_Point}\u2800]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
 /** The longest nickname forge takes. */
 export const MAX_NICKNAME: number = 50;
 
 /**
- * What to call each person, by email. People who share a name get their email with it, so nobody
- * passes for another.
+ * What to call each person, by email. A name that is also someone else's, even one they go by a
+ * nickname instead of, gets the email with it, so nobody passes for another.
  */
 export function namesByEmail(people: Named[]): Map<string, string> {
-  const same = (name: string): string => name.toLowerCase();
   const uses: Map<string, number> = new Map();
   for (const person of people) {
-    const name: string = same(nameOf(person));
-    uses.set(name, (uses.get(name) ?? 0) + 1);
+    const own: Set<string> = new Set([nameOf(person), person.name ?? ''].map(looksOf));
+    for (const name of own) uses.set(name, (uses.get(name) ?? 0) + 1);
   }
 
   const names: Map<string, string> = new Map(
     people.map((person) => {
       const name: string = nameOf(person);
-      const isShared: boolean = uses.get(same(name)) !== 1;
+      const isShared: boolean = uses.get(looksOf(name)) !== 1;
 
-      return [person.email, isShared ? `${name} (${person.email})` : name];
+      return [person.email, isShared ? fullNameOf(person) : name];
     }),
   );
 

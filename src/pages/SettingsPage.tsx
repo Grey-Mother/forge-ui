@@ -8,6 +8,7 @@ import { Field, useProblems } from '../components/Field';
 import { Figure } from '../components/Figure';
 import { Avatar, PageHeader } from '../components/ui';
 import { cx } from '../lib/format';
+import { nudge } from '../lib/nudge';
 import { MAX_NICKNAME, ROLE_NAME, fullRole, nameOf } from '../lib/people';
 import { setPref, usePref } from '../lib/prefs';
 import { toast } from '../lib/toast';
@@ -38,23 +39,28 @@ function Profile({ me }: { me: Me }) {
   const typed: string = nickname.trim();
   const changed: boolean = typed !== (me.nickname ?? '');
   const shown: string = nameOf({ ...me, nickname: typed || undefined });
-  const save = (e: FormEvent) => {
+  const save = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const form = e.currentTarget;
     if (update.isPending || !changed) return;
     setProblems({});
     update.mutate(
       { nickname },
       {
         onSuccess: (saved) => {
-          setNickname(saved.nickname ?? '');
+          // NOTE: what was typed while it was saving stays.
+          setNickname((now) => (now === nickname ? (saved.nickname ?? '') : now));
           toast(
             saved.nickname
               ? `You are now ${saved.nickname}.`
               : 'Your nickname is gone. People see your own name again.',
           );
         },
-        onError: (error) =>
-          setProblems({ nickname: isInvalidRequest(error) ? REFUSED : error.message }),
+        onError: (error) => {
+          const refused = { nickname: isInvalidRequest(error) ? REFUSED : error.message };
+          setProblems(refused);
+          nudge(form, refused);
+        },
       },
     );
   };

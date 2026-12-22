@@ -192,7 +192,7 @@ The image is nginx serving the static build. It sends `/api/v1/` and `/api/healt
 - **Keep `/etc/nginx/conf.d` writable.** nginx's config is written there at startup. With a read-only root and no `emptyDir` there, the container exits with "can't create /etc/nginx/conf.d/default.conf".
 - **Forge's name must resolve when nginx starts**, or the container exits and Kubernetes starts it again. After that nginx keeps the address, so point it at a Service, not at a pod.
 - **It needs a forge with sign-in.** Forge signs people in and checks their role on every request; this UI and its nginx hold no secret and decide nothing. With an older forge the UI cannot find out who you are and shows an error instead of the board.
-- **nginx keeps the agents' routes from browsers.** Forge answers its run routes without a sign-in, for the agent pods in the cluster. nginx answers `404` for those, and for anything that is not `/api/v1` or `/api/health`.
+- **nginx keeps the agents' routes from browsers.** Forge answers its run routes and the budget without a sign-in, for the agent pods and the runner controller in the cluster. nginx answers `404` for those, and for anything that is not `/api/v1` or `/api/health`.
 
 ### Opening the UI with the Ingress
 

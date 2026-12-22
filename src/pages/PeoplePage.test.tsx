@@ -154,10 +154,14 @@ describe('Inviting', () => {
     renderPeople();
     await invite('noa@example.com sam@example.com jonas@example.com', 'Member');
     await screen.findByRole('heading', { name: 'Nobody new was invited' });
-    expect(screen.getByText('Noa Levi already has access as Approver.')).toBeInTheDocument();
+    expect(
+      screen.getByText('Noa Levi (noa@example.com) already has access as Approver.'),
+    ).toBeInTheDocument();
     expect(screen.getByText('sam@example.com is already invited as Member.')).toBeInTheDocument();
     await press('Restore as Member');
-    expect(await screen.findByText('Jonas Levi is invited again as Member.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Jonas Levi (jonas@example.com) is invited again as Member.'),
+    ).toBeInTheDocument();
     expect(writes().at(-1)?.body).toEqual({ status: 'active', role: 'member' });
   });
 
@@ -233,7 +237,7 @@ describe('Changing access', () => {
     expect(screen.getByRole('radio', { name: /^Approver/ })).toHaveFocus();
     await userEvent.click(screen.getByRole('radio', { name: /^Admin/ }));
     await press('Save');
-    await waitFor(() => expect(toastText()).toBe('Noa Levi is now an Admin.'));
+    await waitFor(() => expect(toastText()).toBe('Noa Levi (noa@example.com) is now an Admin.'));
     expect(writes()).toEqual([
       { url: '/api/v1/users/u-noa', method: 'PATCH', body: { role: 'admin' } },
     ]);
@@ -244,8 +248,8 @@ describe('Changing access', () => {
     await press('Remove Noa Levi');
     expect(screen.getByRole('button', { name: 'Keep access' })).toHaveFocus();
     expect(writes()).toEqual([]);
-    await press('Remove Noa');
-    await waitFor(() => expect(toastText()).toBe('Noa Levi was removed.'));
+    await press('Remove access');
+    await waitFor(() => expect(toastText()).toBe('Noa Levi (noa@example.com) was removed.'));
     expect(writes()[0]?.body).toEqual({ status: 'disabled' });
   });
 
@@ -261,7 +265,7 @@ describe('Changing access', () => {
     renderPeople({ people });
     await press('Remove Noa Levi');
     people.splice(1, 1);
-    await press('Remove Noa');
+    await press('Remove access');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     const heading = screen.getByRole('heading', { name: /^Who has/ });
     expect(heading.closest('[tabindex="-1"]')).toHaveFocus();
@@ -277,7 +281,7 @@ describe('Changing access', () => {
   it('explains in the dialog why a permanent admin stays', async () => {
     renderPeople({ refusal: () => json({ description: 'noa is set in ADMIN_EMAILS' }, 409) });
     await press('Remove Noa Levi');
-    await press('Remove Noa');
+    await press('Remove access');
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'noa@example.com is a permanent admin.',
     );
@@ -288,7 +292,7 @@ describe('Changing access', () => {
     await row('Noa Levi');
     await userEvent.click(screen.getByText('Removed (1)'));
     await press('Restore as Approver: Jonas Levi');
-    const says = { name: 'Jonas Levi is invited again' };
+    const says = { name: 'Jonas Levi (jonas@example.com) is invited again' };
     expect(await screen.findByRole('dialog', says)).toBeInTheDocument();
     expect(toastText()).toBe('');
   });
@@ -302,7 +306,9 @@ describe('Changing access', () => {
       restore.click();
       screen.getByRole('button', { name: 'Invite people' }).click();
     });
-    await waitFor(() => expect(toastText()).toBe('Jonas Levi is invited again.'));
+    await waitFor(() =>
+      expect(toastText()).toBe('Jonas Levi (jonas@example.com) is invited again.'),
+    );
     expect(screen.getByRole('dialog', { name: 'Invite people' })).toBeInTheDocument();
   });
 });

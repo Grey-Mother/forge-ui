@@ -73,8 +73,10 @@ it.each([
   { status: 409, says: /Sign-in is off/ },
 ])('keeps what was typed when forge answers $status, and says why', async ({ status, says }) => {
   const field = renderSettings({ refusal: () => json({ description: 'Sign-in is off' }, status) });
-  await userEvent.type(field, 'a@b{Enter}');
+  await userEvent.type(field, 'a@b');
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(await screen.findByText(says)).toBeVisible();
+  expect(field).toHaveFocus();
   expect(field).toHaveValue('a@b');
   expect(field).toHaveAccessibleDescription(says);
   await userEvent.type(field, 'c');
@@ -102,4 +104,24 @@ it('switches the theme from the keyboard, and keeps it', async () => {
   expect(document.documentElement).toHaveClass('dark');
   await userEvent.click(screen.getByRole('radio', { name: 'Light' }));
   expect(document.documentElement).not.toHaveClass('dark');
+});
+
+it('keeps what is typed while a save is on its way', async () => {
+  const field = renderSettings();
+  await userEvent.type(field, 'May{Enter} B');
+  await screen.findByRole('button', { name: 'Account: May' });
+  await waitFor(() => expect(toastText()).toBe('You are now May.'));
+  expect(field).toHaveValue('May B');
+});
+
+it('switches the theme back and forth when the browser blocks storage', async () => {
+  const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('blocked');
+  });
+  renderSettings();
+  await userEvent.click(screen.getByRole('radio', { name: 'Dark' }));
+  expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked();
+  await userEvent.click(screen.getByRole('radio', { name: 'Light' }));
+  expect(document.documentElement).not.toHaveClass('dark');
+  blocked.mockRestore();
 });

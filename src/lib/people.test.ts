@@ -64,3 +64,26 @@ it('names people by nickname, then Google name, then email, and tells namesakes 
     'theo@example.com': 'noa levi (theo@example.com)',
   });
 });
+
+it.each([
+  { how: 'two spaces', nickname: 'Noa  Levi' },
+  { how: 'a no-break space', nickname: 'Noa\u00A0Levi' },
+  { how: 'a hidden character', nickname: 'Noa\u200B Levi' },
+  { how: 'wide letters', nickname: 'Ｎoa Levi' },
+])('tells apart a name that only looks the same, with $how', ({ nickname }) => {
+  const names = namesByEmail([
+    { email: 'noa@example.com', name: 'Noa Levi' },
+    { email: 'theo@example.com', name: 'Theo Marsh', nickname },
+  ]);
+  expect(names.get('noa@example.com')).toBe('Noa Levi (noa@example.com)');
+  expect(names.get('theo@example.com')).toBe(`${nickname} (theo@example.com)`);
+});
+
+it('shows the email of someone who takes the real name of a person with a nickname', () => {
+  const names = namesByEmail([
+    { email: 'noa@example.com', name: 'Noa Levi', nickname: 'N' },
+    { email: 'theo@example.com', name: 'Theo Marsh', nickname: 'Noa Levi' },
+  ]);
+  expect(names.get('noa@example.com')).toBe('N');
+  expect(names.get('theo@example.com')).toBe('Noa Levi (theo@example.com)');
+});

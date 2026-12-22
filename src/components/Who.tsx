@@ -7,7 +7,7 @@ export function Who({ email, size = 20 }: { email: string; size?: number }) {
   return (
     <span title={email} className="flex items-center gap-1.5">
       <Avatar name={email} label={name} size={size} />
-      {name}
+      <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
     </span>
   );
 }

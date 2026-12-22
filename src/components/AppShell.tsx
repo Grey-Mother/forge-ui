@@ -64,7 +64,9 @@ function Toaster() {
       className="pointer-events-none fixed bottom-5 left-1/2 z-50 max-w-[min(520px,92vw)] -translate-x-1/2 max-sm:bottom-19"
     >
       {message && (
-        <p className="bg-ink text-bg rounded-lg px-3 py-2 text-body shadow-lg">{message}</p>
+        <p className="bg-ink text-bg rounded-lg px-3 py-2 text-body shadow-lg [overflow-wrap:anywhere]">
+          {message}
+        </p>
       )}
     </div>
   );
