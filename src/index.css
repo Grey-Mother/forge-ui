@@ -224,6 +224,14 @@
   .views > [aria-pressed='true'] {
     @apply text-ink;
   }
+  /* The same switch made of radio buttons. */
+  .views > :has(input:checked) {
+    @apply bg-bg text-ink shadow-card;
+  }
+  .views > :has(input:focus-visible) {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 1px;
+  }
   .views-pill {
     @apply bg-bg shadow-card absolute inset-0 rounded-[7px];
     view-transition-class: pill;
@@ -279,28 +287,6 @@
   .panel {
     @apply bg-panel shadow-card rounded-xl;
     --hairline-plate: var(--color-panel);
-  }
-  /* A theme to pick, drawn in its own colours: --hairline-plate is what the figure stands on. */
-  .theme-card {
-    @apply cursor-pointer overflow-hidden transition-shadow;
-  }
-  .theme-card:hover {
-    box-shadow: var(--shadow-card), var(--shadow-lift);
-  }
-  .theme-card:has(input:checked) {
-    outline: 1.5px solid var(--color-ink);
-  }
-  .theme-card:has(input:focus-visible) {
-    outline: 2px solid var(--color-ink);
-    outline-offset: 2px;
-  }
-  .theme-stage {
-    @apply border-line overflow-hidden border-b px-6 pb-2;
-    --hairline-plate: #ffffff;
-    background: var(--hairline-plate);
-  }
-  .theme-stage.dark {
-    --hairline-plate: #141416;
   }
   /* An engraved card: the plate leaves a second fine line inside the edge of the paper. */
   .plate {

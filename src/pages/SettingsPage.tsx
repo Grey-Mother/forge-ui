@@ -1,4 +1,4 @@
-import { cabinet, exploded } from '@lucasmarkes/hairline';
+import { cabinet } from '@lucasmarkes/hairline';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { API_BASE, isInvalidRequest } from '../api';
 import { useHealth, useMe, useUpdateMe } from '../api/queries';
@@ -116,26 +116,20 @@ const THEMES = [
   { value: 'dark', label: 'Dark' },
 ] as const;
 
-/** Each theme as an app window drawn in its own colours, whichever one the page is in. */
 function ThemePicker() {
   const theme = usePref('theme') === 'dark' ? 'dark' : 'light';
   return (
-    <div role="radiogroup" aria-label="Theme" className="grid gap-4 min-[480px]:grid-cols-2">
+    <div role="radiogroup" aria-label="Theme" className="views justify-self-start">
       {THEMES.map(({ value, label }) => (
-        <label key={value} className="theme-card panel">
-          <div className={cx('theme-stage', value)}>
-            <Figure draw={exploded} theme={value} className="-mt-[14%]" />
-          </div>
-          <span className="flex items-center justify-between px-4 py-3 text-body font-semibold">
-            {label}
-            <input
-              type="radio"
-              name="theme"
-              className="accent-ink size-4"
-              checked={theme === value}
-              onChange={() => setPref('theme', value)}
-            />
-          </span>
+        <label key={value} className="cursor-pointer">
+          <input
+            type="radio"
+            name="theme"
+            className="sr-only"
+            checked={theme === value}
+            onChange={() => setPref('theme', value)}
+          />
+          {label}
         </label>
       ))}
     </div>
