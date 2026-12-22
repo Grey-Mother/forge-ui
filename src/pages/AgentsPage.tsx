@@ -30,6 +30,7 @@ import {
   type Member,
   type Role,
 } from '../lib/agentsDraft';
+import { hideFocusRing } from '../lib/focus-ring';
 import { cx, plural } from '../lib/format';
 import { STATION_LABEL } from '../lib/pipeline';
 
@@ -1148,6 +1149,8 @@ function AgentsPage() {
         e.preventDefault();
         const to: number = (index + by + members.length) % members.length;
         setPicked(members[to]?.agent.name);
+        // The picked agent shows by itself: no ring round it.
+        hideFocusRing();
         document.querySelectorAll<HTMLElement>('.orbit-ring button')[to]?.focus();
       }
     };

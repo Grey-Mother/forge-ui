@@ -136,9 +136,13 @@
     scrollbar-width: thin;
     scrollbar-color: var(--color-dim) transparent;
   }
-  /* No focus ring anywhere, by choice: a text field still shows its own border. */
+  /* The focus ring is for who moves with Tab (lib/focus-ring). */
   :focus-visible {
     outline: none;
+  }
+  [data-tabbed] :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
   }
   button {
     cursor: pointer;
@@ -247,6 +251,10 @@
   .chip[aria-pressed='true'],
   .chip:has(input:checked) {
     @apply bg-ink text-bg border-ink;
+  }
+  [data-tabbed] .chip:has(input:focus-visible) {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
   }
   .field {
     @apply bg-panel2 text-ink placeholder:text-soft rounded-lg px-3 py-2 text-body outline-none;

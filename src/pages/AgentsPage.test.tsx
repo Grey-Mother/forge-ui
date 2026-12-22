@@ -190,7 +190,9 @@ it('adds a new agent from the ring, and removes one', async () => {
   await user.click(screen.getByRole('button', { name: /^5\. Security checker/ }));
   // The arrows go from agent to agent, round the ring, and move none of them.
   const picked = (name: RegExp) => screen.getByRole('button', { name, pressed: true });
+  document.documentElement.setAttribute('data-tabbed', '');
   await user.keyboard('{ArrowLeft}');
+  expect(document.documentElement).not.toHaveAttribute('data-tabbed');
   expect(picked(/^4\. Cost estimator/)).toHaveFocus();
   await user.keyboard('{ArrowRight}{ArrowRight}');
   expect(picked(/^1\. /)).toHaveFocus();
