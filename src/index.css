@@ -706,47 +706,6 @@
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  /* The tickets in the loop circle it, outside the ring. */
-  .orbit-comets {
-    position: absolute;
-    inset: 0;
-    animation: orbit-turn 22s linear infinite;
-  }
-  .orbit-comet {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 10px 0 4px;
-    border-radius: 99px;
-    background: color-mix(in srgb, var(--color-bg) 40%, transparent);
-    backdrop-filter: blur(8px);
-    box-shadow:
-      0 0 0 1px var(--color-line),
-      0 4px 12px -8px rgb(0 0 0 / 0.12);
-    color: var(--color-muted);
-    font: 500 11px var(--font-mono);
-    white-space: nowrap;
-    scale: min(1, var(--k) * 1.3);
-    animation: orbit-turn 22s linear infinite reverse;
-  }
-  .orbit-comet:hover {
-    color: var(--color-ink);
-  }
-  .orbit-comet-dot {
-    display: grid;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-    background: #faefc6;
-    color: #7a5d10;
-    font-size: 10px;
-  }
-  .orbit-comet-dot.waiting {
-    background: color-mix(in srgb, var(--color-human) 18%, var(--color-bg));
-    color: var(--color-human);
-  }
   .orbit-blob {
     width: max(24px, calc(32px * var(--k)));
     height: max(24px, calc(32px * var(--k)));

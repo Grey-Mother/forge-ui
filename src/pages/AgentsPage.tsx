@@ -10,8 +10,7 @@ import {
   type PointerEvent,
   type RefObject,
 } from 'react';
-import { Link } from 'react-router';
-import { usePipeline, usePipelineSettled, useTicketsQuietly } from '../api/queries';
+import { usePipeline, usePipelineSettled } from '../api/queries';
 import type { Pipeline } from '../api/types';
 import { Dialog } from '../components/Dialog';
 import { Markdown } from '../components/Markdown';
@@ -106,7 +105,8 @@ function useSpin(
       last = now;
       if (parkAt === undefined) {
         if (still) return;
-        rot.current = (rot.current + (dt * 360) / 70_000) % 360;
+        // Never back to 0 after a lap: the agents' transition would play that as a spin backwards.
+        rot.current += (dt * 360) / 70_000;
       } else {
         // The shortest way round to 270°, the right side, which faces the agent's panel.
         const delta = ((((270 - parkAt - rot.current) % 360) + 540) % 360) - 180;
@@ -325,36 +325,6 @@ function Arrow({ deg, delay }: { deg: number; delay: CSSProperties }) {
   );
 }
 
-/** The tickets now in the loop, circling it outside the ring; each opens its ticket. */
-function Comets({ loop }: { loop: Loop }) {
-  const tickets = useTicketsQuietly()
-    .filter((t) => t.station === loop && (t.status === 'in_progress' || t.status === 'waiting'))
-    .slice(0, 6);
-  return (
-    <div className="orbit-comets">
-      {tickets.map((t, i) => {
-        const deg: number = (360 * i) / tickets.length + 180;
-        return (
-          <span
-            key={t.id}
-            className="orbit-at"
-            style={{
-              transform: `rotate(${deg}deg) translateY(calc(var(--ring) / 2 + 36px * var(--k))) rotate(${-deg}deg)`,
-            }}
-          >
-            <Link to={`/tickets/${t.id}`} title={`${t.key}: ${t.title}`} className="orbit-comet">
-              <span className={cx('orbit-comet-dot', t.status === 'waiting' && 'waiting')}>
-                {(t.type ?? 'ticket').charAt(0).toUpperCase()}
-              </span>
-              {t.key}
-            </Link>
-          </span>
-        );
-      })}
-    </div>
-  );
-}
-
 /** How big the orbit is: 380px, or as much of it as fits its place, its labels included. */
 function useFit(stage: RefObject<HTMLDivElement | null>): number {
   const [k, setK] = useState(1);
@@ -363,7 +333,7 @@ function useFit(stage: RefObject<HTMLDivElement | null>): number {
     if (!el || typeof ResizeObserver === 'undefined') return;
     const fit = () => {
       const wide: boolean = window.matchMedia?.('(min-width: 64rem)').matches ?? false;
-      // The ring is 380 wide at 1; its labels and the tickets round it need 540 by 530.
+      // The ring is 380 wide at 1; with its labels it needs 540 by 530.
       const byWidth: number = el.clientWidth / 540;
       const byHeight: number = wide ? el.clientHeight / 530 : Infinity;
       setK(Math.max(0.6, Math.min(1, byWidth, byHeight)));
@@ -430,7 +400,6 @@ function Ring({
       )}
       <div ref={ring} className="orbit-ring">
         <OrbitPath />
-        <Comets loop={loop} />
         <div className="orbit-center">
           <span className="orbit-title">{loopName(loop)}</span>
           <span className="text-muted font-mono text-micro">
