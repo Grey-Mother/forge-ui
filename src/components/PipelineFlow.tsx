@@ -1,5 +1,5 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
-import { useRuns, type RunRead } from '../api/queries';
+import { useNameOf, useRuns, type RunRead } from '../api/queries';
 import type { Gate, GateKind, Station, Ticket } from '../api/types';
 import { STATIONS } from '../api/types';
 import { ago, cx, money } from '../lib/format';
@@ -75,9 +75,11 @@ function GateMark({
   on: boolean;
   onSelect: (gate: Gate) => void;
 }) {
+  const nameOf = useNameOf();
   const { color, says, mark } = GATE_LOOK[state];
   const gate = node.gates.at(-1);
-  const by: string = gate?.decided_by ? ` by ${gate.decided_by}` : '';
+  // NOTE: the two marks keep a right-to-left name from pulling the time after it out of order.
+  const by: string = gate?.decided_by ? ` by \u2068${nameOf(gate.decided_by)}\u2069` : '';
   const when: string = gate ? `, ${ago(gate.decided ?? gate.created)}` : '';
   const title = `${GATE_LABEL[GATE_AFTER[node.station]!]}: ${says}${by}${when}`;
   const filled: boolean = state === 'open' || on;

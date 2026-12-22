@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { createPortal, flushSync } from 'react-dom';
+import { useMe } from '../api/queries';
 import {
   CARD_WIDTH,
   cardAt,
@@ -9,7 +10,7 @@ import {
   type Message,
 } from '../lib/comment';
 import { ago, cx } from '../lib/format';
-import { usePref } from '../lib/prefs';
+import { nameOf } from '../lib/people';
 import { toast } from '../lib/toast';
 import { FoldedMarkdown } from './Markdown';
 import { Icon } from './ui';
@@ -191,9 +192,17 @@ function ClaudeAvatar({ size }: { size: number }) {
   );
 }
 
-/** The first letters of your first and last name, as Settings has it. */
+/** What people call you, or "You" until forge says who you are. */
+function useMyName(): string {
+  const me = useMe();
+  const name: string = me ? nameOf(me) : 'You';
+
+  return name;
+}
+
+/** The first letters of your first and last name. */
 function Initials() {
-  const words: string[] = (usePref('me') || 'You').trim().split(/\s+/);
+  const words: string[] = useMyName().trim().split(/\s+/);
   return (
     <>
       {words[0]?.[0]}
@@ -230,7 +239,7 @@ function Working({ since }: { since: Message }) {
 
 /** Who wrote a message, and when. */
 function Byline({ message }: { message: Message }) {
-  const me: string = usePref('me') || 'You';
+  const me: string = useMyName();
   const mine: boolean = message.from === 'you';
   return (
     <div className="flex min-w-0 items-center gap-2">

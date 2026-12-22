@@ -133,7 +133,7 @@ export const mergesOnMove = (move: Pick<Move, 'to'>): boolean => isDoneColumn(mo
 const NO_MOVE: Record<TicketStatus, string> = {
   ready: 'forge has not started it',
   in_progress: 'forge moves it on when its agent finishes',
-  waiting: 'it waits for a person, with no open gate to approve',
+  waiting: 'it waits for a person, with no open gate you can approve',
   done: 'it is done',
   cancelled: 'it was cancelled',
   failed: 'it failed',
@@ -152,6 +152,12 @@ export function moveHint(t: Movable & Pick<TicketSummary, 'key'>): string {
 
 /** Whether dropping the ticket on `column` makes its move. */
 export const dropsOn = (t: Movable, column: ColumnId): boolean => column === moveOf(t)?.to;
+
+/** A ticket as someone who may not decide gates can act on it: it waits, but not for them. */
+export const withoutGate = <T extends Pick<TicketSummary, 'gate'>>(t: T): T => ({
+  ...t,
+  gate: undefined,
+});
 
 /** Whether a ticket may be dropped in a column: its own, or one its move takes. */
 export const canHold = (t: Movable, column: ColumnId): boolean =>
@@ -456,13 +462,18 @@ export function inScope(t: TicketSummary, scope: Scope, me: string): boolean {
 export const filterCount = (f: TicketFilter): number =>
   FACETS.reduce((n, facet) => n + f[facet].length, 0);
 
-export function matchesFilter(t: TicketSummary, f: Partial<TicketFilter>) {
+/** `nameOf` finds a ticket by what its creator is called too, not only by their email. */
+export function matchesFilter(
+  t: TicketSummary,
+  f: Partial<TicketFilter>,
+  nameOf: (email: string) => string = String,
+) {
   const matchesFacet = (facet: Facet): boolean =>
     !f[facet]?.length || FACET_VALUES[facet](t).some((value) => f[facet]!.includes(value));
   if (!FACETS.every(matchesFacet)) return false;
   const q = f.q?.trim().toLowerCase();
   if (!q) return true;
-  return [t.key, t.title, t.description, t.user_id, ...t.tags].some((s) =>
+  return [t.key, t.title, t.description, t.user_id, nameOf(t.user_id), ...t.tags].some((s) =>
     s.toLowerCase().includes(q),
   );
 }

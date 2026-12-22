@@ -9,6 +9,17 @@ afterEach(() => {
   toast('');
 });
 
+// jsdom has no layout, so nothing ever scrolls into view.
+globalThis.IntersectionObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof IntersectionObserver;
+
+// Nor media queries: none matches, and none ever changes.
+globalThis.matchMedia ??= (media) =>
+  Object.assign(new EventTarget(), { media, matches: false }) as MediaQueryList;
+
 // jsdom has no modal dialogs or popovers.
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
   this.open = true;

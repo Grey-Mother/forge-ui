@@ -1,9 +1,10 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setPref } from '../lib/prefs';
+import type { Role } from '../api/types';
 import { useToast } from '../lib/toast';
+import { signedIn } from '../test/helpers';
 import { Component as ArtifactsPage } from './ArtifactsPage';
 
 const NOW: string = new Date().toISOString();
@@ -17,6 +18,8 @@ const artifact = (id: string, type: string, name: string) => ({
 });
 const PLAN = artifact('a1', 'plan', 'Flow metrics');
 const DATA = artifact('a2', 'data', 'Runs and cost');
+const NOA = { id: 'u1', email: 'noa@example.com', nickname: 'Noa', role: 'member' };
+const LINK = { ...artifact('a3', 'link', 'Checkout board'), user_id: NOA.email };
 const TICKET = {
   id: 't1',
   key: 'GM-017',
@@ -35,8 +38,9 @@ const list = (data: unknown[]) => ({ data, metadata: { total: data.length } });
 /** What forge answers. */
 const bodyOf = (method: string, url: string): unknown => {
   if (method === 'DELETE') return undefined;
+  if (url.includes('/v1/users?')) return list([NOA]);
   if (url.includes('/v1/tickets?')) return list([TICKET]);
-  if (url.includes('/v1/artifacts?')) return list([PLAN, DATA]);
+  if (url.includes('/v1/artifacts?')) return list([PLAN, DATA, LINK]);
   if (url.endsWith('/v1/tickets/t1')) return { ...TICKET, artifacts: onTicket };
   return { ...DATA, content: 'Stage,Runs\nPlan,2' };
 };
@@ -59,21 +63,24 @@ const toasted = (text: string) =>
 const row = (name: RegExp) => screen.queryByRole('button', { name });
 const press = (key: string) => fireEvent.keyDown(document.body, { key });
 
-beforeEach(() => {
-  onTicket = [PLAN];
-  answer = () => undefined;
-  setPref('me', 'maya');
-  vi.stubGlobal('fetch', fetchMock);
+const renderAs = (role: Role) => {
+  const client = signedIn(role);
+  client.setDefaultOptions({ queries: { retry: false } });
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={client}>
       <MemoryRouter>
         <ArtifactsPage />
         <Toast />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+};
+
+beforeEach(() => {
+  onTicket = [PLAN];
+  answer = () => undefined;
+  vi.stubGlobal('fetch', fetchMock);
+  renderAs('admin');
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -353,4 +360,42 @@ it('puts the focus in the ticket search once, not on every render', async () => 
     expect(screen.getByRole('button', { name: /GM-017/ })).toHaveAttribute('aria-pressed', 'false'),
   );
   expect(done).toHaveFocus();
+});
+
+it.each<{ role: Role; writes: boolean; deletes: boolean }>([
+  { role: 'viewer', writes: false, deletes: false },
+  { role: 'member', writes: true, deletes: false },
+  { role: 'admin', writes: true, deletes: true },
+])('offers a $role only what their role can do', async ({ role, writes: canWrite, deletes }) => {
+  cleanup();
+  renderAs(role);
+  const has = (name: RegExp) => screen.queryAllByRole('button', { name }).length > 0;
+  fireEvent.click(await screen.findByRole('button', { name: /Flow metrics/ }));
+  await screen.findByText('1 ticket');
+  expect({
+    add: has(/New artifact/),
+    attach: has(/Attach to a ticket/),
+    detach: has(/Detach from GM-017/),
+    delete: has(/to delete/),
+  }).toEqual({ add: canWrite, attach: canWrite, detach: canWrite, delete: deletes });
+
+  // The keys do no more than the buttons.
+  press('n');
+  expect(screen.queryByLabelText('Content') !== null).toBe(canWrite);
+  fireEvent.click(screen.getByRole('button', { name: /Runs and cost/ }));
+  await screen.findByText('No tickets yet');
+  press('Backspace');
+  expect(screen.queryByRole('button', { name: 'Undo' }) !== null).toBe(deletes);
+});
+
+it('shows and finds a person by the name they go by, or their email', async () => {
+  const mine = await screen.findByRole('button', { name: /Checkout board.*Noa/ });
+  expect(mine).toHaveTextContent('Noa');
+  expect(within(mine).getByTitle('noa@example.com')).toBeVisible();
+  const search = screen.getByLabelText('Search artifacts');
+  for (const value of ['noa', 'example.com']) {
+    fireEvent.change(search, { target: { value } });
+    await waitFor(() => expect(row(/Flow metrics/)).toBeNull());
+    expect(row(/Checkout board/)).not.toBeNull();
+  }
 });

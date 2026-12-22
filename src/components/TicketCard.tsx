@@ -1,3 +1,4 @@
+import { useNameOf } from '../api/queries';
 import type { TicketSummary } from '../api/types';
 import { isClosed, isWaiting } from '../lib/board';
 import { ago, cx } from '../lib/format';
@@ -48,11 +49,12 @@ function CardCue({ ticket, onDecide }: CardProps) {
 }
 
 function CardFoot({ ticket, onDecide }: CardProps) {
+  const nameOf = useNameOf();
   return (
     <div className="border-line mt-2.5 flex items-center justify-between gap-2 border-t pt-2">
       {/* NOTE: no avatar, which on a card reads as the person assigned to it. */}
       <span className="text-muted truncate text-caption" title={`Created by ${ticket.user_id}`}>
-        by {ticket.user_id}
+        by {nameOf(ticket.user_id)}
       </span>
       <CardCue ticket={ticket} onDecide={onDecide} />
     </div>

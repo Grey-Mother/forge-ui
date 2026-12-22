@@ -41,7 +41,7 @@
   --color-claude: #d97757;
   --color-human: #e8590c;
   --color-ok: #2f7d32;
-  --color-bad: #e5484d;
+  --color-bad: #c62a2f;
   --color-warn: #b7791f;
   --color-plan: #0e7490;
   --color-run: #4a63c9;
@@ -123,6 +123,8 @@
 @layer base {
   html {
     color-scheme: light;
+    /* What takes the focus stays clear of the sticky header. */
+    scroll-padding-top: 70px;
     scrollbar-width: thin;
     scrollbar-color: var(--color-dim) transparent;
   }
@@ -196,7 +198,8 @@
   .btn:active {
     transform: scale(0.97);
   }
-  .btn:disabled {
+  .btn:disabled,
+  .btn[aria-disabled='true'] {
     @apply pointer-events-none opacity-45;
   }
   .btn-pri {
@@ -221,6 +224,14 @@
   .views > [aria-pressed='true'] {
     @apply text-ink;
   }
+  /* The same switch made of radio buttons. */
+  .views > :has(input:checked) {
+    @apply bg-bg text-ink shadow-card;
+  }
+  .views > :has(input:focus-visible) {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 1px;
+  }
   .views-pill {
     @apply bg-bg shadow-card absolute inset-0 rounded-[7px];
     view-transition-class: pill;
@@ -243,7 +254,7 @@
     @apply text-muted hover:bg-panel2 hover:text-ink inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-caption transition-colors;
   }
   .label {
-    @apply text-soft font-mono text-micro;
+    @apply text-muted font-mono text-micro;
   }
   .chip {
     @apply bg-panel2 border-line text-muted hover:border-dim hover:text-ink inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 font-mono text-micro whitespace-nowrap transition-colors select-none;
@@ -275,6 +286,55 @@
   }
   .panel {
     @apply bg-panel shadow-card rounded-xl;
+    --hairline-plate: var(--color-panel);
+  }
+  /* An engraved card: the plate leaves a second fine line inside the edge of the paper. */
+  .plate {
+    @apply bg-panel rounded-xl;
+    box-shadow: var(--shadow-card);
+    outline: 1px solid var(--color-dim);
+    outline-offset: -7px;
+  }
+  /* The ring around the mark, cut once when the page opens. */
+  .seal {
+    fill: none;
+    stroke: var(--color-dim);
+    stroke-width: 0.6px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .seal path {
+      animation: engrave 0.7s var(--ease-out-soft);
+    }
+  }
+  @keyframes engrave {
+    from {
+      stroke-dasharray: 1;
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dasharray: 1;
+      stroke-dashoffset: 0;
+    }
+  }
+  /* Google's own button, in the light and the dark look its branding guidelines allow. */
+  .google-btn {
+    @apply inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-lg px-3 text-subtitle font-medium;
+    background: #ffffff;
+    color: #1f1f1f;
+    box-shadow: inset 0 0 0 1px #747775;
+  }
+  .google-btn:hover {
+    box-shadow:
+      inset 0 0 0 1px #747775,
+      var(--shadow-lift);
+  }
+  .google-btn:active {
+    transform: scale(0.985);
+  }
+  .dark .google-btn {
+    background: #131314;
+    color: #e3e3e3;
+    box-shadow: inset 0 0 0 1px #8e918f;
   }
   .th {
     @apply text-soft border-line bg-panel2 border-b px-3 py-2.5 text-left font-mono text-micro font-normal whitespace-nowrap;

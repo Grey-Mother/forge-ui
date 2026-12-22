@@ -1,13 +1,12 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Run, Ticket } from '../api/types';
+import type { Role, Run, Ticket } from '../api/types';
 import { toUpdateTicket } from '../components/EditTicketDialog';
-import { setPref } from '../lib/prefs';
-import { ToastProbe, toastText, writes } from '../test/helpers';
+import { ToastProbe, signedIn, toastText, writes } from '../test/helpers';
 import { Component as TicketPage } from './TicketPage';
 
 const TICKET: Ticket = {
@@ -54,6 +53,7 @@ function renderTicket(
     after,
     runs = {},
     entry = '/tickets/t1',
+    role,
   }: {
     refusal?: { status: number; description: string };
     after?: Partial<Ticket>;
@@ -63,6 +63,7 @@ function renderTicket(
      */
     runs?: Record<string, Partial<Run> | number>;
     entry?: string;
+    role?: Role;
   } = {},
 ) {
   const ticket: Ticket = { ...TICKET, ...over };
@@ -102,7 +103,7 @@ function renderTicket(
       );
     }),
   );
-  const qc = new QueryClient();
+  const qc = signedIn(role);
   render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[entry]}>
@@ -276,9 +277,47 @@ describe('the pipeline', () => {
   });
 });
 
+it.each([
+  { role: 'viewer', items: [] },
+  { role: 'member', items: ['Edit', 'Cancel ticket'] },
+  { role: 'approver', items: ['Edit', 'Move to Done', 'Cancel ticket'] },
+  { role: 'admin', items: ['Edit', 'Move to Done', 'Cancel ticket', 'Delete ticket'] },
+] as const)('offers a $role only what their role can do', async ({ role, items }) => {
+  const gate = { id: 'g1', kind: 'code_review', created: TICKET.created } as const;
+  renderTicket({ station: 'review', gate }, { role });
+  await screen.findByRole('heading', { level: 1 });
+  const menu = screen.queryByLabelText('Ticket actions')?.closest('details');
+  const offered = menu ? within(menu).getAllByRole('button', { hidden: true }) : [];
+  expect(offered.map((b) => b.textContent)).toEqual(items);
+
+  const decides = role === 'approver' || role === 'admin';
+  expect(screen.queryAllByRole('button', { name: /^Decide/ }).length > 0).toBe(decides);
+  expect(screen.getByText(/The code is waiting for/)).toHaveTextContent(
+    decides ? 'your review' : 'an approver’s review',
+  );
+});
+
+it.each([
+  { role: 'member', locked: true },
+  { role: 'approver', locked: false },
+] as const)('keeps why a ticket needs no approval from a $role: $locked', async (scenario) => {
+  const { role, locked } = scenario;
+  const user = userEvent.setup();
+  renderTicket({ risk: { level: 'R0', reason: 'docs' } }, { role });
+  await user.click(await screen.findByLabelText('Ticket actions'));
+  await user.click(screen.getByRole('button', { name: 'Edit' }));
+  const dialog = within(screen.getByRole('dialog'));
+  const reason = dialog.getByRole('textbox', { name: /^Why this risk level/ });
+  expect(reason.matches(':disabled')).toBe(locked);
+  expect(dialog.queryByText('Why this risk level (approvers only)') !== null).toBe(locked);
+
+  // NOTE: with a risk that has gates, the reason is anyone's to give.
+  await user.selectOptions(dialog.getByRole('combobox', { name: 'Risk' }), 'R1');
+  expect(reason).toBeEnabled();
+});
+
 it('decides the open gate: changes need a comment, which goes to forge', async () => {
   const user = userEvent.setup();
-  setPref('me', 'maya');
   renderTicket({
     station: 'review',
     gate: { id: 'g1', kind: 'code_review', created: '2026-12-08T10:15:00.000Z' },
@@ -336,13 +375,15 @@ it('shows who decided a gate, when, why and what came of it, on a click', async 
       },
     ],
   });
-  await user.click(await screen.findByRole('button', { name: /^Plan approval: approved by dana/ }));
+  await user.click(
+    await screen.findByRole('button', { name: /^Plan approval: approved by \u2068dana\u2069, / }),
+  );
   const plan = screen.getByRole('region', { name: 'Plan approval' });
   expect(plan).toHaveTextContent('dana approved');
   expect(plan).toHaveTextContent('Waited 35m for a decision.');
 
   await user.click(
-    screen.getByRole('button', { name: /^Code review: changes requested by jonas/ }),
+    screen.getByRole('button', { name: /^Code review: changes requested by \u2068jonas\u2069, / }),
   );
   const review = screen.getByRole('region', { name: 'Code review' });
   expect(review).toHaveTextContent('jonas asked for changes');
@@ -352,7 +393,6 @@ it('shows who decided a gate, when, why and what came of it, on a click', async 
 
 it('keeps the decision open with why forge refused it, when someone else was first', async () => {
   const user = userEvent.setup();
-  setPref('me', 'maya');
   const gate = { id: 'g1', kind: 'plan_approval', created: TICKET.created } as const;
   const qc = renderTicket(
     { station: 'plan', gate },
@@ -390,7 +430,6 @@ it('lists what the runs of the ticket made, and shows one when clicked', async (
 
 it('says so when an approved review could not be merged', async () => {
   const user = userEvent.setup();
-  setPref('me', 'maya');
   const gate = { id: 'g1', kind: 'code_review', created: '2026-12-08T10:15:00.000Z' } as const;
   renderTicket(
     { station: 'review', gate },
@@ -468,7 +507,6 @@ describe('the ••• menu', () => {
 
   it('says what a cancel does, and sends it only after the confirm', async () => {
     const user = userEvent.setup();
-    setPref('me', 'maya');
     renderTicket();
     await openMenu(user);
     await user.click(screen.getByRole('button', { name: 'Cancel ticket' }));
@@ -486,7 +524,6 @@ describe('the ••• menu', () => {
 
   it('keeps the ticket when the confirm is declined', async () => {
     const user = userEvent.setup();
-    setPref('me', 'maya');
     renderTicket();
     await openMenu(user);
     await user.click(screen.getByRole('button', { name: 'Cancel ticket' }));
@@ -509,7 +546,6 @@ describe('the ••• menu', () => {
 
   it('moves a ticket by its real action, and says it moved once it got there', async () => {
     const user = userEvent.setup();
-    setPref('me', 'maya');
     renderTicket(
       { station: 'plan', gate: GATE },
       { after: { station: 'build', status: 'in_progress', gate: undefined } },
@@ -526,7 +562,6 @@ describe('the ••• menu', () => {
 
   it('starts a backlog ticket with Move to Plan', async () => {
     const user = userEvent.setup();
-    setPref('me', 'maya');
     renderTicket(
       { station: 'intake', status: 'ready' },
       { after: { station: 'plan', status: 'in_progress' } },
@@ -543,7 +578,6 @@ describe('the ••• menu', () => {
 
   it('asks before Move to Done, which merges, and does not say moved while forge merges', async () => {
     const user = userEvent.setup();
-    setPref('me', 'maya');
     renderTicket(
       { station: 'review', gate: { ...GATE, kind: 'code_review' } },
       { after: { status: 'in_progress', gate: undefined } },
@@ -565,7 +599,6 @@ describe('the ••• menu', () => {
 
   it("says forge's reason when it refuses a cancel", async () => {
     const user = userEvent.setup();
-    setPref('me', 'maya');
     renderTicket(
       {},
       { refusal: { status: 409, description: "Ticket 't1' is merging; it cannot take cancelled" } },
@@ -588,7 +621,6 @@ describe('the ••• menu', () => {
 
   it('asks for a reason before lowering the risk, and sends only what changed', async () => {
     const user = userEvent.setup();
-    setPref('me', 'maya');
     renderTicket({ risk: { level: 'R2', reason: 'touches billing' } });
     await openMenu(user);
     await user.click(screen.getByRole('button', { name: 'Edit' }));
@@ -617,7 +649,6 @@ describe('the ••• menu', () => {
 
   it('diffs an edit against the ticket as it was when the dialog opened, not as polled since', async () => {
     const user = userEvent.setup();
-    setPref('me', 'maya');
     const qc = renderTicket({ risk: { level: 'R1' } });
     await openMenu(user);
     await user.click(screen.getByRole('button', { name: 'Edit' }));
@@ -690,7 +721,6 @@ describe('the ••• menu', () => {
 
   it("shows forge's refusal in the edit dialog and keeps it open", async () => {
     const user = userEvent.setup();
-    setPref('me', 'maya');
     renderTicket(
       {},
       { refusal: { status: 409, description: "Ticket 't1' is done; only its rank can change" } },

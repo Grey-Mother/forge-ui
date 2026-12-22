@@ -10,7 +10,7 @@ import {
   type PointerEvent,
   type RefObject,
 } from 'react';
-import { usePipeline, usePipelineSettled } from '../api/queries';
+import { useCan, usePipeline, usePipelineSettled } from '../api/queries';
 import type { Pipeline } from '../api/types';
 import { Dialog } from '../components/Dialog';
 import { Markdown } from '../components/Markdown';
@@ -918,7 +918,8 @@ function DraftTray({
   changes: Change[];
   onUndo: (change: Change) => void;
   onDiscard: () => void;
-  onSend: () => void;
+  /** Left out for someone who cannot create tickets. */
+  onSend?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -966,20 +967,22 @@ function DraftTray({
         >
           Discard
         </button>
-        <button
-          type="button"
-          className="bg-ink text-bg inline-flex h-8 items-center gap-[7px] rounded-[9px] px-3.5 text-body font-medium whitespace-nowrap"
-          onClick={onSend}
-        >
-          Send for review
-          <svg
-            aria-hidden
-            viewBox="0 0 16 16"
-            className="size-3 fill-none stroke-current stroke-[1.8] max-sm:hidden [stroke-linecap:round] [stroke-linejoin:round]"
+        {onSend && (
+          <button
+            type="button"
+            className="bg-ink text-bg inline-flex h-8 items-center gap-[7px] rounded-[9px] px-3.5 text-body font-medium whitespace-nowrap"
+            onClick={onSend}
           >
-            <path d="M3.5 8h9M8.5 4l4 4-4 4" />
-          </svg>
-        </button>
+            Send for review
+            <svg
+              aria-hidden
+              viewBox="0 0 16 16"
+              className="size-3 fill-none stroke-current stroke-[1.8] max-sm:hidden [stroke-linecap:round] [stroke-linejoin:round]"
+            >
+              <path d="M3.5 8h9M8.5 4l4 4-4 4" />
+            </svg>
+          </button>
+        )}
       </div>
     </section>
   );
@@ -1104,6 +1107,7 @@ export const Component = () => {
 
 function AgentsPage() {
   const pipeline = usePipeline();
+  const canWrite: boolean = useCan('tickets:write');
   const { base, draft, setDraft, changes } = useDraft(pipeline);
   const [sel, setSel] = useState<Loop>(pipeline.stations[0]?.key ?? 'plan');
   const [picked, setPicked] = useState<string>();
@@ -1264,7 +1268,7 @@ function AgentsPage() {
             setDraft(base);
             setPicked(undefined);
           }}
-          onSend={() => setSending(true)}
+          onSend={canWrite ? () => setSending(true) : undefined}
         />
       )}
       {sending && (

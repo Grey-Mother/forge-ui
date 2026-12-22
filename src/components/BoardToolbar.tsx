@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useNameOf } from '../api/queries';
 import { PRIORITIES, RISK_LEVELS, type Priority, type TicketSummary } from '../api/types';
 import * as Board from '../lib/board';
+import { useDismiss } from '../lib/dismiss';
 import { cx } from '../lib/format';
 import { useShortcut } from '../lib/shortcut';
-import { Avatar, Icon, PriorityTag, Tag } from './ui';
+import { Icon, PriorityTag, Tag } from './ui';
+import { Who } from './Who';
 
 const SCOPE_LABEL: Record<Board.Scope, string> = {
   all: 'All',
@@ -33,7 +36,6 @@ export function BoardToolbar({
   shown,
   filter,
   onFilter,
-  me,
   pipeline,
   onPipeline,
   onNew,
@@ -42,22 +44,28 @@ export function BoardToolbar({
   tickets: TicketSummary[];
   /** How many tickets are left after the filter. */
   shown: number;
-  me: string;
   pipeline: boolean;
   onPipeline: (on: boolean) => void;
-  onNew: () => void;
+  /** Left out for someone who can only read. */
+  onNew?: () => void;
   counts: Record<Board.ColumnId, number>;
 }) {
   return (
     <div className="border-line border-b">
       <div className="flex flex-wrap items-center sm:relative gap-x-3 gap-y-2.5 px-3.5 py-3">
-        <button type="button" className="btn btn-pri" onClick={onNew}>
-          <Icon name="plus" />
-          New ticket
-          <kbd className="border-bg/30 text-bg/70 rounded border px-1 font-mono text-micro">N</kbd>
-        </button>
-        <span className="bg-line h-5 w-px" />
-        <ScopeSwitch tickets={tickets} me={me} filter={filter} onFilter={onFilter} />
+        {onNew && (
+          <>
+            <button type="button" className="btn btn-pri" onClick={onNew}>
+              <Icon name="plus" />
+              New ticket
+              <kbd className="border-bg/30 text-bg/70 rounded border px-1 font-mono text-micro">
+                N
+              </kbd>
+            </button>
+            <span className="bg-line h-5 w-px" />
+          </>
+        )}
+        <ScopeSwitch tickets={tickets} filter={filter} onFilter={onFilter} />
         <FilterMenu tickets={tickets} filter={filter} onFilter={onFilter} />
         <Search filter={filter} onFilter={onFilter} />
         <div className="ml-auto flex items-center gap-4 max-xl:ml-0">
@@ -86,25 +94,17 @@ const PillLabel = ({ name, children }: { name: string; children: ReactNode }) =>
 );
 
 /** All, active, waiting for a person, or created by you. */
-function ScopeSwitch({
-  tickets,
-  me,
-  filter,
-  onFilter,
-}: Filtering & { tickets: TicketSummary[]; me: string }) {
+function ScopeSwitch({ tickets, filter, onFilter }: Filtering & { tickets: TicketSummary[] }) {
   const waiting: number = tickets.filter(Board.isWaiting).length;
   return (
     <div role="group" aria-label="Show" className="views">
       {Board.SCOPES.map((scope) => {
         const on: boolean = filter.scope === scope;
-        const nameless: boolean = scope === 'mine' && !me;
         return (
           <button
             key={scope}
             type="button"
             aria-pressed={on}
-            disabled={nameless}
-            title={nameless ? 'Set your name in Settings first' : undefined}
             onClick={() => onFilter((f) => ({ ...f, scope }))}
           >
             {on && <Pill name="scope-pill" />}
@@ -201,20 +201,28 @@ function Search({ filter, onFilter }: Filtering) {
 
 /** The picked filters, each a click from gone, and what is left of the board. */
 function FilterChips({ filter, onFilter, shown }: Filtering & { shown: number }) {
-  const chips = Board.FACETS.flatMap((facet) => filter[facet].map((value) => ({ facet, value })));
+  const nameOf = useNameOf();
+  const chips = Board.FACETS.flatMap((facet) =>
+    filter[facet].map((value) => ({
+      facet,
+      value,
+      label: facet === 'user' ? nameOf(value) : value,
+    })),
+  );
   if (!chips.length) return null;
   return (
     <div className="flex flex-wrap items-center gap-1.5 px-3.5 pb-3">
-      {chips.map(({ facet, value }) => (
+      {chips.map(({ facet, value, label }) => (
         <button
           key={`${facet}:${value}`}
           type="button"
           className="chip animate-pop group"
-          aria-label={`Remove the ${FACET_LABEL[facet]} filter ${value}`}
+          aria-label={`Remove the ${FACET_LABEL[facet]} filter ${label}`}
+          title={label === value ? undefined : value}
           onClick={() => onFilter((f) => Board.toggleFacet(f, facet, value))}
         >
           <span className="opacity-60">{FACET_LABEL[facet]}</span>
-          {value}
+          {label}
           <Icon name="close" size={10} className="opacity-50 group-hover:opacity-100" />
         </button>
       ))}
@@ -254,26 +262,6 @@ function Progress({ counts }: { counts: Record<Board.ColumnId, number> }) {
       ))}
     </div>
   );
-}
-
-/** Closes what `box` holds on a press outside it or on Escape, while it is open. */
-function useDismiss(open: boolean, close: () => void) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (e.target instanceof Node && !box.current?.contains(e.target)) close();
-    };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
-    document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open, close]);
-
-  return box;
 }
 
 /** One Filter button, also on F: creator, tag, priority, risk and closed tickets in a popover. */
@@ -347,13 +335,7 @@ const isPriority = (value: string): value is Priority => PRIORITIES.some((p) => 
 function FacetValue({ facet, value }: { facet: Board.Facet; value: string }): ReactNode {
   if (facet === 'tag') return <Tag name={value} />;
   if (facet === 'priority' && isPriority(value)) return <PriorityTag prio={value} />;
-  if (facet === 'user')
-    return (
-      <>
-        <Avatar name={value} size={18} />
-        {value}
-      </>
-    );
+  if (facet === 'user') return <Who email={value} size={18} />;
 
   return value;
 }

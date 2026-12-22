@@ -1,10 +1,15 @@
 import { Navigate, createBrowserRouter } from 'react-router';
 import { AppShell, PageError, RouteError } from './components/AppShell';
+import { SessionGate } from './components/SessionGate';
 
 // Each page is its own chunk.
 export const router = createBrowserRouter([
   {
-    element: <AppShell />,
+    element: (
+      <SessionGate>
+        <AppShell />
+      </SessionGate>
+    ),
     errorElement: <RouteError />,
     hydrateFallbackElement: <></>,
     children: [
@@ -20,6 +25,7 @@ export const router = createBrowserRouter([
           { path: 'designs', element: <Navigate to="/artifacts?type=design" replace /> },
           { path: 'artifacts', lazy: () => import('./pages/ArtifactsPage') },
           { path: 'agents', lazy: () => import('./pages/AgentsPage') },
+          { path: 'people', lazy: () => import('./pages/PeoplePage') },
           { path: 'settings', lazy: () => import('./pages/SettingsPage') },
           { path: '*', element: <RouteError /> },
         ],

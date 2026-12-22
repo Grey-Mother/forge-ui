@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { useTickets } from '../api/queries';
+import { useNameOf, useTickets } from '../api/queries';
 import type { Station, TicketStatus } from '../api/types';
 import { STATIONS, TICKET_STATUSES } from '../api/types';
 import {
-  Avatar,
   Empty,
   Icon,
   PageHeader,
@@ -13,12 +12,14 @@ import {
   StatusBadge,
   Tag,
 } from '../components/ui';
+import { Who } from '../components/Who';
 import { countBy, matchesFilter } from '../lib/board';
 import { ago } from '../lib/format';
 import { STATION_LABEL, STATUS_LABEL } from '../lib/pipeline';
 
 export function Component() {
   const tickets = useTickets();
+  const nameOf = useNameOf();
   const [q, setQ] = useState('');
   const [status, setStatus] = useState<TicketStatus | ''>('');
   const [station, setStation] = useState<Station | ''>('');
@@ -28,7 +29,7 @@ export function Component() {
     (t) =>
       (!status || t.status === status) &&
       (!station || t.station === station) &&
-      matchesFilter(t, { q, tag: tag ? [tag] : [], user: user ? [user] : [] }),
+      matchesFilter(t, { q, tag: tag ? [tag] : [], user: user ? [user] : [] }, nameOf),
   );
 
   return (
@@ -95,8 +96,10 @@ export function Component() {
             className="field h-9 py-0"
           >
             <option value="">Anyone</option>
-            {countBy(tickets, (t) => [t.user_id]).map(([name]) => (
-              <option key={name}>{name}</option>
+            {countBy(tickets, (t) => [t.user_id]).map(([email]) => (
+              <option key={email} value={email}>
+                {nameOf(email)}
+              </option>
             ))}
           </select>
         </div>
@@ -135,9 +138,8 @@ export function Component() {
                       </span>
                     </td>
                     <td className="td">
-                      <span className="text-muted flex items-center gap-1.5 text-caption">
-                        <Avatar name={t.user_id} size={20} />
-                        {t.user_id}
+                      <span className="text-muted text-caption">
+                        <Who email={t.user_id} />
                       </span>
                     </td>
                     <td className="td text-caption">{STATION_LABEL[t.station]}</td>

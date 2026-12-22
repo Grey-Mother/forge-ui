@@ -276,8 +276,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Start forge and the UI container
-        # By digest, not tag: always this run's image
-        run: pnpm devstack --app-image "${{ needs.build-merge.outputs.ref }}"
+        # A change to both repos has the same branch name in both, and is tested as a pair. Everything
+        # else, main included, runs against forge's latest release.
+        # The image by digest, not tag: always this run's image
+        env:
+          BRANCH: ${{ github.ref_name }}
+          UI_REF: ${{ needs.build-merge.outputs.ref }}
+        run: |
+          if [ "$BRANCH" != main ] && [ -n "$(git ls-remote https://github.com/Grey-Mother/forge.git "refs/heads/$BRANCH")" ]; then
+            export FORGE_BRANCH="$BRANCH"
+            echo "::notice::Tested against forge's unreleased branch $BRANCH. Release forge before you merge this."
+          fi
+          pnpm devstack --app-image "$UI_REF"
       - run: pnpm integration-tests
       - name: Container logs
         if: failure()

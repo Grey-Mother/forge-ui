@@ -1,6 +1,5 @@
 // The Forge API client: every request the UI makes goes through `request`.
 // The browser calls /api on its own origin; Vite (dev) or nginx (container) proxies it to forge.
-import { getPref, toUserId } from '../lib/prefs';
 import type * as Types from './types';
 
 export const API_BASE = '/api';
@@ -12,7 +11,7 @@ const GITHUB_WRITE_TIMEOUT_MS: number = 120_000;
 const MS_PER_SECOND: number = 1000;
 const UNREACHABLE = 'Forge is not reachable. Is it running?';
 const UNREADABLE: string = "Forge's answer could not be read.";
-const MAYBE_CHANGED: string = 'The board will show whether the change went through.';
+const MAYBE_CHANGED: string = 'It may have gone through. Check before you try again.';
 
 const isTimeout = (failure: unknown): boolean =>
   failure instanceof DOMException && failure.name === 'TimeoutError';
@@ -69,7 +68,7 @@ interface Wait {
   isWrite: boolean;
 }
 
-/** What forge's silence means: nothing for a read; for a write, the board will tell. */
+/** What forge's silence means: nothing for a read; a write may still have gone through. */
 function timedOut({ ms, isWrite }: Wait): TimedOutError {
   const waited: string = `Forge did not answer in ${ms / MS_PER_SECOND} seconds.`;
   const message: string = isWrite ? `${waited} ${MAYBE_CHANGED}` : waited;
@@ -146,24 +145,15 @@ async function bodyOf<T>(response: Response, wait: Wait): Promise<T> {
 interface SendInit extends RequestInit {
   /** How long forge has to answer, body included. */
   timeoutMs?: number;
-  /** A write forge takes from someone who has not said who they are. */
-  allowAnonymous?: boolean;
 }
 
 async function send<T>(
   path: string,
-  { timeoutMs = REQUEST_TIMEOUT_MS, allowAnonymous = false, ...init }: SendInit = {},
+  { timeoutMs = REQUEST_TIMEOUT_MS, ...init }: SendInit = {},
 ): Promise<{ status: number; body: T }> {
-  const user: string = toUserId(getPref('me'));
-  // Every ticket request needs both headers. Reads and a new ticket work before you say who you are; other
-  // writes do not.
-  if (!user && init.method && !allowAnonymous)
-    throw new ApiError(0, 'Say who you are in Settings first.');
-
   const wait: Wait = { ms: timeoutMs, isWrite: !!init.method };
   const headers: Record<string, string> = {
     'X-Request-Id': crypto.randomUUID(),
-    'X-User-Id': user || 'anonymous',
     ...(init.body ? { 'Content-Type': 'application/json' } : {}),
   };
 
@@ -177,20 +167,25 @@ async function send<T>(
 
 const request = async <T>(path: string, init?: SendInit) => (await send<T>(path, init)).body;
 
-/** Every page of a list, 50 at a time. `path` ends where the page's own parameters go. */
-async function readAll<T>(path: string): Promise<T[]> {
+/** The pages of a list in forge, one after the other, as one list. */
+async function listAll<T>(path: string, query: Record<string, string> = {}): Promise<T[]> {
   const all: T[] = [];
   for (let page = 1; ; page++) {
-    const { data, metadata } = await request<Types.Page<T>>(
-      `${path}&limit=${PAGE_SIZE}&page=${page}`,
-    );
+    const params: URLSearchParams = new URLSearchParams({
+      ...query,
+      limit: String(PAGE_SIZE),
+      page: String(page),
+    });
+
+    const { data, metadata } = await request<Types.Page<T>>(`${path}?${params}`);
     all.push(...data);
     if (!data.length || all.length >= metadata.total) return all;
   }
 }
 
-/** Every ticket in the board's shared order, lowest rank first, without the runs. */
-export const listTickets = () => readAll<Types.TicketSummary>('/v1/tickets?sort=rank');
+/** Every ticket in the board's shared order, lowest rank first. Pages of 50, without the runs. */
+export const listTickets = (): Promise<Types.TicketSummary[]> =>
+  listAll<Types.TicketSummary>('/v1/tickets', { sort: 'rank' });
 
 export const getTicket = (id: string) =>
   request<Types.Ticket>(`/v1/tickets/${encodeURIComponent(id)}`);
@@ -206,7 +201,6 @@ export const createTicket = (ticket: Types.CreateTicket) =>
   request<Types.Ticket>('/v1/tickets', {
     method: 'POST',
     body: JSON.stringify(ticket),
-    allowAnonymous: true,
   });
 
 /** Edits, reorders, starts or cancels a ticket. Forge answers with the whole ticket. */
@@ -239,10 +233,64 @@ export const getHealth = () => request<Types.Health>('/health');
 
 export const getPipeline = () => request<Types.Pipeline>('/v1/pipeline');
 
+// ---- people ----
+
+/** Where the browser goes to sign in. Forge sends it to the provider, and then back to this app. */
+export const SIGN_IN_URL: string = `${API_BASE}/v1/auth/login`;
+
+const BAD_REQUEST: number = 400;
+const UNAUTHORIZED: number = 401;
+const FORBIDDEN: number = 403;
+const CONFLICT: number = 409;
+
+/** Forge does not know who is asking: nobody signed in, or the session is over. */
+export const isSignedOut = (error: unknown): boolean =>
+  error instanceof ApiError && error.status === UNAUTHORIZED;
+
+/** The person may not do that, so what this app knows of their role may be old. */
+export const isForbidden = (error: unknown): boolean =>
+  error instanceof ApiError && error.status === FORBIDDEN;
+
+/** Forge's contract does not take what was sent. */
+export const isInvalidRequest = (error: unknown): boolean =>
+  error instanceof ApiError && error.status === BAD_REQUEST;
+
+/** What forge has does not allow it: an email that is taken, or an admin it is deployed with. */
+export const isConflict = (error: unknown): boolean =>
+  error instanceof ApiError && error.status === CONFLICT;
+
+/** A write whose answer never came: forge may have done it. */
+export const mayHaveChanged = (error: unknown): boolean =>
+  error instanceof ApiError && error.message.includes(MAYBE_CHANGED);
+
+/** Who is signed in. Fails with a 401 when nobody is. */
+export const getMe = (): Promise<Types.Me> => request<Types.Me>('/v1/users/me');
+
+/** Changes what the signed-in person is called. */
+export const updateMe = (body: Types.UpdateMe) =>
+  request<Types.Me>('/v1/users/me', { method: 'PATCH', body: JSON.stringify(body) });
+
+export const signOut = (): Promise<void> => request<void>('/v1/auth/session', { method: 'DELETE' });
+
+/** Everyone with a place here, removed people included, by email. */
+export const listUsers = (): Promise<Types.User[]> => listAll<Types.User>('/v1/users');
+
+/** Lets a person sign in with that email. Forge sends nothing: telling them is up to you. */
+export const inviteUser = (invite: Types.InviteUser) =>
+  request<Types.User>('/v1/users', { method: 'POST', body: JSON.stringify(invite) });
+
+/** Changes a person's role, or removes or restores them. A removed person is signed out at once. */
+export const updateUser = (id: string, body: Types.UpdateUser) =>
+  request<Types.User>(`/v1/users/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  });
+
 // ---- artifacts ----
 
 /** Every artifact, newest first. All of them, since forge has no text search: the page has its own. */
-export const listArtifacts = () => readAll<Types.ArtifactSummary>('/v1/artifacts?sort=-created');
+export const listArtifacts = () =>
+  listAll<Types.ArtifactSummary>('/v1/artifacts', { sort: '-created' });
 
 /** The ids of an artifact's tickets, by the artifact's id. */
 export type ArtifactTickets = Record<string, string[]>;

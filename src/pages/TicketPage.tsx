@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
-import type { Ticket } from '../api/types';
+import { useCan, useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
+import type { OpenGate, Ticket } from '../api/types';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
 import { Dialog } from '../components/Dialog';
 import { EditTicketDialog } from '../components/EditTicketDialog';
@@ -9,8 +9,17 @@ import { GateDialog, NeedsPerson } from '../components/GateDialog';
 import { FoldedMarkdown, Markdown } from '../components/Markdown';
 import { PipelineFlow, type Picked } from '../components/PipelineFlow';
 import { ArtifactList, PullList } from '../components/RunDetail';
-import { Avatar, PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
-import { columnName, isSettled, mergeErrorOf, mergesOnMove, moveOf, type Move } from '../lib/board';
+import { PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
+import { Who } from '../components/Who';
+import {
+  columnName,
+  isSettled,
+  mergeErrorOf,
+  mergesOnMove,
+  moveOf,
+  withoutGate,
+  type Move,
+} from '../lib/board';
 import { ago, cx, dateTime } from '../lib/format';
 import { toast } from '../lib/toast';
 
@@ -261,23 +270,36 @@ function useTicketMenu(ticket: Ticket) {
 function Actions({ ticket }: { ticket: Ticket }) {
   const { menu, dialog, busy, close, pick, onMove, onMerge } = useTicketMenu(ticket);
   const [armed, setArmed] = useState(false);
-  const move: Move | undefined = moveOf(ticket);
+  const canWrite: boolean = useCan('tickets:write');
+  const canDelete: boolean = useCan('tickets:delete');
+  const canDecide: boolean = useCan('gates:decide');
+  const move: Move | undefined = moveOf(canDecide ? ticket : withoutGate(ticket));
   return (
     <>
-      <details ref={menu} className="relative ml-auto" onToggle={() => setArmed(false)}>
-        <summary
-          aria-label="Ticket actions"
-          className="btn btn-sm cursor-pointer list-none px-2.5 [&::-webkit-details-marker]:hidden"
-        >
-          <span aria-hidden="true" className="tracking-widest">
-            •••
-          </span>
-        </summary>
-        <div className="bg-panel absolute right-0 z-10 mt-1.5 grid min-w-44 rounded-xl p-[5px] [box-shadow:var(--shadow-card),var(--shadow-lift-lg)]">
-          <TicketMenuItems ticket={ticket} move={move} busy={busy} onPick={pick} onMove={onMove} />
-          <DeleteItem ticket={ticket} armed={armed} onArm={() => setArmed(true)} />
-        </div>
-      </details>
+      {(canWrite || canDelete) && (
+        <details ref={menu} className="relative ml-auto" onToggle={() => setArmed(false)}>
+          <summary
+            aria-label="Ticket actions"
+            className="btn btn-sm cursor-pointer list-none px-2.5 [&::-webkit-details-marker]:hidden"
+          >
+            <span aria-hidden="true" className="tracking-widest">
+              •••
+            </span>
+          </summary>
+          <div className="bg-panel absolute right-0 z-10 mt-1.5 grid min-w-44 rounded-xl p-[5px] [box-shadow:var(--shadow-card),var(--shadow-lift-lg)]">
+            {canWrite && (
+              <TicketMenuItems
+                ticket={ticket}
+                move={move}
+                busy={busy}
+                onPick={pick}
+                onMove={onMove}
+              />
+            )}
+            {canDelete && <DeleteItem ticket={ticket} armed={armed} onArm={() => setArmed(true)} />}
+          </div>
+        </details>
+      )}
       {isEdit(dialog) && <EditTicketDialog ticket={ticket} onClose={close} />}
       {isCancel(dialog) && <CancelDialog ticket={ticket} onClose={close} />}
       {isMerge(dialog) && (
@@ -357,9 +379,73 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** Under the pipeline: what the open gate waits for, and the button for someone who can decide. */
+function GateFooter({
+  gate,
+  mergeError,
+  canDecide,
+  onDecide,
+}: {
+  gate: OpenGate;
+  mergeError?: string;
+  canDecide: boolean;
+  onDecide: () => void;
+}) {
+  const isPlan: boolean = gate.kind === 'plan_approval';
+  const waiting: string = `${isPlan ? 'The plan' : 'The code'} is waiting for ${canDecide ? 'your' : 'an approver’s'} ${isPlan ? 'approval' : 'review'}.`;
+  const failed: string = `The merge failed: ${mergeError}. Fix it on GitHub, then ${canDecide ? 'approve' : 'an approver approves'} again.`;
+  return (
+    <div className="border-line bg-human/5 flex flex-wrap items-center gap-3 border-t px-5 py-2.5">
+      <p className="text-body mr-auto min-w-0 [overflow-wrap:anywhere]">
+        {mergeError && !isPlan ? failed : waiting}
+      </p>
+      {canDecide && (
+        <button type="button" className="btn btn-pri" onClick={onDecide}>
+          Decide
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Where the ticket is: its status, or the open gate for someone who can decide it. */
+function State({ ticket, onDecide }: { ticket: Ticket; onDecide?: () => void }) {
+  return ticket.gate && onDecide ? (
+    <span className="bg-human/8 rounded-full px-2.5 py-1">
+      <NeedsPerson kind={ticket.gate.kind} onDecide={onDecide} />
+    </span>
+  ) : (
+    <span className="bg-panel2 rounded-full px-2.5 py-1">
+      <StatusBadge status={ticket.status} />
+    </span>
+  );
+}
+
+/** The rest of what forge has on the ticket, folded away. */
+function Details({ ticket }: { ticket: Ticket }) {
+  return (
+    <details className="panel">
+      <summary className={SUMMARY}>details</summary>
+      <dl className="border-line grid gap-2 border-t px-4 py-3">
+        <Fact label="type">{ticket.type}</Fact>
+        <Fact label="origin">{ticket.origin}</Fact>
+        {ticket.risk?.reason && <Fact label="risk">{ticket.risk.reason}</Fact>}
+        <Fact label="created">{dateTime(ticket.created)}</Fact>
+        <Fact label="changed">{dateTime(ticket.modified)}</Fact>
+        <Fact label="auto approve">{ticket.auto_approve ? 'yes' : 'no'}</Fact>
+        <Fact label="config">{ticket.pipeline.config.slice(0, 12)}</Fact>
+        <Fact label="id">{ticket.id}</Fact>
+        <Fact label="pipeline">{ticket.pipeline.id}</Fact>
+      </dl>
+    </details>
+  );
+}
+
 export function Component() {
   const { id = '' } = useParams();
   const ticket = useTicket(id);
+  const { gate } = ticket;
+  const canDecide: boolean = useCan('gates:decide');
   // Follows the ticket as forge moves it, until a run or a station is picked here or in a link.
   const [params, setParams] = useSearchParams();
   const picked: Picked = {
@@ -384,19 +470,10 @@ export function Component() {
         </nav>
         <h1 className="text-display font-bold text-balance">{ticket.title}</h1>
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
-          {ticket.gate ? (
-            <span className="bg-human/8 rounded-full px-2.5 py-1">
-              <NeedsPerson kind={ticket.gate.kind} onDecide={decide} />
-            </span>
-          ) : (
-            <span className="bg-panel2 rounded-full px-2.5 py-1">
-              <StatusBadge status={ticket.status} />
-            </span>
-          )}
+          <State ticket={ticket} onDecide={canDecide ? decide : undefined} />
           <span className="text-muted flex items-center gap-1.5 text-caption">
             created by
-            <Avatar name={ticket.user_id} size={18} />
-            {ticket.user_id}
+            <Who email={ticket.user_id} size={18} />
           </span>
           <PriorityTag prio={ticket.priority} />
           {ticket.risk && <RiskBadge risk={ticket.risk} />}
@@ -415,19 +492,13 @@ export function Component() {
         picked={picked}
         onPick={pick}
         footer={
-          ticket.gate && (
-            <div className="border-line bg-human/5 flex flex-wrap items-center gap-3 border-t px-5 py-2.5">
-              <p className="text-body mr-auto min-w-0 [overflow-wrap:anywhere]">
-                {ticket.gate.kind === 'plan_approval'
-                  ? 'The plan is waiting for your approval.'
-                  : mergeError
-                    ? `The merge failed: ${mergeError}. Fix it on GitHub, then approve again.`
-                    : 'The code is waiting for your review.'}
-              </p>
-              <button type="button" className="btn btn-pri" onClick={decide}>
-                Decide
-              </button>
-            </div>
+          gate && (
+            <GateFooter
+              gate={gate}
+              mergeError={mergeError}
+              canDecide={canDecide}
+              onDecide={decide}
+            />
           )
         }
       />
@@ -456,20 +527,7 @@ export function Component() {
 
           <Repositories ticket={ticket} />
 
-          <details className="panel">
-            <summary className={SUMMARY}>details</summary>
-            <dl className="border-line grid gap-2 border-t px-4 py-3">
-              <Fact label="type">{ticket.type}</Fact>
-              <Fact label="origin">{ticket.origin}</Fact>
-              {ticket.risk?.reason && <Fact label="risk">{ticket.risk.reason}</Fact>}
-              <Fact label="created">{dateTime(ticket.created)}</Fact>
-              <Fact label="changed">{dateTime(ticket.modified)}</Fact>
-              <Fact label="auto approve">{ticket.auto_approve ? 'yes' : 'no'}</Fact>
-              <Fact label="config">{ticket.pipeline.config.slice(0, 12)}</Fact>
-              <Fact label="id">{ticket.id}</Fact>
-              <Fact label="pipeline">{ticket.pipeline.id}</Fact>
-            </dl>
-          </details>
+          <Details ticket={ticket} />
 
           <details className="border-line rounded-xl border border-dashed">
             <summary className={SUMMARY}>coming with forge</summary>

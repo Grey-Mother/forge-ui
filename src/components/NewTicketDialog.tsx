@@ -1,6 +1,6 @@
-import type { FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
-import { useCreateTicket } from '../api/queries';
+import { useCan, useCreateTicket } from '../api/queries';
 import type { CreateTicket, Priority, RiskLevel, Ticket, TicketType } from '../api/types';
 import { PRIORITIES, RISK_LEVELS, TICKET_TYPES } from '../api/types';
 import { nudge } from '../lib/nudge';
@@ -16,6 +16,8 @@ const isPriority = (value?: string): value is Priority => PRIORITIES.some((p) =>
 const isRiskLevel = (value?: string): value is RiskLevel => RISK_LEVELS.some((r) => r === value);
 const TITLE_MAX: number = 300;
 const TAG_MAX: number = 100;
+/** In forge's own pipeline this level has no gates: it merges with nobody's approval. */
+const isUngated = (level: RiskLevel): boolean => level === 'R0';
 const isTagTooLong = (tag: string): boolean => tag.length > TAG_MAX;
 
 const lines = (s: string) =>
@@ -136,7 +138,7 @@ function TextFields({ defaults, problems }: { defaults: Defaults; problems: Prob
             defaultValue={defaults?.title}
             maxLength={TITLE_MAX}
             required
-            autoFocus
+            data-autofocus
             autoComplete="off"
             className="field w-full"
           />
@@ -179,6 +181,13 @@ function TextFields({ defaults, problems }: { defaults: Defaults; problems: Prob
   );
 }
 
+function reasonNote(isLocked: boolean, editing: boolean): string {
+  if (isLocked) return 'approvers only';
+  const note: string = editing ? 'needed to lower it' : 'optional';
+
+  return note;
+}
+
 /** The ticket's choices: type, priority, and risk with its reason. */
 function ChoiceFields({
   defaults,
@@ -189,6 +198,12 @@ function ChoiceFields({
   problems: Problems;
   editing: boolean;
 }) {
+  const canUngate: boolean = useCan('risks:ungate');
+  // NOTE: a ticket that has it already can keep it.
+  const isLocked = (r: RiskLevel): boolean => isUngated(r) && !canUngate && defaults?.risk !== r;
+  const [risk, setRisk] = useState<string>(defaults?.risk ?? '');
+  // NOTE: the reason says why nobody has to approve the ticket, so forge takes it only from an approver.
+  const isReasonLocked: boolean = isRiskLevel(risk) && isUngated(risk) && !canUngate;
   return (
     <>
       <div className="grid gap-3.5 sm:grid-cols-3">
@@ -214,10 +229,17 @@ function ChoiceFields({
         </Field>
         <Field name="risk" label="Risk" problems={problems}>
           {(props) => (
-            <select {...props} defaultValue={defaults?.risk ?? ''} className="field w-full">
+            <select
+              {...props}
+              value={risk}
+              onChange={(e) => setRisk(e.target.value)}
+              className="field w-full"
+            >
               {!defaults?.risk && <option value="">not set</option>}
               {RISK_LEVELS.map((r) => (
-                <option key={r}>{r}</option>
+                <option key={r} value={r} disabled={isLocked(r)}>
+                  {isLocked(r) ? `${r} (approvers only)` : r}
+                </option>
               ))}
             </select>
           )}
@@ -225,13 +247,17 @@ function ChoiceFields({
       </div>
       <Field
         name="reason"
-        label={
-          editing ? 'Why this risk level (needed to lower it)' : 'Why this risk level (optional)'
-        }
+        label={`Why this risk level (${reasonNote(isReasonLocked, editing)})`}
         problems={problems}
       >
         {(props) => (
-          <input {...props} maxLength={REASON_MAX} autoComplete="off" className="field w-full" />
+          <input
+            {...props}
+            maxLength={REASON_MAX}
+            autoComplete="off"
+            disabled={isReasonLocked}
+            className="field w-full disabled:cursor-not-allowed disabled:opacity-60"
+          />
         )}
       </Field>
     </>
