@@ -391,7 +391,7 @@ function Thread({
 
 /**
  * Dev server only (C): click anything, say what should change, and Claude Code changes it. The
- * comment goes to the dev server (`comments` in vite.config.ts), which starts Claude for it.
+ * comment goes to the dev server (scripts/comments-plugin.mjs), which starts Claude for it.
  */
 export function CommentMode() {
   const [on, setOn] = useState(false);
