@@ -42,6 +42,7 @@ interface Done {
 }
 
 const FRAME_GAP = 5;
+const PIN_SIZE = 28;
 
 /** Claude's answer comes back over Vite's own socket. Taken here, not in the component: a hot update
  * of this file drops its listeners, and only running the file again puts them back. */
@@ -63,12 +64,12 @@ const targetOf = (e: Event): Element | null =>
 const clamp = (value: number, low: number, high: number): number =>
   Math.min(Math.max(value, low), Math.max(low, high));
 
-/** Where an element's pin sits: its top right corner, kept on screen. */
+/** Where the tip of an element's pin points: its top right corner, with the pin kept on screen. */
 function cornerOf(el: Element): Point {
   const rect = el.getBoundingClientRect();
   return {
-    x: clamp(rect.right, 14, innerWidth - 14),
-    y: clamp(rect.top, 14, innerHeight - 14),
+    x: clamp(rect.right - 6, 6, innerWidth - PIN_SIZE - 6),
+    y: clamp(rect.top + 6, PIN_SIZE + 6, innerHeight - 6),
   };
 }
 
@@ -190,11 +191,21 @@ function ClaudeAvatar({ size }: { size: number }) {
   );
 }
 
+/** The first letters of your first and last name, as Settings has it. */
+function Initials() {
+  const words: string[] = (usePref('me') || 'You').trim().split(/\s+/);
+  return (
+    <>
+      {words[0]?.[0]}
+      {words.length > 1 && words.at(-1)?.[0]}
+    </>
+  );
+}
+
 /** Who wrote a message, and when. */
 function Byline({ message }: { message: Message }) {
   const me: string = usePref('me') || 'You';
   const mine: boolean = message.from === 'you';
-  const words: string[] = me.trim().split(/\s+/);
   return (
     <div className="flex min-w-0 items-center gap-2">
       {mine ? (
@@ -202,8 +213,7 @@ function Byline({ message }: { message: Message }) {
           aria-hidden
           className="comment-me grid size-6 shrink-0 place-items-center rounded-full text-[10px] font-medium text-white uppercase"
         >
-          {words[0]?.[0]}
-          {words.length > 1 && words.at(-1)?.[0]}
+          <Initials />
         </span>
       ) : (
         <ClaudeAvatar size={24} />
@@ -233,6 +243,9 @@ function Thread({
   const last: Message | undefined = pin.messages.at(-1);
   const working: boolean = last?.from === 'you';
   const count: number = pin.messages.length;
+  /** How many messages there were when you last looked. */
+  const [read, setRead] = useState(count);
+  if (open && read !== count) setRead(count);
 
   const stay = () => clearTimeout(leaving.current);
   // A moment's grace, to cross from the pin to its card. Not while you write in it.
@@ -284,28 +297,30 @@ function Thread({
           flushSync(() => setOpen(true));
           root.current?.querySelector('textarea')?.focus();
         }}
-        style={{ left: pin.x, top: pin.y }}
-        className="fixed z-[65] grid size-6 -translate-1/2 place-items-center"
+        style={{ left: pin.x, top: pin.y - PIN_SIZE, width: PIN_SIZE, height: PIN_SIZE }}
+        className="comment-pin animate-pop fixed z-[65] grid place-items-center text-caption font-medium text-white uppercase"
       >
-        {working ? (
-          <span className="comment-blob" />
-        ) : (
-          <span className="animate-pop">
-            {last?.failed ? (
-              <span className="bg-bad grid size-5.5 place-items-center rounded-full text-caption font-bold text-white">
-                !
-              </span>
-            ) : (
-              <ClaudeAvatar size={22} />
+        <Initials />
+        {/* Claude's dot: it pulses while Claude works, and stays until you have read the answer. */}
+        {(working || read < count) && (
+          <span
+            aria-hidden
+            className={cx(
+              'comment-dot',
+              working && 'animate-breathe',
+              last?.failed ? 'bg-bad' : 'bg-claude',
             )}
-          </span>
+          />
         )}
       </button>
       <div
         role="dialog"
         aria-label="Comment thread"
         hidden={!open}
-        style={{ ...cardAt(pin), width: CARD_WIDTH }}
+        style={{
+          ...cardAt({ x: pin.x + PIN_SIZE / 2, y: pin.y - PIN_SIZE / 2 }),
+          width: CARD_WIDTH,
+        }}
         className="comment-card text-subtitle fixed z-[70] flex flex-col rounded-[18px]"
       >
         <div className="flex shrink-0 items-center justify-between gap-2 pt-3 pr-2.5 pb-1.5 pl-4">

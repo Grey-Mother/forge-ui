@@ -1127,8 +1127,8 @@ dialog.orbit-sheet::backdrop {
   background: var(--orbit-lead);
 }
 
-/* Comment mode (C on the dev server): the picked element's frame, the composer's card, Claude's
-   blob while it works. The blob moves as an agent on the Agents page does. */
+/* Comment mode (C on the dev server): the picked element's frame, the composer's card, its
+   pin, and the pill's blob, which moves as an agent on the Agents page does. */
 [data-commenting] * {
   cursor: crosshair !important;
 }
@@ -1172,8 +1172,25 @@ dialog.orbit-sheet::backdrop {
   color: #7eaaf0;
 }
 .comment-me,
-.comment-send {
+.comment-send,
+.comment-pin {
   background: var(--comment);
+}
+/* A drop, its tip at the bottom left on what it is about. */
+.comment-pin {
+  border-radius: 50% 50% 50% 0;
+  box-shadow:
+    0 0 0 1.5px white,
+    0 3px 10px 1px rgb(0 0 0 / 0.25);
+}
+.comment-dot {
+  position: absolute;
+  top: -2px;
+  right: -1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px white;
 }
 .comment-pill {
   background: color-mix(in srgb, var(--color-panel) 92%, transparent);
