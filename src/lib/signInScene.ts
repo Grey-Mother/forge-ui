@@ -63,6 +63,8 @@ export const STATIONS: Four<Point> = [
 /** Seconds at each station, and the part of them that is work; the rest is the way to the next. */
 export const BEAT: number = 4.8;
 export const WORK: number = 0.63;
+/** Seconds an agent takes to follow its own work. */
+export const WORK_PACE: number = 0.13;
 
 /** The card's way: three smooth curves between the stations, then straight up. */
 export const ROADS: Four<Curve> = [
@@ -325,6 +327,8 @@ function swatAt(w: number, t: number): Swat {
   return { up, swing: 82 * up + held + bounce + peek, jolt };
 }
 
+/** How much the reviewer's glass enlarges, when it is not on the bug. */
+const GLASS_ZOOM: number = 1.75;
 type Glass = Pick<Review, 'at' | 'zoom' | 'pace'>;
 
 /** The glass along a line without a bug: there, and once back and forth. */
@@ -334,8 +338,8 @@ function readLine(u: number, from: Point, to: Point): Glass {
 
   return {
     at: [mix(from[0], to[0], k) - scan * 40, mix(from[1], to[1], k)],
-    zoom: 1.75,
-    pace: 0.13,
+    zoom: GLASS_ZOOM,
+    pace: WORK_PACE,
   };
 }
 
@@ -352,8 +356,8 @@ function hunt(u: number, from: Point, to: Point, bug: Point, { up, jolt }: Swat)
       mix(mix(from[0], bug[0], a), to[0], b) + start * 8 + up * 5 - jolt * 2,
       mix(mix(from[1], bug[1], a), to[1], b) - start * 4 + 2 * span(u, 0.5, 0.7) + jolt * 7,
     ],
-    zoom: 1.75 + 0.45 * ease(span(u, 0.28, 0.38)) * (1 - ease(span(u, 0.8, 0.9))),
-    pace: chasing ? chase : 0.13,
+    zoom: GLASS_ZOOM + 0.45 * ease(span(u, 0.28, 0.38)) * (1 - ease(span(u, 0.8, 0.9))),
+    pace: chasing ? chase : WORK_PACE,
   };
 }
 

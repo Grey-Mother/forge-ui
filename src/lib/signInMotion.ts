@@ -12,6 +12,7 @@ import {
   SHIP,
   STATIONS,
   WORK,
+  WORK_PACE,
   clamp,
   cosine,
   ease,
@@ -732,7 +733,7 @@ export class SignInMotion {
   /** Seconds an agent takes to get where it is going. */
   private paceOf(station: Quarter, f: Frame, part: Part): number {
     if (station === SHIP) return this.shipperPace(f, part);
-    if (part.mine && f.work < 1) return station === REVIEW ? f.review.pace : 0.13;
+    if (part.mine && f.work < 1) return station === REVIEW ? f.review.pace : WORK_PACE;
 
     return part.aside ? 0.34 : 0.75;
   }
@@ -741,7 +742,7 @@ export class SignInMotion {
     const onButton: boolean = mine && x > 0.42 && x < 0.57;
     if (onButton) return 0.05;
     const busy: boolean = mine ? work < 1 || x > 0.28 : wrapping;
-    if (busy) return 0.13;
+    if (busy) return WORK_PACE;
 
     return aside ? 0.34 : 1.1;
   }
