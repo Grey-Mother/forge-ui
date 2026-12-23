@@ -31,7 +31,7 @@ Needs Node 26 (`.nvmrc`), pnpm 11 and Docker.
 
 ```sh
 pnpm install
-pnpm import:board   # optional: fills forge with tickets to look at
+pnpm import:board   # optional: fills forge with tickets; until a forge after 1.5.0 is out, start it with FORGE_BRANCH=main pnpm devstack
 pnpm dev            # http://localhost:5173
 ```
 
@@ -89,7 +89,7 @@ All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new U
 
 ## Importing a board
 
-`pnpm import:board` writes tickets, runs and gates straight into forge's Postgres through `docker exec`, in one transaction. It is for a local forge only, newer than 1.2.0 (it writes the board order, `rank`), and forge must be running with sign-in off (`AUTH_DISABLED=true`, as the devstack's does): each ticket gets a copy of forge's pipeline (`GET /v1/pipeline`), as a ticket made in forge does.
+`pnpm import:board` writes tickets, runs and gates straight into forge's Postgres through `docker exec`, in one transaction. It is for a local forge only, newer than 1.5.0 (it writes the single `runs` table, forge's migration `0009_single_runs_table`), and forge must be running with sign-in off (`AUTH_DISABLED=true`, as the devstack's does): each ticket gets a copy of forge's pipeline (`GET /v1/pipeline`), as a ticket made in forge does.
 
 - It reads `src/seed/board.local.json` (an export of a Grey Mother board, **gitignored**) or, when that is missing, the invented `src/seed/demo.json`.
 - The board's designs become artifacts of type `design`, whose content is their link. A design forge already has is left as it is.
@@ -110,7 +110,7 @@ The UI names these where they would appear, and shows no stand-in data.
 | A "needs you" list          | A list of open gates (a gate is approved by moving its ticket)        |
 | Who decided a gate, and why | `gates` on a single ticket; the flow shows them once forge sends them |
 | Plan comments               | A `plan_comments` table and endpoints                                 |
-| Station tracks on the board | `stations` in the list (it comes only with a single ticket)           |
+| Station tracks on the board | `runs` in the list (it comes only with a single ticket)               |
 
 ## Devstack
 

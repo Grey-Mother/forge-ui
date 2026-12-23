@@ -2,7 +2,7 @@ import type {
   GateKind,
   RunStatus,
   Station,
-  StationRecord,
+  RunSummary,
   TicketStatus,
   TicketSummary,
 } from '../api/types';
@@ -29,23 +29,23 @@ const FROM_STATUS: Record<TicketStatus, StepState> = {
 };
 
 /**
- * How each of the five stations looks for a ticket. With the ticket's runs (`stations`, from
+ * How each of the five stations looks for a ticket. With the ticket's runs (`runs`, from
  * GET /v1/tickets/{id}) each station shows its latest run; without them, a best reading of the
  * ticket's station and status.
  */
 export function stationSteps(
-  t: Pick<TicketSummary, 'station' | 'status'> & { stations?: StationRecord[] },
+  t: Pick<TicketSummary, 'station' | 'status'> & { runs?: RunSummary[] },
 ): Step[] {
   const at = t.status === 'done' ? STATIONS.length - 1 : STATIONS.indexOf(t.station);
   return STATIONS.map((station, i) => {
-    const run = t.stations?.findLast((r) => r.name === station);
+    const run = t.runs?.findLast((r) => r.station === station);
     const attempt = run?.attempt ?? 1;
     // Intake and deploy run no agent, so they never have a run of their own.
     const agentless = station === 'intake' || station === 'deploy';
     let state: StepState;
     if (i > at) state = 'pending';
     else if (i < at || t.status === 'done')
-      state = t.stations && !run && !agentless ? 'skipped' : 'succeeded';
+      state = t.runs && !run && !agentless ? 'skipped' : 'succeeded';
     else if (station === 'intake' && t.status === 'ready') state = 'succeeded';
     else if (!run || t.status !== 'in_progress') state = FROM_STATUS[t.status];
     else state = run.status;

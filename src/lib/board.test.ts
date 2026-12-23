@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Station, StationRecord, TicketStatus, TicketSummary } from '../api/types';
+import type { Station, RunSummary, TicketStatus, TicketSummary } from '../api/types';
 import type { GateKind, RiskLevel } from '../api/types';
 import * as Board from './board';
 import { stationSteps } from './pipeline';
@@ -106,9 +106,9 @@ describe('filters', () => {
 
 describe('stationSteps', () => {
   const states = (t: Parameters<typeof stationSteps>[0]) => stationSteps(t).map((s) => s.state);
-  const run = (name: Station, status: StationRecord['status'], attempt = 1): StationRecord => ({
-    id: `${name}-${attempt}`,
-    name,
+  const run = (station: Station, status: RunSummary['status'], attempt = 1): RunSummary => ({
+    id: `${station}-${attempt}`,
+    station,
     status,
     attempt,
   });
@@ -154,7 +154,7 @@ describe('stationSteps', () => {
     const steps = stationSteps({
       station: 'build',
       status: 'in_progress',
-      stations: [run('plan', 'succeeded'), run('build', 'failed'), run('build', 'requested', 2)],
+      runs: [run('plan', 'succeeded'), run('build', 'failed'), run('build', 'requested', 2)],
     });
     expect(steps.map((s) => s.state)).toEqual([
       'succeeded',
@@ -168,13 +168,13 @@ describe('stationSteps', () => {
 
   it('marks a station with no run as skipped (an R0 ticket goes straight to build)', () => {
     expect(
-      states({ station: 'build', status: 'in_progress', stations: [run('build', 'running')] }),
+      states({ station: 'build', status: 'in_progress', runs: [run('build', 'running')] }),
     ).toEqual(['succeeded', 'skipped', 'running', 'pending', 'pending']);
   });
 
   it('waits for a person even though the last run succeeded', () => {
     expect(
-      states({ station: 'plan', status: 'waiting', stations: [run('plan', 'succeeded')] })[1],
+      states({ station: 'plan', status: 'waiting', runs: [run('plan', 'succeeded')] })[1],
     ).toBe('waiting');
   });
 });

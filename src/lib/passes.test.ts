@@ -1,19 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import type { Gate, GateKind, RunStatus, Station, StationRecord, Ticket } from '../api/types';
+import type { Gate, GateKind, RunStatus, Station, RunSummary, Ticket } from '../api/types';
 import { duration, money } from './format';
 import { loopReason, passCount, passNodes, stationCost, ticketCost, uncosted } from './passes';
 
-const runs = (...list: [Station, RunStatus, number?][]): StationRecord[] =>
-  list.map(([name, status, cost_usd], i) => ({
+const runs = (...list: [Station, RunStatus, number?][]): RunSummary[] =>
+  list.map(([station, status, cost_usd], i) => ({
     id: `r${i}`,
-    name,
+    station,
     status,
-    attempt: list.slice(0, i + 1).filter(([n]) => n === name).length,
+    attempt: list.slice(0, i + 1).filter(([n]) => n === station).length,
     cost_usd,
   }));
 
-const walk = (station: Station, status: Ticket['status'], stations: StationRecord[]) =>
-  passNodes({ station, status, stations });
+const walk = (station: Station, status: Ticket['status'], list: RunSummary[]) =>
+  passNodes({ station, status, runs: list });
 const read = (nodes: ReturnType<typeof walk>) =>
   nodes.map((n) => `${n.pass + 1} ${n.label}: ${n.state}`);
 
@@ -114,7 +114,7 @@ describe('passNodes', () => {
       station: 'review',
       status: 'waiting',
       gates,
-      stations: runs(
+      runs: runs(
         ['plan', 'failed'],
         ['plan', 'succeeded'],
         ['build', 'succeeded'],
@@ -137,14 +137,14 @@ describe('passNodes', () => {
     const gates: Gate[] = [
       { id: 'g0', kind: 'code_review', status: 'approved', created: minute(50), decided_by: 'niv' },
     ];
-    const stations = runs(
+    const ran = runs(
       ['plan', 'succeeded'],
       ['build', 'succeeded'],
       ['review', 'succeeded'], // asked for changes itself, so no gate opened
       ['build', 'succeeded'],
       ['review', 'succeeded'],
     );
-    const nodes = passNodes({ station: 'deploy', status: 'in_progress', gates, stations }, (id) =>
+    const nodes = passNodes({ station: 'deploy', status: 'in_progress', gates, runs: ran }, (id) =>
       minute(Number(id.slice(1)) * 10),
     );
     const placed = nodes.filter((n) => n.gates.length);
@@ -159,8 +159,8 @@ describe('passNodes', () => {
 
   it('shows what a person rejected at its gate as rejected', () => {
     const gates: Gate[] = [{ id: 'g', kind: 'plan_approval', status: 'rejected', created: '' }];
-    const stations = runs(['plan', 'succeeded']);
-    const nodes = passNodes({ station: 'plan', status: 'cancelled', stations, gates });
+    const ran = runs(['plan', 'succeeded']);
+    const nodes = passNodes({ station: 'plan', status: 'cancelled', runs: ran, gates });
     expect(read(nodes).at(-1)).toBe('1 Plan: rejected');
   });
 
@@ -169,8 +169,8 @@ describe('passNodes', () => {
     { status: 'cancelled', gate: 'rejected', build: '1 Build: cancelled' },
   ] as const)('keeps the plan done when a budget gate held the build: $status', (row) => {
     const gates: Gate[] = [{ id: 'g', kind: 'budget', status: row.gate, created: '' }];
-    const stations = runs(['plan', 'succeeded']);
-    const nodes = passNodes({ station: 'build', status: row.status, stations, gates });
+    const ran = runs(['plan', 'succeeded']);
+    const nodes = passNodes({ station: 'build', status: row.status, runs: ran, gates });
     expect(read(nodes).slice(1, 3)).toEqual(['1 Plan: succeeded', row.build]);
   });
 
@@ -197,9 +197,9 @@ it('adds up what a station cost, and has no cost rather than $0 when no run has 
 
 it('knows a free ticket from one whose runs sent no cost, and counts the runs that did not', () => {
   const silent = runs(['plan', 'succeeded'], ['build', 'failed'], ['build', 'running']);
-  expect(ticketCost({ cost_usd: 0, stations: silent })).toBeUndefined();
-  expect(ticketCost({ cost_usd: 0, stations: runs(['plan', 'succeeded', 0]) })).toBe(0);
-  expect(ticketCost({ cost_usd: 0, stations: [] })).toBe(0);
+  expect(ticketCost({ cost_usd: 0, runs: silent })).toBeUndefined();
+  expect(ticketCost({ cost_usd: 0, runs: runs(['plan', 'succeeded', 0]) })).toBe(0);
+  expect(ticketCost({ cost_usd: 0, runs: [] })).toBe(0);
   expect(uncosted(silent)).toBe(2);
 });
 

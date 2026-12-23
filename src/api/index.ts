@@ -187,18 +187,40 @@ async function listAll<T>(path: string, query: Record<string, string> = {}): Pro
 export const listTickets = (): Promise<Types.TicketSummary[]> =>
   listAll<Types.TicketSummary>('/v1/tickets', { sort: 'rank' });
 
-export const getTicket = (id: string) =>
-  request<Types.Ticket>(`/v1/tickets/${encodeURIComponent(id)}`);
+type OldRun = Omit<Types.RunSummary, 'station'> & { name: Types.Station };
+
+/** A ticket as an older forge sends it, its runs under `stations`, each naming its station `name`. */
+type SentTicket = Types.Ticket | (Omit<Types.Ticket, 'runs'> & { stations: OldRun[] });
+
+const toRun = <T extends { name: Types.Station }>({ name, ...run }: T) => ({
+  ...run,
+  station: name,
+});
+
+// ponytail: lets the UI be released before the forge that sends `runs`; drop it once no older one is left.
+const toTicket = (sent: SentTicket): Types.Ticket => {
+  if (!('stations' in sent)) return sent;
+  const { stations, ...ticket } = sent;
+  const runs: Types.RunSummary[] = stations.map(toRun);
+  return { ...ticket, runs };
+};
+
+const requestTicket = async (path: string, init?: SendInit): Promise<Types.Ticket> =>
+  toTicket(await request<SentTicket>(path, init));
+
+export const getTicket = (id: string) => requestTicket(`/v1/tickets/${encodeURIComponent(id)}`);
 
 /** One run of the ticket, with its result, usage, cost and times. A forge up to 1.3.0 has none: 404. */
-export const getRun = (ticketId: string, runId: string) =>
-  request<Types.Run>(
+export const getRun = async (ticketId: string, runId: string): Promise<Types.Run> => {
+  const sent = await request<Types.Run | (Omit<Types.Run, 'station'> & { name: Types.Station })>(
     `/v1/tickets/${encodeURIComponent(ticketId)}/runs/${encodeURIComponent(runId)}`,
   );
+  return 'name' in sent ? toRun(sent) : sent;
+};
 
 /** Submits a ticket, with or without a name. Forge starts it at once, unless its status is `ready`. */
 export const createTicket = (ticket: Types.CreateTicket) =>
-  request<Types.Ticket>('/v1/tickets', {
+  requestTicket('/v1/tickets', {
     method: 'POST',
     body: JSON.stringify(ticket),
   });
@@ -208,7 +230,7 @@ export async function updateTicket(id: string, body: Types.UpdateTicket): Promis
   // NOTE: a cancel closes the ticket's pull requests on GitHub before forge answers.
   const timeoutMs: number = isCancel(body) ? GITHUB_WRITE_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
   const path: string = `/v1/tickets/${encodeURIComponent(id)}`;
-  const updated: Types.Ticket = await request<Types.Ticket>(path, {
+  const updated: Types.Ticket = await requestTicket(path, {
     method: 'PATCH',
     body: JSON.stringify(body),
     timeoutMs,

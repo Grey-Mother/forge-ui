@@ -24,7 +24,7 @@ import type {
   Permission,
   Role,
   Run,
-  StationRecord,
+  RunSummary,
   Ticket,
   TicketSummary,
   UpdateMe,
@@ -182,8 +182,8 @@ const isMissing = (error: Error | null): boolean =>
  * Each of the ticket's runs in full, by its id. A run is read again only when the ticket, which is
  * polled, shows that its status or its cost changed, or when the last read of it failed.
  */
-// ponytail: one request per run, for its times; drop it once forge puts them on the station record.
-export function useRuns(ticketId: string, runs: StationRecord[]): Map<string, RunRead> {
+// ponytail: one request per run, for its times; drop it once forge puts them on the ticket's runs.
+export function useRuns(ticketId: string, runs: RunSummary[]): Map<string, RunRead> {
   const qc = useQueryClient();
   const reads = useQueries({
     queries: runs.map(({ id, status, cost_usd }) => ({
