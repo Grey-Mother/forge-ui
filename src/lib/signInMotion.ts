@@ -170,8 +170,11 @@ export class SignInMotion {
     }
     // NOTE: one still picture: the planner in the middle of the work.
     this.factoryTime = BEAT * 0.45;
-    for (let i = 0; i < 40; i++) this.factory(0.05, 0);
-    window.addEventListener('resize', () => this.factory(0, 0), { signal });
+    const settle = (): void => {
+      for (let i = 0; i < 40; i++) this.factory(0.05, 0);
+    };
+    settle();
+    window.addEventListener('resize', settle, { signal });
   }
 
   stop(): void {
