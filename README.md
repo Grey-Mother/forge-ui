@@ -31,7 +31,7 @@ Needs Node 26 (`.nvmrc`), pnpm 11 and Docker.
 
 ```sh
 pnpm install
-pnpm import:board   # optional: fills forge with tickets to look at
+pnpm import:board   # optional: fills forge with tickets; until a forge after 1.5.0 is out, start it with FORGE_BRANCH=main pnpm devstack
 pnpm dev            # http://localhost:5173
 ```
 
