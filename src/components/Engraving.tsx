@@ -1,52 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Role } from '../api/types';
 
-const STRANDS: number = 4;
-const WAVES: number = 24;
-const POINTS: number = WAVES * 16;
-
-/** One closed line of the ring: a circle whose radius swings in and out as it goes round. */
-function strand(n: number): string {
-  const phase: number = (n * 2 * Math.PI) / STRANDS;
-  const at = (i: number): string => {
-    const turn: number = (i * 2 * Math.PI) / POINTS;
-    const r: number = 48 + 7 * Math.sin(WAVES * turn + phase);
-
-    const x: string = (60 + r * Math.cos(turn)).toFixed(2);
-    const y: string = (60 + r * Math.sin(turn)).toFixed(2);
-    const point: string = `${x} ${y}`;
-
-    return point;
-  };
-
-  const points: string = Array.from({ length: POINTS }, (_, i) => at(i)).join('L');
-  const path: string = `M${points}Z`;
-
-  return path;
-}
-
-const RING: string[] = Array.from({ length: STRANDS }, (_, n) => strand(n));
-
-/** A guilloche, the engraved ring of a banknote or a share certificate, around the app's mark. */
-export function Seal() {
-  return (
-    <span className="relative grid size-40 place-items-center">
-      <svg viewBox="0 0 120 120" aria-hidden="true" className="seal absolute inset-0">
-        {RING.map((d) => (
-          <path key={d} d={d} pathLength={1} />
-        ))}
-      </svg>
-      <img
-        src="/logo.png"
-        alt=""
-        width="76"
-        height="76"
-        className="rounded-full [image-rendering:pixelated]"
-      />
-    </span>
-  );
-}
-
 // NOTE: a diamond already means a gate on the pipeline, so the approver has an octagon.
 const MARK: Record<Role, ReactNode> = {
   viewer: <circle cx="9" cy="9" r="7.3" />,

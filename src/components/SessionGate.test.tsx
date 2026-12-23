@@ -38,7 +38,7 @@ function open(entry = '/') {
   return client;
 }
 
-const button = () => screen.findByRole('link', { name: 'Sign in with Google' });
+const button = () => screen.findByRole('link', { name: 'Continue with Google' });
 
 async function leaveForGoogle() {
   const link = await button();
@@ -70,14 +70,36 @@ describe('SessionGate', () => {
   });
 
   it.each([
-    { reason: 'no_access', heading: 'This account has no access.' },
-    { reason: 'failed', heading: 'Sign-in did not finish.' },
-    { reason: 'signed_out', heading: 'You are signed out.' },
-    { reason: 'anything', heading: 'Sign in to Grey Mother.' },
+    { reason: 'no_access', heading: 'You’re not invited yet' },
+    { reason: 'failed', heading: 'Sign-in did not finish' },
+    { reason: 'signed_out', heading: 'You are signed out' },
+    { reason: 'anything', heading: 'Welcome to Forge' },
   ])('says what happened for ?signin=$reason', async ({ reason, heading }) => {
     signedOut();
     open(`/?signin=${reason}`);
     expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
+  });
+
+  it('greets who signed in last in this browser, by their first name or nickname', async () => {
+    answer(meAs('member'));
+    open();
+    await screen.findByLabelText('Note');
+    cleanup();
+    signedOut();
+    open();
+    expect(await screen.findByRole('heading', { name: 'Welcome back, Maya' })).toBeInTheDocument();
+    expect(screen.getByText('MC')).toBeInTheDocument();
+    cleanup();
+
+    answer({ ...meAs('member'), nickname: 'Captain M' });
+    open();
+    await screen.findByLabelText('Note');
+    cleanup();
+    signedOut();
+    open();
+    expect(
+      await screen.findByRole('heading', { name: 'Welcome back, Captain M' }),
+    ).toBeInTheDocument();
   });
 
   it('goes on to the page that was asked for before the sign-in, once', async () => {
@@ -122,7 +144,10 @@ describe('SessionGate', () => {
     expect(fireEvent(dialog, new Event('cancel', { cancelable: true }))).toBe(false);
     act(() => (dialog as HTMLDialogElement).close());
     expect(dialog).toHaveAttribute('open');
-    expect(await button()).toHaveAttribute('target', '_blank');
+    expect(screen.getByRole('link', { name: 'Sign in with Google' })).toHaveAttribute(
+      'target',
+      '_blank',
+    );
     expect(screen.getByLabelText('Note')).toHaveValue('half a sentence');
 
     // NOTE: the sign-in is made in another tab, so only the poll can notice it.
@@ -172,7 +197,7 @@ describe('SessionGate', () => {
     answer({ description: 'Not now' }, 403);
     open();
     expect(
-      await screen.findByRole('heading', { name: 'Grey Mother is not answering.' }),
+      await screen.findByRole('heading', { name: 'Forge is not answering' }),
     ).toBeInTheDocument();
     answer(meAs('member'));
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
