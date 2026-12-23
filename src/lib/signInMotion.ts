@@ -1,11 +1,15 @@
 import {
   BEAT,
+  BUILD,
   CODE,
+  PLAN,
   QUARTERS,
   RAD,
+  REVIEW,
   ROADS,
   ROWS,
   SCENE,
+  SHIP,
   STATIONS,
   WORK,
   clamp,
@@ -92,6 +96,58 @@ interface Frame {
 interface Aim {
   to: Point;
   look: Point;
+}
+
+/** An agent's part in this frame. */
+interface Part {
+  /** The card is at this agent's station. */
+  mine: boolean;
+  /** Next to the card, out of its way: while working on it, and as it comes in. */
+  aside: boolean;
+  /** The shipper, putting everything away after a launch. */
+  wrapping: boolean;
+}
+
+/** The pointer from the big agent's middle: its direction and its distance. */
+interface Pointer {
+  x: number;
+  y: number;
+  far: number;
+}
+
+/** The review and the launch have more to show, so they take longer. */
+function speedAt(station: Quarter, x: number): number {
+  if (station === SHIP) return 0.72;
+
+  return station === REVIEW && x < WORK ? 0.47 : 1;
+}
+
+function cardAt(now: Quarter, x: number, moved: number, { jolt }: Review): Point {
+  if (now === SHIP) return rocketAt(x).at;
+  if (moved > 0) return ride(ROADS[now], moved);
+  const [left, top]: Point = STATIONS[now];
+
+  return [left - jolt * 2, top + jolt * 6];
+}
+
+function cardOpacity(now: Quarter, x: number): number {
+  if (now === SHIP) return 0;
+
+  return now === PLAN ? span(x, 0, 0.06) : 1;
+}
+
+/** A bug slips in while line three is typed, and rides along until the reviewer finds it. */
+function bugSize({ now, work, review: turn }: Frame): number {
+  if (now === BUILD) return span(work * 4, 2.55, 2.75);
+
+  return now === REVIEW && turn.hit < 1 ? 1 : 0;
+}
+
+/** How much of a line is typed, `v` of the way through its turn. */
+function typedAt(now: Quarter, v: number): number {
+  if (now > BUILD) return 1;
+
+  return now === BUILD ? flow(span(v, 0.02, 0.98)) : 0;
 }
 
 /** Moves the sign-in's drawing, frame by frame. It writes to the elements, so React renders once. */
@@ -212,8 +268,7 @@ export class SignInMotion {
 
   // --- The big agent on the ring -------------------------------------------------------------
 
-  /** The pointer from the big agent's middle: its direction and its distance. */
-  private toPointer(): { x: number; y: number; far: number } | undefined {
+  private toPointer(): Pointer | undefined {
     if (!this.pointer) return undefined;
     const box: DOMRect = this.part('guide').getBoundingClientRect();
     const dx: number = this.pointer[0] - box.left - box.width / 2;
@@ -232,15 +287,20 @@ export class SignInMotion {
     } else if (this.time > this.awakeUntil) this.awake = false;
   }
 
-  private guide(dt: number): void {
-    const pose: Pose = this.pose;
-    const pointer = this.toPointer();
+  /** Someone is close to the big agent, or at the button. */
+  private isNear(pointer?: Pointer): boolean {
     const button: Element | null = this.root.querySelector('[data-wake]');
-    if (pose === 'idle')
-      this.stir(!!button?.matches(':hover, :focus') || (!!pointer && pointer.far < 85));
+
+    return !!button?.matches(':hover, :focus') || (!!pointer && pointer.far < 85);
+  }
+
+  private guide(dt: number): void {
+    const idle: boolean = this.pose === 'idle';
+    const pointer: Pointer | undefined = this.toPointer();
+    if (idle) this.stir(this.isNear(pointer));
 
     // NOTE: drifts off over a few seconds, wakes in a fraction of one.
-    const nap: boolean = pose === 'idle' && !this.awake;
+    const nap: boolean = idle && !this.awake;
     this.doze = clamp(this.doze + (nap ? dt / 4.2 : -dt / 0.3));
     this.nod += dt * this.doze;
     const tilt: number = Math.sin(this.nod * 1.3) * 5 * this.doze;
@@ -249,14 +309,19 @@ export class SignInMotion {
       `${px(RING.x, RING.y - RING.r - hop)} rotate(${tilt.toFixed(2)}deg)`;
 
     this.snores(dt, nap && this.doze === 1);
-    this.lids(pose === 'idle');
+    this.lids(idle);
 
-    let look: Point = [0, 2];
-    if (pose === 'sad') look = [0, 5];
-    else if (this.awake && pointer) look = [pointer.x * 7, pointer.y * 7];
+    const [x, y]: Point = this.lookAt(pointer);
     const l: number = Math.min(1, dt * (nap ? 1.8 : 9));
-    this.gaze = [mix(this.gaze[0], look[0], l), mix(this.gaze[1], look[1], l)];
+    this.gaze = [mix(this.gaze[0], x, l), mix(this.gaze[1], y, l)];
     this.part('gaze').style.transform = px(...this.gaze);
+  }
+
+  /** Down with bad news, at the pointer when awake. */
+  private lookAt(pointer?: Pointer): Point {
+    if (this.pose === 'sad') return [0, 5];
+
+    return this.awake && pointer ? [pointer.x * 7, pointer.y * 7] : [0, 2];
   }
 
   /** Three Zs, one after the other, growing and swaying as they float off. */
@@ -340,66 +405,63 @@ export class SignInMotion {
 
   private advance(dt: number, advance: number): Frame {
     const before: number = this.factoryTime / BEAT;
-    const station: Quarter = quarter(before);
-    // NOTE: the review and the launch have more to show, so they take longer.
-    const slow: number = station === 3 ? 0.72 : station === 2 && before % 1 < WORK ? 0.47 : 1;
-    this.factoryTime += advance * slow;
-
+    this.factoryTime += advance * speedAt(quarter(before), before % 1);
     const beats: number = this.factoryTime / BEAT;
-    const round: number = Math.floor(beats - 0.1);
-    if (round > Math.floor(before - 0.1) && round > 0 && round % 4 === 0) this.shine(true);
-
     const now: Quarter = quarter(beats);
     const x: number = beats % 1;
-    if (now === 3 && x < 0.9) this.after = -1;
-    else if (this.after >= 0 || (now === 3 && x > 0.96))
-      this.after = Math.max(0, this.after) + advance;
+    this.countLaunch(before, beats);
+    this.timeLaunch(now, x, advance);
 
     const work: number = clamp(x / WORK);
     const moved: number = cosine(span(x, WORK, 1));
-    const turn: Review = review(now === 2 ? work : 0, this.time);
-    let card: Point = STATIONS[now];
-    if (now === 3) card = rocketAt(x).at;
-    else if (moved > 0) card = ride(ROADS[now], moved);
-    else if (now === 2) card = [card[0] - turn.jolt * 2, card[1] + turn.jolt * 6];
+    const turn: Review = review(now === REVIEW ? work : 0, this.time);
 
-    return { dt, now, x, work, moved, card, review: turn };
+    return { dt, now, x, work, moved, card: cardAt(now, x, moved, turn), review: turn };
   }
 
-  private card({ now, x, work, moved, card, review: turn }: Frame): void {
+  /** A star for each rocket, a moment after its round is over. */
+  private countLaunch(before: number, beats: number): void {
+    const round: number = Math.floor(beats - 0.1);
+    if (round > Math.floor(before - 0.1) && round > 0 && round % 4 === 0) this.shine(true);
+  }
+
+  private timeLaunch(now: Quarter, x: number, advance: number): void {
+    const left: boolean = this.after >= 0 || (now === SHIP && x > 0.96);
+    if (now === SHIP && x < 0.9) this.after = -1;
+    else if (left) this.after = Math.max(0, this.after) + advance;
+  }
+
+  private card(f: Frame): void {
+    const { now, x, moved, card, review: turn } = f;
     const el: Drawn = this.part('card');
     const bend: number = Math.sin(moved * Math.PI);
-    const tilt: number = bend * ([-7, 5, 6][now] ?? 0) - (now === 2 ? turn.jolt * 2.2 : 0);
-    const scale: number =
-      now === 0 && !moved ? 0.7 + 0.3 * easeOut(span(x, 0, 0.08)) : 1 - 0.16 * bend;
-    const opacity: number = now === 3 ? 0 : now === 0 ? span(x, 0, 0.06) : 1;
-    el.style.opacity = opacity.toFixed(2);
+    const tilt: number = bend * ([-7, 5, 6][now] ?? 0) - turn.jolt * 2.2;
+    const born: boolean = now === PLAN && !moved;
+    const scale: number = born ? 0.7 + 0.3 * easeOut(span(x, 0, 0.08)) : 1 - 0.16 * bend;
+    el.style.opacity = cardOpacity(now, x).toFixed(2);
     el.style.transform = `${px(...card)} rotate(${tilt.toFixed(2)}deg) scale(${scale.toFixed(3)})`;
 
-    // NOTE: a bug slips in while line three is typed, and rides along until the reviewer finds it.
-    const slipped: number =
-      now === 1 ? span(work * 4, 2.55, 2.75) : now === 2 && turn.hit < 1 ? 1 : 0;
-    this.bug(one(el, 'bug'), turn, slipped, now === 2);
+    this.bug(one(el, 'bug'), turn, bugSize(f), now === REVIEW);
+    for (const i of QUARTERS) this.line(i, f);
+  }
 
-    for (const i of QUARTERS) {
-      const v: number = work * 4 - i;
-      const ink: number = now > 0 ? 1 : span(v, 0.1, 0.8);
-      const typed: number = now > 1 ? 1 : now < 1 ? 0 : flow(span(v, 0.02, 0.98));
-      const bar = (name: string, part: number): void => {
-        const line: Drawn | undefined = this.list(name)[i];
-        if (line) line.style.width = `${(part * 100).toFixed(1)}%`;
-      };
-      bar('ink', ink);
-      bar('fill', typed);
-      const ticks: Drawn[] = [this.list('tick')[i], this.list('seen')[i]].filter((el) => !!el);
-      for (const tick of ticks) drawTick(tick, this.ticked(now, turn, i));
-    }
+  /** One of the card's lines: written, typed over, and ticked off. */
+  private line(i: Quarter, { now, work, review: turn }: Frame): void {
+    const v: number = work * 4 - i;
+    const bar = (name: string, part: number): void => {
+      const line: Drawn | undefined = this.list(name)[i];
+      if (line) line.style.width = `${(part * 100).toFixed(1)}%`;
+    };
+    bar('ink', now > PLAN ? 1 : span(v, 0.1, 0.8));
+    bar('fill', typedAt(now, v));
+    const ticks: Drawn[] = [this.list('tick')[i], this.list('seen')[i]].filter((el) => !!el);
+    for (const tick of ticks) drawTick(tick, this.ticked(now, turn, i));
   }
 
   private ticked(now: Quarter, turn: Review, line: Quarter): number {
-    if (now === 3) return 1;
+    if (now === SHIP) return 1;
 
-    return now === 2 ? turn.ticks[line] : 0;
+    return now === REVIEW ? turn.ticks[line] : 0;
   }
 
   private bug(el: Drawn, turn: Review, seen: number, live: boolean): void {
@@ -420,65 +482,83 @@ export class SignInMotion {
 
   /** The card itself folds into a rocket: sides first, then the nose rises out of the top edge. */
   private rocket({ now, x }: Frame): void {
-    const el: Drawn = this.part('rocket');
-    const puffs: Drawn[] = this.list('puff');
-    if (now !== 3) {
-      if (!this.smoking) return;
-      el.style.opacity = '0';
-      for (const puff of puffs) set(puff, { opacity: 0 });
-      this.smoking = false;
+    if (now !== SHIP) {
+      this.clearRocket();
       return;
     }
     this.smoking = true;
     const { at, angle, flown } = rocketAt(x);
     const heat: number = span(x, 0.505, 0.62);
     const shake: number = flown > 0 ? 0 : heat * 1.5;
-    const u: number = ease(span(x, 0.1, 0.25));
-    const v: number = ease(span(x, 0.18, 0.31));
     const lift: number = Math.sin(span(x, 0.04, 0.36) * Math.PI);
     const t: number = this.factoryTime;
     const place: string = px(
       at[0] + Math.sin(t * 71) * shake,
       at[1] - lift * 12 + Math.cos(t * 93) * shake,
     );
-    el.style.opacity = x < 0.985 ? '1' : '0';
-    el.style.transform = `${place} rotate(${(angle / RAD).toFixed(2)}deg) scale(${(1 + lift * 0.07).toFixed(3)})`;
-    el.style.filter =
+    const { style } = this.part('rocket');
+    style.opacity = x < 0.985 ? '1' : '0';
+    style.transform = `${place} rotate(${(angle / RAD).toFixed(2)}deg) scale(${(1 + lift * 0.07).toFixed(3)})`;
+    this.fold(x);
+    this.flame(flown, heat);
+    this.list('puff').forEach((puff, i) => this.puff(puff, i, x));
+  }
+
+  private clearRocket(): void {
+    if (!this.smoking) return;
+    this.part('rocket').style.opacity = '0';
+    for (const puff of this.list('puff')) set(puff, { opacity: 0 });
+    this.smoking = false;
+  }
+
+  /** The outline bends, the code rides along, the four checks become one, and the fins come out. */
+  private fold(x: number): void {
+    const u: number = ease(span(x, 0.1, 0.25));
+    const v: number = ease(span(x, 0.18, 0.31));
+    this.part('rocket').style.filter =
       u < 1 ? `drop-shadow(0 12px 10px rgb(0 0 0 / ${(0.13 * (1 - u)).toFixed(3)}))` : 'none';
     set(this.part('hull'), { d: hull(u, v), 'stroke-opacity': mix(0.45, 1, u).toFixed(2) });
-
-    // NOTE: the code rides along, and the four checks become one.
     for (const i of QUARTERS) {
-      const row = ROWS[i];
-      const line = CODE[i];
-      const w: number = ease(span(x, 0.085, 0.215));
-      const down: number = ease(span(x, 0.1 + i * 0.015, 0.24 + i * 0.015));
-      const left: string = mix(-15, line.x, w).toFixed(2);
-      const top: string = mix(row.y + 7, line.y, down).toFixed(2);
-      const code: Drawn | undefined = this.list('code')[i];
-      if (code)
-        set(code, {
-          'stroke-width': mix(6, 4, w).toFixed(2),
-          d: `M${left} ${top}h${mix(row.w - 6, line.w, w).toFixed(2)}`,
-        });
-
-      const met: number = ease(span(x, 0.13 + i * 0.015, 0.3 + i * 0.012));
-      const across: number = mix(row.w - 10, mix(41, 28.5, met), ease(span(x, 0.08, 0.2)));
-      const check: Drawn | undefined = this.list('check')[i];
-      if (check)
-        set(check, {
-          transform: svgMove(across, mix(row.y + 7, 32, met)),
-          opacity: i ? (1 - ease(span(met, 0.55, 1))).toFixed(2) : 1,
-        });
+      this.foldCode(i, x);
+      this.foldCheck(i, x);
     }
     this.list('fin').forEach((fin, i) => {
       fin.style.transform = `scale(${spring(span(x, 0.27 + i * 0.02, 0.35 + i * 0.02)).toFixed(3)})`;
     });
+  }
+
+  private foldCode(i: Quarter, x: number): void {
+    const el: Drawn | undefined = this.list('code')[i];
+    if (!el) return;
+    const row = ROWS[i];
+    const line = CODE[i];
+    const w: number = ease(span(x, 0.085, 0.215));
+    const down: number = ease(span(x, 0.1 + i * 0.015, 0.24 + i * 0.015));
+    const left: string = mix(-15, line.x, w).toFixed(2);
+    const top: string = mix(row.y + 7, line.y, down).toFixed(2);
+    set(el, {
+      'stroke-width': mix(6, 4, w).toFixed(2),
+      d: `M${left} ${top}h${mix(row.w - 6, line.w, w).toFixed(2)}`,
+    });
+  }
+
+  private foldCheck(i: Quarter, x: number): void {
+    const el: Drawn | undefined = this.list('check')[i];
+    if (!el) return;
+    const row = ROWS[i];
+    const met: number = ease(span(x, 0.13 + i * 0.015, 0.3 + i * 0.012));
+    const across: number = mix(row.w - 10, mix(41, 28.5, met), ease(span(x, 0.08, 0.2)));
+    set(el, {
+      transform: svgMove(across, mix(row.y + 7, 32, met)),
+      opacity: i ? (1 - ease(span(met, 0.55, 1))).toFixed(2) : 1,
+    });
+  }
+
+  private flame(flown: number, heat: number): void {
     const fire: number = flown > 0 ? 0.95 + Math.min(0.55, flown * 4) : heat * heat * 0.6;
-    const flicker: number = fire * (1 + Math.sin(t * 58) * 0.1);
+    const flicker: number = fire * (1 + Math.sin(this.factoryTime * 58) * 0.1);
     this.part('flame').style.transform =
       `scale(${(fire > 0 ? 0.8 + fire * 0.2 : 0).toFixed(3)},${flicker.toFixed(3)})`;
-    puffs.forEach((puff, i) => this.puff(puff, i, x));
   }
 
   private puff(el: Drawn, i: number, x: number): void {
@@ -503,11 +583,12 @@ export class SignInMotion {
   }
 
   private button({ now, x }: Frame): void {
-    const on: boolean = now === 3;
-    const [homeX, homeY]: Point = STATIONS[3];
-    const shown: number = on ? spring(span(x, 0.25, 0.32)) : this.after >= 0 ? 1 : 0;
+    const on: boolean = now === SHIP;
+    const [homeX, homeY]: Point = STATIONS[SHIP];
+    const left: number = this.after >= 0 ? 1 : 0;
+    const shown: number = on ? spring(span(x, 0.25, 0.32)) : left;
     const k: number = shown * (1 - ease(span(this.after, 1.2, 1.75)));
-    const shipperY: number = this.crew[3]?.at[1] ?? homeY;
+    const shipperY: number = this.crew[SHIP]?.at[1] ?? homeY;
     const pressed: number = k > 0.9 ? Math.max(0, Math.min(6, shipperY + 19 - (homeY + 48))) : 0;
     const box: Drawn = this.part('box');
     box.style.opacity = clamp(k * 3).toFixed(2);
@@ -526,95 +607,143 @@ export class SignInMotion {
 
   private agent(a: Agent, f: Frame): void {
     const { station } = a;
-    const { dt, now, x, moved } = f;
     const idle: boolean = this.pose === 'idle';
-    const mine: boolean = station === now;
-    const wrapping: boolean = station === 3 && this.wrappingUp;
-    // NOTE: out of the card's way: while working on it, and as it comes in.
-    const next: boolean = station === (now + 1) % 4 && (now < 3 ? moved > 0.3 : x > 0.78);
-    const aside: boolean = mine ? now === 3 || moved < 0.3 : next;
+    const part: Part = this.partOf(station, f);
+    const { mine } = part;
+    const { to, look }: Aim = this.aim(a, f, part);
+    this.move(a, to, this.paceOf(station, f, part), f.dt);
+    if (station === SHIP) this.tipHat(f, mine);
+    this.watch(a, f, idle ? look : SIGN_IN, mine && idle);
 
-    const home: Point = STATIONS[station];
-    const bob: number = Math.sin(this.time * 1.7 + station * 1.6) * 3;
-    const waiting: Aim = { to: [home[0], home[1] + bob], look: f.card };
-    const { to, look }: Aim = aside || wrapping ? this.aim(a, f, mine) : waiting;
-    const pace: number = this.paceOf(station, f, mine, aside);
+    const out: boolean = idle && this.needsTools(f, part);
+    a.tools = clamp(a.tools + (out ? f.dt / 0.42 : -f.dt / (station === SHIP ? 0.55 : 0.34)));
+    this.tools(a, f, mine, out);
+  }
+
+  private partOf(station: Quarter, { now, x, moved }: Frame): Part {
+    const mine: boolean = station === now;
+    const wrapping: boolean = station === SHIP && this.wrappingUp;
+    if (mine) return { mine, wrapping, aside: now === SHIP || moved < 0.3 };
+    const coming: boolean = now === SHIP ? x > 0.78 : moved > 0.3;
+
+    return { mine, wrapping, aside: station === (now + 1) % 4 && coming };
+  }
+
+  /** Tools come out as the card arrives, and go away as soon as the job is done. */
+  private needsTools({ now, x, work, moved }: Frame, { mine, aside, wrapping }: Part): boolean {
+    const launching: boolean = this.after < 1.2;
+    if (mine) return now === SHIP ? launching : work < 1;
+    if (wrapping) return launching;
+
+    return aside && (now === SHIP ? x > 0.86 : moved > 0.5);
+  }
+
+  private move(a: Agent, to: Point, pace: number, dt: number): void {
     const [ax, vx]: Point = glide(a.at[0], a.speed[0], to[0], pace, dt);
     const [ay, vy]: Point = glide(a.at[1], a.speed[1], to[1], pace, dt);
     a.at = [ax, ay];
     a.speed = [vx, vy];
-    if (station === 3) {
-      const back: number = mine && x > 0.63 && this.after < 0 ? 1 : 0;
-      this.hatBack = mix(this.hatBack, back, Math.min(1, dt * (this.after < 0 ? 5 : 6)));
-    }
-    this.watch(a, f, idle ? look : SIGN_IN, mine && idle);
-
-    // NOTE: tools come out as the card arrives, and go away as soon as the job is done.
-    const job: boolean = now === 3 ? this.after < 1.2 : f.work < 1;
-    const coming: boolean = aside && (now < 3 ? moved > 0.5 : x > 0.86);
-    const out: boolean = idle && (mine ? job : wrapping ? this.after < 1.2 : coming);
-    a.tools = clamp(a.tools + (out ? dt / 0.42 : -dt / (station === 3 ? 0.55 : 0.34)));
-    this.tools(a, f, mine, out);
     a.el.style.transform = px(...a.at);
   }
 
-  private aim({ station, at }: Agent, f: Frame, mine: boolean): Aim {
-    const [x, y]: Point = STATIONS[station];
-    const { card, work } = f;
-    const busy: boolean = mine && work < 1;
-    const v: number = Math.min(3.999, work * 4);
-    const row = ROWS[quarter(v)];
-    const lineX: number = x - 50;
-    const lineY: number = y - 45 + row.y;
+  /** The shipper's helmet tips back to follow the rocket up. */
+  private tipHat({ dt, x }: Frame, mine: boolean): void {
+    const flying: boolean = this.after < 0;
+    const back: number = mine && x > 0.63 && flying ? 1 : 0;
+    this.hatBack = mix(this.hatBack, back, Math.min(1, dt * (flying ? 5 : 6)));
+  }
 
+  private aim({ station, at }: Agent, f: Frame, { mine, aside, wrapping }: Part): Aim {
+    if (!aside && !wrapping) {
+      const [x, y]: Point = STATIONS[station];
+      const bob: number = Math.sin(this.time * 1.7 + station * 1.6) * 3;
+
+      return { to: [x, y + bob], look: f.card };
+    }
     switch (station) {
-      case 0: {
-        if (!busy) return { to: [x + 92, y - 46], look: card };
-        const tip: number = lineX + row.w * span(v % 1, 0.1, 0.8);
-
-        return { to: [tip + 37, lineY - 37], look: [tip, lineY] };
-      }
-      case 1: {
-        const bounce: number = busy ? Math.abs(Math.sin(this.factoryTime * 15)) * 1.6 : 0;
-        const typed: number = lineX + row.w * flow(span(v % 1, 0.02, 0.98));
-
-        return { to: [x - 108, y - 3 + bounce], look: busy ? [typed, lineY] : card };
-      }
-      case 2: {
-        if (!mine) return { to: [x + 92, y], look: card };
-        // NOTE: the glass, not the head, is on the spot; at the end it comes up to the eye.
-        const { at: spot, eye } = f.review;
-        const to: Point = [x + mix(spot[0] - 14, 98, eye), y + mix(spot[1] - 54, 0, eye)];
-
-        return { to, look: [to[0] - 52, to[1] + 6] };
-      }
-      case 3: {
-        const look: Point = this.wrappingUp ? [at[0] + 14, at[1] + 26] : card;
-        const after: number = this.wrappingUp
-          ? Math.sin(span(this.after, 0.6, 1.05) * Math.PI) * 5
-          : 0;
-        if (!mine) return { to: [x - 92, y + 22 + after], look };
-        // NOTE: two nods, a hop, and a landing on the button: that is what lights the rocket.
-        const nod: number = Math.abs(Math.sin(span(f.x, 0.35, 0.42) * Math.PI * 2)) * 5;
-        const hop: number = span(f.x, 0.43, 0.5);
-        const held: number = hop * hop * (1 - ease(span(f.x, 0.56, 0.62))) * 13;
-        const kick: number = Math.sin(span(f.x, 0.62, 0.8) * Math.PI) * 12;
-        const push: number = Math.sin(span(f.x, 0.06, 0.27) * Math.PI) * 20;
-        const jump: number = Math.sin(hop * Math.PI) * 30;
-
-        return { to: [x - 92 - kick + push, y + 22 + nod - jump + held + after], look };
-      }
+      case PLAN:
+        return this.aimPlanner(f, mine);
+      case BUILD:
+        return this.aimBuilder(f, mine);
+      case REVIEW:
+        return this.aimReviewer(f, mine);
+      case SHIP:
+        return this.aimShipper(f, mine, at);
     }
   }
 
-  /** Seconds an agent takes to get where it is going. */
-  private paceOf(station: Quarter, f: Frame, mine: boolean, aside: boolean): number {
-    if (station === 3 && mine && f.x > 0.42 && f.x < 0.57) return 0.05;
-    const quick: boolean = station === 3 && (mine ? f.x > 0.28 : this.wrappingUp);
-    if ((mine && f.work < 1) || quick) return station === 2 ? f.review.pace : 0.13;
-    if (aside) return 0.34;
+  /** The line of the card that is worked on, as it lies at a station, and how far along it is. */
+  private lineAt(station: Quarter, work: number): { x: number; y: number; w: number; u: number } {
+    const [x, y]: Point = STATIONS[station];
+    const v: number = Math.min(3.999, work * 4);
+    const row = ROWS[quarter(v)];
 
-    return station === 3 ? 1.1 : 0.75;
+    return { x: x - 50, y: y - 45 + row.y, w: row.w, u: v % 1 };
+  }
+
+  /** The pen's tip is on the line, so the planner is up and to the right of it. */
+  private aimPlanner({ card, work }: Frame, mine: boolean): Aim {
+    const [x, y]: Point = STATIONS[PLAN];
+    if (!mine || work >= 1) return { to: [x + 92, y - 46], look: card };
+    const line = this.lineAt(PLAN, work);
+    const tip: number = line.x + line.w * span(line.u, 0.1, 0.8);
+
+    return { to: [tip + 37, line.y - 37], look: [tip, line.y] };
+  }
+
+  private aimBuilder({ card, work }: Frame, mine: boolean): Aim {
+    const [x, y]: Point = STATIONS[BUILD];
+    if (!mine || work >= 1) return { to: [x - 108, y - 3], look: card };
+    const line = this.lineAt(BUILD, work);
+    const bounce: number = Math.abs(Math.sin(this.factoryTime * 15)) * 1.6;
+    const typed: number = line.x + line.w * flow(span(line.u, 0.02, 0.98));
+
+    return { to: [x - 108, y - 3 + bounce], look: [typed, line.y] };
+  }
+
+  /** The glass, not the head, is on the spot; at the end it comes up to the eye. */
+  private aimReviewer({ card, review: turn }: Frame, mine: boolean): Aim {
+    const [x, y]: Point = STATIONS[REVIEW];
+    if (!mine) return { to: [x + 92, y], look: card };
+    const { at: spot, eye } = turn;
+    const to: Point = [x + mix(spot[0] - 14, 98, eye), y + mix(spot[1] - 54, 0, eye)];
+
+    return { to, look: [to[0] - 52, to[1] + 6] };
+  }
+
+  /** Two nods, a hop, and a landing on the button: that is what lights the rocket. */
+  private aimShipper({ card, x: time }: Frame, mine: boolean, at: Point): Aim {
+    const [x, y]: Point = STATIONS[SHIP];
+    const wrapping: boolean = this.wrappingUp;
+    const look: Point = wrapping ? [at[0] + 14, at[1] + 26] : card;
+    const after: number = wrapping ? Math.sin(span(this.after, 0.6, 1.05) * Math.PI) * 5 : 0;
+    if (!mine) return { to: [x - 92, y + 22 + after], look };
+
+    const nod: number = Math.abs(Math.sin(span(time, 0.35, 0.42) * Math.PI * 2)) * 5;
+    const hop: number = span(time, 0.43, 0.5);
+    const held: number = hop * hop * (1 - ease(span(time, 0.56, 0.62))) * 13;
+    const kick: number = Math.sin(span(time, 0.62, 0.8) * Math.PI) * 12;
+    const push: number = Math.sin(span(time, 0.06, 0.27) * Math.PI) * 20;
+    const jump: number = Math.sin(hop * Math.PI) * 30;
+
+    return { to: [x - 92 - kick + push, y + 22 + nod - jump + held + after], look };
+  }
+
+  /** Seconds an agent takes to get where it is going. */
+  private paceOf(station: Quarter, f: Frame, part: Part): number {
+    if (station === SHIP) return this.shipperPace(f, part);
+    if (part.mine && f.work < 1) return station === REVIEW ? f.review.pace : 0.13;
+
+    return part.aside ? 0.34 : 0.75;
+  }
+
+  private shipperPace({ x, work }: Frame, { mine, aside, wrapping }: Part): number {
+    const onButton: boolean = mine && x > 0.42 && x < 0.57;
+    if (onButton) return 0.05;
+    const busy: boolean = mine ? work < 1 || x > 0.28 : wrapping;
+    if (busy) return 0.13;
+
+    return aside ? 0.34 : 1.1;
   }
 
   private watch(a: Agent, f: Frame, look: Point, atWork: boolean): void {
@@ -622,10 +751,10 @@ export class SignInMotion {
     const dx: number = look[0] - a.at[0];
     const dy: number = look[1] - a.at[1];
     const far: number = Math.hypot(dx, dy) || 1;
-    const reach: number = station === 0 ? 6 - 1.5 * tools : 6;
+    const reach: number = station === PLAN ? 6 - 1.5 * tools : 6;
     let x: number = (dx / far) * reach;
     let y: number = Math.max(-9, (dy / far) * reach);
-    if (station === 3) {
+    if (station === SHIP) {
       // NOTE: under the helmet's brim, unless it is tipped back to follow the rocket up.
       const up: number = this.hatBack;
       x += 2 * up;
@@ -633,7 +762,7 @@ export class SignInMotion {
     }
     const l: number = Math.min(1, f.dt * 10);
     a.look = [mix(a.look[0], x, l), mix(a.look[1], y, l)];
-    if (station === 2 && atWork && f.review.eye > 0.4)
+    if (station === REVIEW && atWork && f.review.eye > 0.4)
       a.look = [mix(a.look[0], -5, l), mix(a.look[1], 0, l)];
     a.eyes.style.transform = px(a.look[0] * 0.7, a.look[1] * 0.7);
   }
@@ -641,7 +770,7 @@ export class SignInMotion {
   private tools(a: Agent, f: Frame, mine: boolean, out: boolean): void {
     const { station, tools, kit } = a;
     const eased: number = ease(tools);
-    if (station === 3) {
+    if (station === SHIP) {
       kit.style.opacity = (out ? clamp(tools * 3) : eased).toFixed(2);
       kit.style.transform = out
         ? px(0, -26 * (1 - easeOut(tools)))
@@ -654,9 +783,9 @@ export class SignInMotion {
       kit.style.transform = `scale(${Math.max(0, size).toFixed(3)})`;
     }
 
-    if (station === 0) this.pen(f, mine);
-    else if (station === 1) this.keyboard(f, mine);
-    else if (station === 2) this.glass(a, f, mine);
+    if (station === PLAN) this.pen(f, mine);
+    else if (station === BUILD) this.keyboard(f, mine);
+    else if (station === REVIEW) this.glass(a, f, mine);
     else this.helmet(f, mine);
   }
 

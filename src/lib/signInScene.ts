@@ -10,6 +10,11 @@ type Four<T> = readonly [T, T, T, T];
 /** One of the four stations, or one of the card's four lines. */
 export type Quarter = 0 | 1 | 2 | 3;
 export const QUARTERS: Four<Quarter> = [0, 1, 2, 3];
+/** The stations, in the order the card visits them. */
+export const PLAN = 0;
+export const BUILD = 1;
+export const REVIEW = 2;
+export const SHIP = 3;
 
 export function quarter(n: number): Quarter {
   const i: number = Math.floor(n) % 4;
@@ -100,14 +105,14 @@ const CARD: number[] = [
   32, 4, 90, 4, 94.4, 4, 98, 7.6, 98, 12, 98, 92, 98, 96.4, 94.4, 100, 90, 100, -26, 100, -30.4,
   100, -34, 96.4, -34, 92, -34, 12, -34, 7.6, -30.4, 4, -26, 4,
 ];
-const SHIP: number[] = [
+const ROCKET: number[] = [
   32, 4, 32, 4, 44, 14, 50, 30, 50, 50, 50, 84, 50, 92, 46, 97, 40, 97, 24, 97, 18, 97, 14, 92, 14,
   84, 14, 50, 14, 30, 20, 14, 32, 4,
 ];
 
 /** The outline between card (0) and rocket (1), folded `u` sideways and `v` upward. */
 export function hull(u: number, v: number): string {
-  const n: string[] = CARD.map((c, i) => mix(c, SHIP[i] ?? c, i % 2 ? v : u).toFixed(2));
+  const n: string[] = CARD.map((c, i) => mix(c, ROCKET[i] ?? c, i % 2 ? v : u).toFixed(2));
   const p = (i: number): string => `${n[i * 2]} ${n[i * 2 + 1]}`;
   const c = (i: number): string => `C${p(i)} ${p(i + 1)} ${p(i + 2)}`;
 
@@ -208,20 +213,29 @@ const DOTS: Four<{ r: number; opacity: number }> = [
   { r: 2, opacity: 0.7 },
 ];
 /** Where no star goes: the planner, the shipper and the button. */
-const BUSY: Point[] = [STATIONS[0], STATIONS[3], [983, 258]];
+const BUSY: Point[] = [STATIONS[PLAN], STATIONS[SHIP], [983, 258]];
 
-/** One star for every ticket shipped, over the top of the page and clear of the sign-in, in %. */
+/** Clear of the sign-in, the theme button, the busy spots and the other stars. In %. */
+function isFree(x: number, y: number, stars: Star[]): boolean {
+  const near = (px: number, py: number, d: number): boolean =>
+    Math.hypot(x * 12.8 - px, y * 7.6 - py) < d;
+  const overSignIn: boolean = Math.abs(x - 50) < 13 && y > 11;
+  const overButton: boolean = x > 92 && y < 10;
+  if (overSignIn || overButton) return false;
+
+  return (
+    !BUSY.some(([px, py]) => near(px, py, 105)) &&
+    !stars.some((s) => near(s.x * 12.8, s.y * 7.6, 62))
+  );
+}
+
+/** One star for every ticket shipped, over the top of the page, in %. */
 function scatter(): Star[] {
   const stars: Star[] = [];
   for (let n = 1; stars.length < 25 && n < 400; n++) {
     const x: number = 3 + halton(n, 2) * 92;
-    const side: number = Math.abs(x - 50);
-    const y: number = 4 + halton(n, 3) * (side > 26 ? 46 : 22);
-    const near = (px: number, py: number, d: number): boolean =>
-      Math.hypot(x * 12.8 - px, y * 7.6 - py) < d;
-    if ((side < 13 && y > 11) || (x > 92 && y < 10)) continue;
-    if (BUSY.some(([px, py]) => near(px, py, 105))) continue;
-    if (stars.some((s) => near(s.x * 12.8, s.y * 7.6, 62))) continue;
+    const y: number = 4 + halton(n, 3) * (Math.abs(x - 50) > 26 ? 46 : 22);
+    if (!isFree(x, y, stars)) continue;
 
     const i: number = stars.length;
     const big: boolean = i % 5 === 2;
@@ -284,60 +298,88 @@ export interface Review {
   pace: number;
 }
 
-/** Two lines, a line with a bug in it, a last line, then a look at us. `g` is 0 to 1. */
-export function review(g: number, t: number): Review {
-  const i: Quarter = quarter(LOOKS.filter(([start]) => g >= start).length - 1);
-  const u: number = span(g, ...LOOKS[i]);
-  const end = (line: Quarter): Point => [ROWS[line].w + 28, ROWS[line].y + 3];
-  const from: Point = i ? end(quarter(i - 1)) : [120, 27];
-  const to: Point = end(i);
-
-  const w: number = span(g, ...LOOKS[2]);
+/** The bug on line three: it strolls, runs, and shakes once the glass goes up. `w` is 0 to 1. */
+function bugAt(w: number, t: number): Point {
   const calm: number = 1 - ease(span(w, 0, 0.16));
   const run: number = Math.sin(span(w, 0.3, 0.5) * Math.PI * 3) * 6.5;
   const fear: number = w > 0.5 && w < 0.73 ? Math.sin(t * 60) * 0.5 : 0;
-  const bug: Point = [48 + Math.sin(t * 1.3) * 11 * calm + run + fear, ROWS[2].y - 2.4];
 
-  // NOTE: the swat goes up over the shoulder, held for a beat, slam, a small bounce, a peek underneath.
+  return [48 + Math.sin(t * 1.3) * 11 * calm + run + fear, ROWS[2].y - 2.4];
+}
+
+interface Swat {
+  /** How far the glass is up, 0 to 1. */
+  up: number;
+  swing: number;
+  jolt: number;
+}
+
+/** Up over the shoulder, held for a beat, slam, a small bounce, a peek underneath. */
+function swatAt(w: number, t: number): Swat {
   const up: number = ease(span(w, 0.5, 0.62)) * (1 - Math.pow(span(w, 0.7, 0.73), 2));
   const held: number = w > 0.62 && w < 0.7 ? Math.sin(t * 34) * 1.6 : 0;
   const bounce: number = 8 * Math.sin(span(w, 0.757, 0.8) * Math.PI);
   const peek: number = 34 * Math.sin(span(w, 0.81, 0.9) * Math.PI);
   const jolt: number = Math.sin(span(w, 0.727, 0.78) * Math.PI);
 
-  let at: Point;
-  let zoom: number = 1.75;
-  let pace: number = 0.13;
-  if (i === 2) {
-    const a: number = ease(span(u, 0, 0.17));
-    const b: number = ease(span(u, 0.89, 0.955));
-    const start: number = Math.sin(span(u, 0.18, 0.28) * Math.PI);
-    at = [
+  return { up, swing: 82 * up + held + bounce + peek, jolt };
+}
+
+type Glass = Pick<Review, 'at' | 'zoom' | 'pace'>;
+
+/** The glass along a line without a bug: there, and once back and forth. */
+function readLine(u: number, from: Point, to: Point): Glass {
+  const k: number = ease(span(u, 0, 0.16));
+  const scan: number = Math.sin(span(u, 0.05, 0.74) * Math.PI);
+
+  return {
+    at: [mix(from[0], to[0], k) - scan * 40, mix(from[1], to[1], k)],
+    zoom: 1.75,
+    pace: 0.13,
+  };
+}
+
+/** The glass on the bug: it starts, closes in, swats, and goes on to the line's end. */
+function hunt(u: number, from: Point, to: Point, bug: Point, { up, jolt }: Swat): Glass {
+  const a: number = ease(span(u, 0, 0.17));
+  const b: number = ease(span(u, 0.89, 0.955));
+  const start: number = Math.sin(span(u, 0.18, 0.28) * Math.PI);
+  const chasing: boolean = u >= 0.25 && u <= 0.9;
+  const chase: number = u < 0.5 ? 0.07 : 0.045;
+
+  return {
+    at: [
       mix(mix(from[0], bug[0], a), to[0], b) + start * 8 + up * 5 - jolt * 2,
       mix(mix(from[1], bug[1], a), to[1], b) - start * 4 + 2 * span(u, 0.5, 0.7) + jolt * 7,
-    ];
-    zoom += 0.45 * ease(span(u, 0.28, 0.38)) * (1 - ease(span(u, 0.8, 0.9)));
-    if (u >= 0.25 && u <= 0.9) pace = u < 0.5 ? 0.07 : 0.045;
-  } else {
-    const k: number = ease(span(u, 0, 0.16));
-    const scan: number = Math.sin(span(u, 0.05, 0.74) * Math.PI);
-    at = [mix(from[0], to[0], k) - scan * 40, mix(from[1], to[1], k)];
-  }
+    ],
+    zoom: 1.75 + 0.45 * ease(span(u, 0.28, 0.38)) * (1 - ease(span(u, 0.8, 0.9))),
+    pace: chasing ? chase : 0.13,
+  };
+}
 
+/** Two lines, a line with a bug in it, a last line, then a look at us. `g` is 0 to 1. */
+export function review(g: number, t: number): Review {
+  const i: Quarter = quarter(LOOKS.filter(([start]) => g >= start).length - 1);
+  const u: number = span(g, ...LOOKS[i]);
+  const end = (line: Quarter): Point => [ROWS[line].w + 28, ROWS[line].y + 3];
+  const from: Point = i ? end(quarter(i - 1)) : [120, 27];
+
+  const w: number = span(g, ...LOOKS[2]);
+  const bug: Point = bugAt(w, t);
+  const swat: Swat = swatAt(w, t);
+  const glass: Glass = i === 2 ? hunt(u, from, end(i), bug, swat) : readLine(u, from, end(i));
   const tick = (line: Quarter): number =>
     easeOut(line === 2 ? span(w, 0.955, 0.995) : span(span(g, ...LOOKS[line]), 0.84, 0.99));
 
   return {
-    at,
-    zoom,
+    ...glass,
     bug,
     scared: w > 0.3,
-    swing: 82 * up + held + bounce + peek,
-    jolt,
+    swing: swat.swing,
+    jolt: swat.jolt,
     hit: span(w, 0.73, 0.95),
     ticks: [tick(0), tick(1), tick(2), tick(3)],
     eye: ease(span(g, 0.795, 0.86)),
     wink: Math.sin(span(g, 0.915, 0.943) * Math.PI),
-    pace,
   };
 }
