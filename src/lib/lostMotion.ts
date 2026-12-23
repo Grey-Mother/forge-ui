@@ -1,3 +1,4 @@
+import { one, px, type Drawn } from './signInMotion';
 import { RAD, ease, mix, type Point } from './signInScene';
 
 /** The 0 of the 404 is an orbit: its middle, its radius, and the angle where the agent slipped off. */
@@ -19,23 +20,15 @@ const BEND: Point = [
 ];
 
 const at = ([x, y]: Point): string => `${x.toFixed(2)} ${y.toFixed(2)}`;
-const px = ([x, y]: Point): string => `translate(${x.toFixed(2)}px,${y.toFixed(2)}px)`;
-
-function part(root: Element, name: string): HTMLElement | SVGElement {
-  const el = root.querySelector<HTMLElement | SVGElement>(`[data-${name}]`);
-  if (!el) throw new Error(`The 404 drawing has no ${name}`);
-
-  return el;
-}
 
 /** Moves the 404's agent, frame by frame. It writes to the elements, so React renders once. */
 export class LostMotion {
   private readonly root: HTMLElement;
-  private readonly agent: HTMLElement | SVGElement;
-  private readonly eyes: HTMLElement | SVGElement;
-  private readonly ring: HTMLElement | SVGElement;
-  private readonly trail: HTMLElement | SVGElement;
-  private readonly home: HTMLElement | SVGElement;
+  private readonly agent: Drawn;
+  private readonly eyes: Drawn;
+  private readonly ring: Drawn;
+  private readonly trail: Drawn;
+  private readonly home: Drawn;
   private readonly still: boolean = matchMedia('(prefers-reduced-motion: reduce)').matches;
   private readonly listening = new AbortController();
   private raf: number = 0;
@@ -51,11 +44,11 @@ export class LostMotion {
 
   constructor(root: HTMLElement) {
     this.root = root;
-    this.agent = part(root, 'agent');
-    this.eyes = part(root, 'eyes');
-    this.ring = part(root, 'ring');
-    this.trail = part(root, 'trail');
-    this.home = part(root, 'home');
+    this.agent = one(root, 'agent');
+    this.eyes = one(root, 'eyes');
+    this.ring = one(root, 'ring');
+    this.trail = one(root, 'trail');
+    this.home = one(root, 'home');
   }
 
   start(): void {
@@ -134,10 +127,10 @@ export class LostMotion {
     const along = (i: 0 | 1): number => v * v * EXIT[i] + 2 * v * u * BEND[i] + u * u * lost[i];
     const flown: Point = [along(0), along(1)];
     const place: Point = this.away > 0 ? flown : onRing(SLIPPED_AT + this.round);
-    this.agent.style.transform = `${px(place)} rotate(${(Math.sin(t * 0.9) * 9 * u).toFixed(2)}deg)`;
-    this.eyes.style.transform = px(this.gaze);
+    this.agent.style.transform = `${px(...place)} rotate(${(Math.sin(t * 0.9) * 9 * u).toFixed(2)}deg)`;
+    this.eyes.style.transform = px(...this.gaze);
 
-    // The ring closes as the agent comes back. Two arcs: one cannot go all the way round.
+    // NOTE: the ring closes as the agent comes back. Two arcs: one cannot go all the way round.
     const gap: number = GAP * u;
     const arc = (degrees: number): string => `A${RADIUS} ${RADIUS} 0 0 1 ${at(onRing(degrees))}`;
     this.ring.setAttribute(

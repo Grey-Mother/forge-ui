@@ -101,8 +101,11 @@ export function SessionGate({ children }: { children: ReactNode }) {
 
   if (error) return <NoAnswer reason={error.message} onRetry={() => void refetch()} />;
   return (
-    // NOTE: only for screen readers. To see, a word that is gone in a moment is a flicker.
-    <p role="status" className="sr-only">
+    // NOTE: shows only after a second, since a word that is gone in a moment is a flicker.
+    <p
+      role="status"
+      className="text-muted grid min-h-dvh animate-[pop_0.24s_1s_backwards] place-items-center text-body"
+    >
       Loading…
     </p>
   );

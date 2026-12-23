@@ -19,7 +19,7 @@ it('leads to the board, and brings the agent back to its ring and lets it go aga
   const play = (seconds: number) => {
     for (let i = 0; i < seconds / 0.05; i++) tick((now += 50));
   };
-  // How far the agent is from the middle of the ring, whose radius is 84.
+  // NOTE: how far the agent is from the middle of the ring, whose radius is 84.
   const fromMiddle = (): number => {
     const [x, y] = screen.getByRole('button').style.transform.match(/-?[\d.]+/g) ?? [];
     return Math.hypot(Number(x) - 320, Number(y) - 180);

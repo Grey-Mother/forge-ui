@@ -46,7 +46,8 @@ export interface LastPerson {
 const isLastPerson = (value: unknown): value is LastPerson =>
   typeof value === 'object' &&
   value !== null &&
-  ['name', 'initials', 'color'].every((key) => typeof Reflect.get(value, key) === 'string');
+  ['name', 'initials'].every((key) => typeof Reflect.get(value, key) === 'string') &&
+  /^#[0-9a-f]{6}$/i.test(String(Reflect.get(value, 'color')));
 
 /** The first letters of the first and the last word: "MC". */
 function initialsOf(name: string): string {
@@ -68,7 +69,7 @@ export function rememberPerson({ nickname, name, email }: Me): void {
     if (called) localStorage.setItem(PERSON_KEY, JSON.stringify(person));
     else localStorage.removeItem(PERSON_KEY);
   } catch {
-    // Without storage the page greets everyone alike.
+    // NOTE: without storage the page greets everyone alike.
   }
 }
 

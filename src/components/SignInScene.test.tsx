@@ -20,7 +20,7 @@ it('takes a card through all four stations, and adds a star for it', () => {
   motion.step(0.05);
   expect(stars()).toBe(5);
   let launched = false;
-  // The review and the launch run slower than a beat, so a round is longer than four of them.
+  // NOTE: the review and the launch run slower than a beat, so a round is longer than four of them.
   for (let frame = 0; frame < (BEAT * 6.5) / 0.05; frame++) {
     motion.step(0.05);
     launched ||= rocket?.style.opacity === '1';

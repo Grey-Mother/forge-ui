@@ -80,27 +80,29 @@ describe('SessionGate', () => {
     expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
   });
 
-  it('greets who signed in last in this browser, by their first name or nickname', async () => {
-    answer(meAs('member'));
+  it.each([
+    { nickname: undefined, heading: 'Welcome back, Maya' },
+    { nickname: 'Captain M', heading: 'Welcome back, Captain M' },
+  ])('greets who signed in last in this browser: $heading', async ({ nickname, heading }) => {
+    answer({ ...meAs('member'), nickname });
     open();
     await screen.findByLabelText('Note');
     cleanup();
     signedOut();
     open();
-    expect(await screen.findByRole('heading', { name: 'Welcome back, Maya' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
     expect(screen.getByText('MC')).toBeInTheDocument();
-    cleanup();
-
-    answer({ ...meAs('member'), nickname: 'Captain M' });
-    open();
-    await screen.findByLabelText('Note');
-    cleanup();
-    signedOut();
-    open();
-    expect(
-      await screen.findByRole('heading', { name: 'Welcome back, Captain M' }),
-    ).toBeInTheDocument();
   });
+
+  it.each(['{', 'null', '{"name":"Maya"}', '{"name":"Maya","initials":"M","color":"red;"}'])(
+    'greets everyone alike when the browser kept %s',
+    async (kept) => {
+      localStorage.setItem('forge-ui:last-person', kept);
+      signedOut();
+      open();
+      expect(await screen.findByRole('heading', { name: 'Welcome to Forge' })).toBeInTheDocument();
+    },
+  );
 
   it('goes on to the page that was asked for before the sign-in, once', async () => {
     signedOut();

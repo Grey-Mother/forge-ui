@@ -1,7 +1,7 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { setPref, usePref } from '../lib/prefs';
 import type { LastPerson } from '../lib/signIn';
-import { RING, SignInMotion, type Pose } from '../lib/signInMotion';
+import { LAMP_OFF, RING, SignInMotion, type Pose } from '../lib/signInMotion';
 import { CODE, KEYS, QUARTERS, ROWS, SCENE, STARS, tickPath } from '../lib/signInScene';
 import { Icon } from './ui';
 
@@ -162,7 +162,7 @@ function Glass() {
         </g>
         <g data-face opacity="0">
           <circle r="16" fill="var(--color-claude)" />
-          <rect data-big-eye x="-6.5" y="-6.5" width="13" height="13" rx="6.5" fill="#3d1a0e" />
+          <rect data-big-eye x="-6.5" y="-6.5" width="13" height="13" rx="6.5" fill="var(--eye)" />
         </g>
         <path data-glint d="M-5 -20L3 -20L-9 20L-17 20Z" fill="#fff" opacity=".22" />
       </g>
@@ -300,7 +300,7 @@ function LaunchButton() {
       <rect x="-17" y="9" width="34" height="5" rx="2" fill="#4a4a50" />
       <rect x="-24" y="13" width="48" height="20" rx="4.5" fill="#2b2b30" stroke="var(--faint)" />
       <path d="M-18 28l5 -9h5l-5 9ZM-8 28l5 -9h5l-5 9ZM2 28l5 -9h5l-5 9Z" fill="#f3b63f" />
-      <circle data-lamp cx="17.5" cy="23.5" r="2.2" fill="#77777e" />
+      <circle data-lamp cx="17.5" cy="23.5" r="2.2" fill={LAMP_OFF} />
     </svg>
   );
 }

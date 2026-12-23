@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { meAs, signedIn } from '../test/helpers';
-import { AppShell, PageError } from './AppShell';
+import { AppShell, PageError, RouteError } from './AppShell';
 import { Dialog } from './Dialog';
 
 afterEach(() => {
@@ -159,4 +159,25 @@ it('loads a page that failed while signed out again once someone is signed in', 
   answer(meAs('member'));
   await askAgain();
   expect(reload).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { path: '/no-such-page', heading: 'Oh no…' },
+  { path: '/broken', heading: 'Something broke' },
+])('shows "$heading" for $path', async ({ path, heading }) => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const Broken = () => {
+    throw new Error('No luck');
+  };
+  const router = createMemoryRouter(
+    [
+      { path: 'broken', element: <Broken />, errorElement: <RouteError /> },
+      { path: '*', element: <RouteError /> },
+    ],
+    { initialEntries: [path] },
+  );
+  const { unmount } = render(<RouterProvider router={router} />);
+  expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
+  // NOTE: before the page's head is emptied, where React keeps the title.
+  unmount();
 });

@@ -95,7 +95,7 @@ export const CODE: Four<{ x: number; y: number; w: number }> = [
   { x: 23, y: 80, w: 9 },
 ];
 
-// The same outline twice, as a card and as a rocket, so one can bend into the other.
+// NOTE: the same outline twice, as a card and as a rocket, so one can bend into the other.
 const CARD: number[] = [
   32, 4, 90, 4, 94.4, 4, 98, 7.6, 98, 12, 98, 92, 98, 96.4, 94.4, 100, 90, 100, -26, 100, -30.4,
   100, -34, 96.4, -34, 92, -34, 12, -34, 7.6, -30.4, 4, -26, 4,
@@ -298,7 +298,7 @@ export function review(g: number, t: number): Review {
   const fear: number = w > 0.5 && w < 0.73 ? Math.sin(t * 60) * 0.5 : 0;
   const bug: Point = [48 + Math.sin(t * 1.3) * 11 * calm + run + fear, ROWS[2].y - 2.4];
 
-  // The swat: up over the shoulder, held for a beat, slam, a small bounce, a peek underneath.
+  // NOTE: the swat goes up over the shoulder, held for a beat, slam, a small bounce, a peek underneath.
   const up: number = ease(span(w, 0.5, 0.62)) * (1 - Math.pow(span(w, 0.7, 0.73), 2));
   const held: number = w > 0.62 && w < 0.7 ? Math.sin(t * 34) * 1.6 : 0;
   const bounce: number = 8 * Math.sin(span(w, 0.757, 0.8) * Math.PI);

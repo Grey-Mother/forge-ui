@@ -1452,23 +1452,8 @@ dialog.orbit-sheet::backdrop {
     border-radius: 50%;
     background: var(--color-claude);
     animation:
-      sign-in-morph 2.8s ease-in-out infinite,
+      orbit-morph 2.8s ease-in-out infinite,
       sign-in-inhale 3.4s ease-in-out infinite;
-  }
-  @keyframes sign-in-morph {
-    0%,
-    100% {
-      border-radius: 52% 48% 50% 50%/50% 52% 48% 50%;
-    }
-    25% {
-      border-radius: 60% 40% 55% 45%/45% 58% 42% 55%;
-    }
-    50% {
-      border-radius: 44% 56% 40% 60%/58% 42% 58% 42%;
-    }
-    75% {
-      border-radius: 56% 44% 62% 38%/42% 55% 45% 58%;
-    }
   }
   @keyframes sign-in-inhale {
     0%,

@@ -36,18 +36,19 @@ export type Pose = 'idle' | 'sad';
 export const RING = { x: 110, y: 112, r: 72 } as const;
 /** What the crew looks at when there is bad news. */
 const SIGN_IN: Point = [640, 250];
+/** The launch button's lamp before a launch. */
+export const LAMP_OFF: string = '#77777e';
 /** Below this width the factory would run into the sign-in. */
 const FACTORY_MIN_WIDTH: number = 960;
-const EYE: string = '#3d1a0e';
 
-type Drawn = HTMLElement | SVGElement;
+export type Drawn = HTMLElement | SVGElement;
 
 function all(root: Element, name: string): Drawn[] {
   return [...root.querySelectorAll<Drawn>(`[data-${name}]`)];
 }
-function one(root: Element, name: string): Drawn {
+export function one(root: Element, name: string): Drawn {
   const [el] = all(root, name);
-  if (!el) throw new Error(`The sign-in scene has no ${name}`);
+  if (!el) throw new Error(`The drawing has no ${name}`);
 
   return el;
 }
@@ -55,7 +56,8 @@ function one(root: Element, name: string): Drawn {
 function set(el: Element, attributes: Record<string, string | number>): void {
   for (const [name, value] of Object.entries(attributes)) el.setAttribute(name, String(value));
 }
-const px = (x: number, y: number): string => `translate(${x.toFixed(2)}px,${y.toFixed(2)}px)`;
+export const px = (x: number, y: number): string =>
+  `translate(${x.toFixed(2)}px,${y.toFixed(2)}px)`;
 const svgMove = (x: number, y: number): string => `translate(${x.toFixed(2)} ${y.toFixed(2)})`;
 
 function drawTick(el: Element, done: number): void {
@@ -166,9 +168,10 @@ export class SignInMotion {
       this.raf = requestAnimationFrame(this.frame);
       return;
     }
-    // One still picture: the planner in the middle of the work.
+    // NOTE: one still picture: the planner in the middle of the work.
     this.factoryTime = BEAT * 0.45;
     for (let i = 0; i < 40; i++) this.factory(0.05, 0);
+    window.addEventListener('resize', () => this.factory(0, 0), { signal });
   }
 
   stop(): void {
@@ -233,7 +236,7 @@ export class SignInMotion {
     if (pose === 'idle')
       this.stir(!!button?.matches(':hover, :focus') || (!!pointer && pointer.far < 85));
 
-    // Drifts off over a few seconds, wakes in a fraction of one.
+    // NOTE: drifts off over a few seconds, wakes in a fraction of one.
     const nap: boolean = pose === 'idle' && !this.awake;
     this.doze = clamp(this.doze + (nap ? dt / 4.2 : -dt / 0.3));
     this.nod += dt * this.doze;
@@ -277,8 +280,8 @@ export class SignInMotion {
       'transition:none',
       `height:${height.toFixed(2)}px`,
       `width:${width.toFixed(2)}px`,
-      `background:${shut ? 'none' : EYE}`,
-      `border:${shut ? `2.2px solid ${EYE};border-top:0` : '0'}`,
+      `background:${shut ? 'none' : 'var(--eye)'}`,
+      `border:${shut ? `2.2px solid var(--eye);border-top:0` : '0'}`,
       `border-radius:${shut ? '0 0 9px 9px' : '5px'}`,
     ].join(';');
     for (const eye of this.list('eye')) eye.style.cssText = dozing ? css : '';
@@ -335,7 +338,7 @@ export class SignInMotion {
   private advance(dt: number, advance: number): Frame {
     const before: number = this.factoryTime / BEAT;
     const station: Quarter = quarter(before);
-    // The review and the launch have more to show, so they take longer.
+    // NOTE: the review and the launch have more to show, so they take longer.
     const slow: number = station === 3 ? 0.72 : station === 2 && before % 1 < WORK ? 0.47 : 1;
     this.factoryTime += advance * slow;
 
@@ -370,7 +373,7 @@ export class SignInMotion {
     el.style.opacity = opacity.toFixed(2);
     el.style.transform = `${px(...card)} rotate(${tilt.toFixed(2)}deg) scale(${scale.toFixed(3)})`;
 
-    // A bug slips in while line three is typed, and rides along until the reviewer finds it.
+    // NOTE: a bug slips in while line three is typed, and rides along until the reviewer finds it.
     const slipped: number =
       now === 1 ? span(work * 4, 2.55, 2.75) : now === 2 && turn.hit < 1 ? 1 : 0;
     this.bug(one(el, 'bug'), turn, slipped, now === 2);
@@ -441,7 +444,7 @@ export class SignInMotion {
       u < 1 ? `drop-shadow(0 12px 10px rgb(0 0 0 / ${(0.13 * (1 - u)).toFixed(3)}))` : 'none';
     set(this.part('hull'), { d: hull(u, v), 'stroke-opacity': mix(0.45, 1, u).toFixed(2) });
 
-    // The code rides along, and the four checks become one.
+    // NOTE: the code rides along, and the four checks become one.
     for (const i of QUARTERS) {
       const row = ROWS[i];
       const line = CODE[i];
@@ -508,7 +511,7 @@ export class SignInMotion {
     box.style.transform = `${px(homeX - 92, homeY + 48)} scale(${k.toFixed(3)})`;
     set(this.part('knob'), { transform: svgMove(0, pressed) });
     const lit: boolean = on ? x > 0.505 : this.after >= 0;
-    set(this.part('lamp'), { fill: lit ? '#6dbf73' : '#77777e' });
+    set(this.part('lamp'), { fill: lit ? '#6dbf73' : LAMP_OFF });
   }
 
   // --- The crew ------------------------------------------------------------------------------
@@ -524,7 +527,7 @@ export class SignInMotion {
     const idle: boolean = this.pose === 'idle';
     const mine: boolean = station === now;
     const wrapping: boolean = station === 3 && this.wrappingUp;
-    // Out of the card's way: while working on it, and as it comes in.
+    // NOTE: out of the card's way: while working on it, and as it comes in.
     const next: boolean = station === (now + 1) % 4 && (now < 3 ? moved > 0.3 : x > 0.78);
     const aside: boolean = mine ? now === 3 || moved < 0.3 : next;
 
@@ -543,7 +546,7 @@ export class SignInMotion {
     }
     this.watch(a, f, idle ? look : SIGN_IN, mine && idle);
 
-    // Tools come out as the card arrives, and go away as soon as the job is done.
+    // NOTE: tools come out as the card arrives, and go away as soon as the job is done.
     const job: boolean = now === 3 ? this.after < 1.2 : f.work < 1;
     const coming: boolean = aside && (now < 3 ? moved > 0.5 : x > 0.86);
     const out: boolean = idle && (mine ? job : wrapping ? this.after < 1.2 : coming);
@@ -576,7 +579,7 @@ export class SignInMotion {
       }
       case 2: {
         if (!mine) return { to: [x + 92, y], look: card };
-        // The glass, not the head, is on the spot; at the end it comes up to the eye.
+        // NOTE: the glass, not the head, is on the spot; at the end it comes up to the eye.
         const { at: spot, eye } = f.review;
         const to: Point = [x + mix(spot[0] - 14, 98, eye), y + mix(spot[1] - 54, 0, eye)];
 
@@ -588,7 +591,7 @@ export class SignInMotion {
           ? Math.sin(span(this.after, 0.6, 1.05) * Math.PI) * 5
           : 0;
         if (!mine) return { to: [x - 92, y + 22 + after], look };
-        // Two nods, a hop, and a landing on the button: that is what lights the rocket.
+        // NOTE: two nods, a hop, and a landing on the button: that is what lights the rocket.
         const nod: number = Math.abs(Math.sin(span(f.x, 0.35, 0.42) * Math.PI * 2)) * 5;
         const hop: number = span(f.x, 0.43, 0.5);
         const held: number = hop * hop * (1 - ease(span(f.x, 0.56, 0.62))) * 13;
@@ -620,7 +623,7 @@ export class SignInMotion {
     let x: number = (dx / far) * reach;
     let y: number = Math.max(-9, (dy / far) * reach);
     if (station === 3) {
-      // Under the helmet's brim, unless it is tipped back to follow the rocket up.
+      // NOTE: under the helmet's brim, unless it is tipped back to follow the rocket up.
       const up: number = this.hatBack;
       x += 2 * up;
       y = Math.max(-9 + 10 * tools - 4.5 * up * tools, (dy / far) * reach + 3 * tools * (1 - up));
