@@ -1,4 +1,4 @@
-import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router';
@@ -37,6 +37,14 @@ function open(entry = '/') {
 
   return client;
 }
+
+/** The network goes away and comes back. */
+const reconnect = () =>
+  act(async () => {
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+    await Promise.resolve();
+  });
 
 const button = () => screen.findByRole('link', { name: 'Continue with Google' });
 
@@ -193,6 +201,24 @@ describe('SessionGate', () => {
     answer({ ...meAs('viewer'), id: 'u-noa' });
     act(() => void window.dispatchEvent(new Event('visibilitychange')));
     await waitFor(() => expect(assign).toHaveBeenCalledWith('/'));
+  });
+
+  it('leaves the sign-in page as it is when the network comes back', async () => {
+    signedOut();
+    open();
+    const link = await button();
+    await reconnect();
+    expect(link).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('asks again when the network comes back and forge had not answered', async () => {
+    answer({ description: 'No' }, 403);
+    open();
+    await screen.findByRole('button', { name: 'Try again' });
+    answer(meAs('member'));
+    await reconnect();
+    expect(await screen.findByLabelText('Note')).toBeInTheDocument();
   });
 
   it('offers another try when forge does not answer', async () => {
