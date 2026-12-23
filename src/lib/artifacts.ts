@@ -1,3 +1,4 @@
+import { DAY_MS } from './format';
 import { invalidIf, type Invalid } from '../components/Field';
 import type { ArtifactSummary, ArtifactType, CreateArtifact } from '../api/types';
 import { ARTIFACT_TYPES } from '../api/types';
@@ -125,7 +126,6 @@ export const authorOf = (
   nameOf: (email: string) => string,
 ): string => (isAgent(artifact) ? 'Agent' : nameOf(artifact.user_id));
 
-const DAY_MS = 86_400_000;
 const midnight = (d: Date): number =>
   new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 

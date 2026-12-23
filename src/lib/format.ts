@@ -1,3 +1,5 @@
+export const DAY_MS: number = 86_400_000;
+
 /** How long ago a time was. Takes epoch ms or an ISO date-time. */
 export function ago(when?: number | string) {
   const ms = typeof when === 'string' ? Date.parse(when) : when;
@@ -20,6 +22,10 @@ export function money(usd?: number): string {
 
 /** A time in full, as this browser writes it. */
 export const dateTime = (iso: string): string => new Date(iso).toLocaleString();
+
+/** A day as this browser writes it: `22 Mar 2027`. */
+export const day = (when: number | string): string =>
+  new Date(when).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** How long something took: `42s`, `14m`, `1h 10m`, `3d 3h`. */
 export function duration(ms: number): string {

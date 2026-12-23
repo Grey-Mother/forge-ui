@@ -68,6 +68,22 @@ it('passes /api to forge, and forge reaches its database', async () => {
   expect(await response.json()).toMatchObject({ status: 'ok' });
 });
 
+it('answers 404, not the app, to a client that asks how to sign in', async () => {
+  const response = await fetch(`${UI}/.well-known/oauth-protected-resource`);
+  expect(response.status).toBe(404);
+});
+
+it('passes /mcp to forge, not to the app', async () => {
+  const response = await fetch(`${UI}/mcp`, {
+    method: 'POST',
+    headers: { ...headers(), Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  });
+  // NOTE: the forge of devstack has sign-in off, so it lists its tools; another one asks for a token.
+  expect([200, 401]).toContain(response.status);
+  expect(response.headers.get('content-type')).toMatch(/json|event-stream/);
+});
+
 it.each([
   { method: 'GET', path: '/api/docs' },
   { method: 'GET', path: '/api/metrics' },

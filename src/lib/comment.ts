@@ -35,10 +35,15 @@ export function componentsOf(el: Element, most = 4): string[] {
 
 export function describeElement(el: Element): CommentTarget {
   const shell: Node = el.cloneNode(false);
+  // NOTE: a comment goes to a Claude session, and a token on the page must not go with it.
+  const isSecret: boolean = !!el.closest('[data-secret]') || !!el.querySelector('[data-secret]');
+  if (isSecret && shell instanceof Element) shell.removeAttribute('href');
   return {
     page: location.pathname + location.search,
     element: shell instanceof Element ? shell.outerHTML.replace(/<\/[^>]+>$/, '') : '',
-    text: (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 200),
+    text: isSecret
+      ? '(left out: it has a token)'
+      : (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 200),
     components: componentsOf(el),
   };
 }

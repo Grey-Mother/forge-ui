@@ -241,6 +241,7 @@ export const SIGN_IN_URL: string = `${API_BASE}/v1/auth/login`;
 const BAD_REQUEST: number = 400;
 const UNAUTHORIZED: number = 401;
 const FORBIDDEN: number = 403;
+const NOT_FOUND: number = 404;
 const CONFLICT: number = 409;
 
 /** Forge does not know who is asking: nobody signed in, or the session is over. */
@@ -254,6 +255,10 @@ export const isForbidden = (error: unknown): boolean =>
 /** Forge's contract does not take what was sent. */
 export const isInvalidRequest = (error: unknown): boolean =>
   error instanceof ApiError && error.status === BAD_REQUEST;
+
+/** Forge has no such thing, or not any more. */
+export const isNotFound = (error: unknown): boolean =>
+  error instanceof ApiError && error.status === NOT_FOUND;
 
 /** What forge has does not allow it: an email that is taken, or an admin it is deployed with. */
 export const isConflict = (error: unknown): boolean =>
@@ -269,6 +274,19 @@ export const getMe = (): Promise<Types.Me> => request<Types.Me>('/v1/users/me');
 /** Changes what the signed-in person is called. */
 export const updateMe = (body: Types.UpdateMe) =>
   request<Types.Me>('/v1/users/me', { method: 'PATCH', body: JSON.stringify(body) });
+
+const TOKENS_PATH: string = '/v1/users/me/tokens';
+
+/** The signed-in person's tokens, the newest first. A 409 when forge runs without sign-in. */
+export const listTokens = async (): Promise<Types.Token[]> =>
+  (await request<{ data: Types.Token[] }>(TOKENS_PATH)).data;
+
+export const createToken = (body: Types.CreateToken) =>
+  request<Types.CreatedToken>(TOKENS_PATH, { method: 'POST', body: JSON.stringify(body) });
+
+/** Stops a token from working at once. */
+export const revokeToken = (id: string) =>
+  request<void>(`${TOKENS_PATH}/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
 export const signOut = (): Promise<void> => request<void>('/v1/auth/session', { method: 'DELETE' });
 
@@ -302,7 +320,7 @@ async function readArtifactsOf(ticketId: string): Promise<Types.ArtifactSummary[
     return artifacts;
   } catch (error) {
     // NOTE: deleted since the list was read, so it has none.
-    if (error instanceof ApiError && error.status === 404) return [];
+    if (isNotFound(error)) return [];
     throw error;
   }
 }

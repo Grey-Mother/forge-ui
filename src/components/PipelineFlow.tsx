@@ -193,6 +193,8 @@ function Facts({ node, ticket, read }: { node: PassNode; ticket: Ticket; read?: 
   if (node.state === 'skipped') return <>Skipped</>;
   if (!node.run) {
     if (node.station === 'intake') return <>Opened {ago(ticket.created)}</>;
+    // NOTE: a budget gate holds its run, or the ticket was cancelled there.
+    if (node.station !== 'deploy') return <>{PASS_LABEL[node.state]}</>;
     const pulls = ticket.pull_requests ?? [];
     return (
       <>

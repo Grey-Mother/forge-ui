@@ -8,7 +8,7 @@ import { RoleMark } from '../components/Engraving';
 import { InvitationCard } from '../components/InvitationCard';
 import { InviteDialog } from '../components/InviteDialog';
 import { Avatar, Icon, PageHeader } from '../components/ui';
-import { cx } from '../lib/format';
+import { cx, day } from '../lib/format';
 import {
   NO_REASON,
   ROLE_NAME,
@@ -23,9 +23,6 @@ import {
 } from '../lib/people';
 import { hasOpenDialog } from '../lib/shortcut';
 import { toast } from '../lib/toast';
-
-const day = (iso: string): string =>
-  new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** The dialog that is open, and the person it is about. */
 type Open =

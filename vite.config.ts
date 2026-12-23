@@ -28,6 +28,7 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       strictPort: true,
       proxy: {
+        '^/mcp$': { target: forge, changeOrigin: true },
         '/api': {
           target: forge,
           changeOrigin: true,

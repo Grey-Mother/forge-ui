@@ -58,6 +58,16 @@ server {
     proxy_send_timeout 130s;
   }
 
+  # AI clients. Forge takes only a personal token here, never the session of a browser.
+  location = /mcp {
+    proxy_pass ${FORGE_API_URL}/mcp;
+    proxy_read_timeout 130s;
+    proxy_send_timeout 130s;
+  }
+
+  # Where a client asks how to sign in when its token is refused: the app's page is no answer to that.
+  location /.well-known/ { return 404; }
+
   # SPA fallback
   location / { try_files $uri $uri/ /index.html; }
 }

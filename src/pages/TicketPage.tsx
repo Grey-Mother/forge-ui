@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useCan, useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
-import type { OpenGate, Ticket } from '../api/types';
+import type { GateKind, OpenGate, Station, Ticket } from '../api/types';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
 import { Dialog } from '../components/Dialog';
 import { EditTicketDialog } from '../components/EditTicketDialog';
@@ -21,6 +21,7 @@ import {
   type Move,
 } from '../lib/board';
 import { ago, cx, dateTime } from '../lib/format';
+import { STATION_LABEL } from '../lib/pipeline';
 import { toast } from '../lib/toast';
 
 const PANEL_TITLE = 'label border-line border-b px-4 py-2.5';
@@ -382,22 +383,28 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 /** Under the pipeline: what the open gate waits for, and the button for someone who can decide. */
 function GateFooter({
   gate,
+  station,
   mergeError,
   canDecide,
   onDecide,
 }: {
   gate: OpenGate;
+  station: Station;
   mergeError?: string;
   canDecide: boolean;
   onDecide: () => void;
 }) {
-  const isPlan: boolean = gate.kind === 'plan_approval';
-  const waiting: string = `${isPlan ? 'The plan' : 'The code'} is waiting for ${canDecide ? 'your' : 'an approver’s'} ${isPlan ? 'approval' : 'review'}.`;
+  const whose: string = canDecide ? 'your' : 'an approver’s';
+  const waiting: Record<GateKind, string> = {
+    plan_approval: `The plan is waiting for ${whose} approval.`,
+    code_review: `The code is waiting for ${whose} review.`,
+    budget: `The ticket reached its spending cap. ${STATION_LABEL[station]} is waiting for ${whose} approval to spend more.`,
+  };
   const failed: string = `The merge failed: ${mergeError}. Fix it on GitHub, then ${canDecide ? 'approve' : 'an approver approves'} again.`;
   return (
     <div className="border-line bg-human/5 flex flex-wrap items-center gap-3 border-t px-5 py-2.5">
       <p className="text-body mr-auto min-w-0 [overflow-wrap:anywhere]">
-        {mergeError && !isPlan ? failed : waiting}
+        {mergeError && gate.kind === 'code_review' ? failed : waiting[gate.kind]}
       </p>
       {canDecide && (
         <button type="button" className="btn btn-pri" onClick={onDecide}>
@@ -495,6 +502,7 @@ export function Component() {
           gate && (
             <GateFooter
               gate={gate}
+              station={ticket.station}
               mergeError={mergeError}
               canDecide={canDecide}
               onDecide={decide}

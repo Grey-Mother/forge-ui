@@ -17,6 +17,7 @@ import { leaveEverywhere } from '../lib/signIn';
 import { toast } from '../lib/toast';
 import * as api from './index';
 import type {
+  CreateToken,
   DecideGate,
   InviteUser,
   Me,
@@ -37,6 +38,7 @@ const POLL_MS = 5000;
 const LIST_KEY = ['tickets'] as const;
 const ME_KEY = ['me'] as const;
 const USERS_KEY = ['users'] as const;
+const TOKENS_KEY = ['tokens'] as const;
 /** How old what we know of the signed-in person may get before a page asks again. */
 const ME_STALE_MS: number = 60_000;
 const MAX_RETRIES: number = 1;
@@ -481,6 +483,41 @@ export function useUpdateMe() {
         qc.invalidateQueries({ queryKey: ME_KEY }),
         qc.invalidateQueries({ queryKey: USERS_KEY }),
       ]),
+  });
+}
+
+/** The signed-in person's tokens. A 409, forge without sign-in, is an answer: asking again changes nothing. */
+export const useTokens = () =>
+  useQuery({
+    queryKey: TOKENS_KEY,
+    queryFn: api.listTokens,
+    retry: (failures, error) =>
+      failures < MAX_RETRIES && !api.isConflict(error) && !isSessionError(error),
+  });
+
+export function useCreateToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CreateToken) => api.createToken(body),
+    // NOTE: the answer has the secret, so it goes as soon as nothing on the page shows it.
+    gcTime: 0,
+    // NOTE: not returned: the secret, shown only once, must not wait for the list to load again.
+    onSettled: () => void qc.invalidateQueries({ queryKey: TOKENS_KEY }),
+  });
+}
+
+export function useRevokeToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      try {
+        await api.revokeToken(id);
+      } catch (error) {
+        // NOTE: already revoked, in another tab perhaps, which is what was asked for.
+        if (!api.isNotFound(error)) throw error;
+      }
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: TOKENS_KEY }),
   });
 }
 

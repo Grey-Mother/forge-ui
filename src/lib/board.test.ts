@@ -234,6 +234,8 @@ describe('moving a ticket', () => {
     { station: 'review', status: 'waiting' },
     { station: 'review', status: 'waiting', gate: 'plan_approval' },
     { station: 'plan', status: 'waiting', gate: 'code_review' },
+    { station: 'plan', status: 'waiting', gate: 'budget' },
+    { station: 'review', status: 'waiting', gate: 'budget' },
     { station: 'deploy', status: 'done' },
     { station: 'intake', status: 'cancelled' },
     { station: 'plan', status: 'cancelled' },
@@ -268,6 +270,11 @@ describe('moving a ticket', () => {
     );
     expect(Board.moveHint(ticket({ station: 'build', status: 'in_progress' }))).toBe(
       'GM-007 can only be reordered in its column: forge moves it on when its agent finishes.',
+    );
+    expect(
+      Board.moveHint(ticket({ station: 'build', status: 'waiting', gate: gate('budget') })),
+    ).toBe(
+      'GM-007 can only be reordered in its column: it reached its spending cap, so decide its budget first.',
     );
     expect(Board.moveHint(ticket({ station: 'deploy', status: 'done' }))).toBe(
       'GM-007 can only be reordered in its column: it is done.',

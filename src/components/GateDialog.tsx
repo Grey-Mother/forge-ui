@@ -4,9 +4,9 @@ import { useDecideGate } from '../api/queries';
 import { GATE_DECISIONS } from '../api/types';
 import type { ArtifactSummary, GateDecision, GateKind, TicketSummary } from '../api/types';
 import { moveOutcome, plainReason } from '../lib/board';
-import { ago, cx } from '../lib/format';
+import { ago, cx, money } from '../lib/format';
 import { nudge } from '../lib/nudge';
-import { GATE_LABEL } from '../lib/pipeline';
+import { GATE_LABEL, STATION_LABEL } from '../lib/pipeline';
 import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
 import { Dialog } from './Dialog';
@@ -15,8 +15,11 @@ import { Icon, PrChip, StatusBadge } from './ui';
 
 type Choice = { label: string; does: string; done: string };
 
-/** What each decision does at each gate, in forge's words (PATCH /v1/gates/{id}). */
-const CHOICES: Record<GateKind, Record<GateDecision, Choice>> = {
+/**
+ * What each decision does at each gate, in forge's words (PATCH /v1/gates/{id}). A budget gate holds a
+ * run that has not started, so it has nothing to change.
+ */
+const CHOICES: Record<GateKind, Partial<Record<GateDecision, Choice>>> = {
   plan_approval: {
     approved: {
       label: 'Approve plan',
@@ -47,15 +50,43 @@ const CHOICES: Record<GateKind, Record<GateDecision, Choice>> = {
       done: 'rejected, its pull requests closed',
     },
   },
+  budget: {
+    approved: {
+      label: 'Approve more budget',
+      does: 'The waiting agent starts, and the ticket can spend as much as its cap again.',
+      done: 'more budget approved',
+    },
+    rejected: {
+      label: 'Reject',
+      does: 'The ticket is cancelled and its unmerged pull requests are closed.',
+      done: 'rejected and cancelled',
+    },
+  },
 };
 
-type Decided = Pick<TicketSummary, 'id' | 'key' | 'title' | 'gate' | 'pull_requests'> & {
+const REVIEWED: Record<GateKind, string> = {
+  plan_approval: 'The plan',
+  code_review: 'Pull requests',
+  budget: 'Spent so far',
+};
+
+type Decided = Pick<
+  TicketSummary,
+  'id' | 'key' | 'title' | 'gate' | 'pull_requests' | 'station' | 'cost_usd'
+> & {
   artifacts?: ArtifactSummary[];
 };
 
-/** What the person reads before deciding: the plan, or the pull requests. */
+/** What the person reads before deciding: the plan, the pull requests, or the cost. */
 function UnderReview({ ticket, kind }: { ticket: Decided; kind: GateKind }) {
   const plans = (ticket.artifacts ?? []).filter((a) => a.type === 'plan');
+  if (kind === 'budget')
+    return (
+      <p className="text-body">
+        {money(ticket.cost_usd)}, which reached the ticket’s cap. {STATION_LABEL[ticket.station]}{' '}
+        waits to run.
+      </p>
+    );
   if (kind === 'code_review')
     return (
       <div className="flex flex-wrap gap-1.5">
@@ -116,7 +147,7 @@ export function NeedsPerson({ kind, onDecide }: { kind: GateKind; onDecide: () =
   );
 }
 
-/** A person's decision at the ticket's open gate: approve, ask for changes, or reject. */
+/** A person's decision at the ticket's open gate: approve, reject, or ask for changes where it can. */
 export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () => void }) {
   const decide = useDecideGate();
   const { problems, setProblems, onInput } = useProblems();
@@ -124,6 +155,7 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
   const gate = ticket.gate;
   if (!gate) return null;
   const choices = CHOICES[gate.kind];
+  const offered: GateDecision[] = GATE_DECISIONS.filter((d) => choices[d]);
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -147,7 +179,7 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
       },
       {
         onSuccess: (now) => {
-          toast(now ? moveOutcome(now, 'done') : `${ticket.key}: ${choices[choice].done}.`);
+          toast(now ? moveOutcome(now, 'done') : `${ticket.key}: ${choices[choice]?.done}.`);
           onClose();
         },
         onError: (refusal: Error) => setProblems({ form: plainReason(refusal.message, ticket) }),
@@ -171,15 +203,20 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
             </p>
           </div>
           <div className="grid gap-1.5">
-            <span className="label">
-              {gate.kind === 'plan_approval' ? 'The plan' : 'Pull requests'}
-            </span>
+            <span className="label">{REVIEWED[gate.kind]}</span>
             <UnderReview ticket={ticket} kind={gate.kind} />
           </div>
           <fieldset className="grid gap-1.5">
             <legend className="label mb-1.5">Your decision</legend>
-            <div role="radiogroup" aria-label="Your decision" className="grid gap-2 sm:grid-cols-3">
-              {GATE_DECISIONS.map((d) => (
+            <div
+              role="radiogroup"
+              aria-label="Your decision"
+              className={cx(
+                'grid gap-2',
+                offered.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2',
+              )}
+            >
+              {offered.map((d) => (
                 <button
                   key={d}
                   type="button"
@@ -196,9 +233,9 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
                   )}
                 >
                   <span className={cx('block font-semibold', d === 'rejected' && 'text-bad')}>
-                    {choices[d].label}
+                    {choices[d]?.label}
                   </span>
-                  <span className="text-muted text-caption block">{choices[d].does}</span>
+                  <span className="text-muted text-caption block">{choices[d]?.does}</span>
                 </button>
               ))}
             </div>
@@ -231,7 +268,7 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
             className={cx('btn', choice === 'rejected' ? 'btn-danger' : 'btn-pri')}
             disabled={decide.isPending}
           >
-            {decide.isPending ? 'Sending…' : choices[choice].label}
+            {decide.isPending ? 'Sending…' : choices[choice]?.label}
           </button>
         </div>
       </form>

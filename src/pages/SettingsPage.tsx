@@ -6,6 +6,7 @@ import type { Me } from '../api/types';
 import { RoleMark } from '../components/Engraving';
 import { Field, useProblems } from '../components/Field';
 import { Figure } from '../components/Figure';
+import { McpSetup } from '../components/McpSetup';
 import { Avatar, PageHeader } from '../components/ui';
 import { cx } from '../lib/format';
 import { nudge } from '../lib/nudge';
@@ -174,7 +175,7 @@ export function Component() {
       <PageHeader
         title="Your"
         accent="settings."
-        lede="Your name, how it looks, and how forge is."
+        lede="Your name, how it looks, your AI clients, and how forge is."
       />
       <div className="mt-2 max-w-[920px] px-6 pb-10">
         {me && (
@@ -185,6 +186,14 @@ export function Component() {
         <Section title="Appearance" note="Only in this browser.">
           <ThemePicker />
         </Section>
+        {me && (
+          <Section
+            title="MCP"
+            note="Work with forge from Claude Code, Cursor or another AI client."
+          >
+            <McpSetup me={me} />
+          </Section>
+        )}
         <Section title="Forge" note="The server behind every page. This UI stores nothing itself.">
           <div className="panel flex items-center gap-x-6 p-5 max-[480px]:flex-col max-[480px]:items-start">
             <Figure draw={cabinet} className="w-[180px] shrink-0" />

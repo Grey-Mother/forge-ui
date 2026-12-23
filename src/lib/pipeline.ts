@@ -82,6 +82,7 @@ export const STATUS_LABEL: Record<TicketStatus, string> = {
 export const GATE_LABEL: Record<GateKind, string> = {
   plan_approval: 'Plan approval',
   code_review: 'Code review',
+  budget: 'Budget',
 };
 
 export const STATION_LABEL: Record<Station, string> = {
