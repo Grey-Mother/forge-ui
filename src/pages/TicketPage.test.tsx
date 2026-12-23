@@ -30,10 +30,10 @@ const TICKET: Ticket = {
   auto_approve: false,
   created: '2026-12-08T10:15:00.000Z',
   modified: '2026-12-08T10:15:00.000Z',
-  stations: [
-    { id: 'run-plan-1', name: 'plan', status: 'succeeded', attempt: 1 },
-    { id: 'run-build-1', name: 'build', status: 'failed', attempt: 1 },
-    { id: 'run-build-2', name: 'build', status: 'failed', attempt: 2 },
+  runs: [
+    { id: 'run-plan-1', station: 'plan', status: 'succeeded', attempt: 1 },
+    { id: 'run-build-1', station: 'build', status: 'failed', attempt: 1 },
+    { id: 'run-build-2', station: 'build', status: 'failed', attempt: 2 },
   ],
 };
 
@@ -84,7 +84,7 @@ function renderTicket(
       const runId = /\/runs\/([^/]+)$/.exec(url)?.[1];
       if (runId) {
         const has = runs[runId] ?? 404;
-        const run = { ...ticket.stations.find((r) => r.id === runId), created: TICKET.created };
+        const run = { ...ticket.runs.find((r) => r.id === runId), created: TICKET.created };
         return Promise.resolve(
           typeof has === 'number'
             ? new Response(JSON.stringify({ description: 'No such route' }), { status: has })
@@ -139,7 +139,7 @@ describe('the pipeline', () => {
   };
   const COSTS: Partial<Ticket> = {
     cost_usd: 5.26,
-    stations: TICKET.stations.map((r, i) => ({ ...r, cost_usd: [0.62, 1.94, 2.7][i] })),
+    runs: TICKET.runs.map((r, i) => ({ ...r, cost_usd: [0.62, 1.94, 2.7][i] })),
   };
 
   it('shows a pass per try, why it went back, and opens a run on a click', async () => {
@@ -195,10 +195,10 @@ describe('the pipeline', () => {
   it('follows a run at work, and shows how it ended once the ticket says so', async () => {
     vi.useFakeTimers({ now: Date.parse('2026-12-08T10:07:00.000Z'), shouldAdvanceTime: true });
     const started = '2026-12-08T10:00:00.000Z';
-    const [plan] = TICKET.stations;
-    const running = { id: 'b', name: 'build', status: 'running', attempt: 1 } as const;
+    const [plan] = TICKET.runs;
+    const running = { id: 'b', station: 'build', status: 'running', attempt: 1 } as const;
     const runs: Record<string, Partial<Run>> = { b: { started } };
-    const qc = renderTicket({ status: 'in_progress', stations: [plan!, running] }, { runs });
+    const qc = renderTicket({ status: 'in_progress', runs: [plan!, running] }, { runs });
     const pipeline = await pipelineOf();
     expect(pipeline.getByText('Build: agent at work')).toBeInTheDocument();
     const stop = pipeline.getByRole('button', { name: /^Build/ });
@@ -211,7 +211,7 @@ describe('the pipeline', () => {
     act(() => {
       qc.setQueryData<Ticket>(
         ['tickets', 't1'],
-        (now) => now && { ...now, status: 'failed', stations: [plan!, { ...running, ...ended }] },
+        (now) => now && { ...now, status: 'failed', runs: [plan!, { ...running, ...ended }] },
       );
     });
     expect(await pipeline.findByText('Out of turns')).toBeInTheDocument();
@@ -219,8 +219,8 @@ describe('the pipeline', () => {
   });
 
   it('says a run is only queued until an agent picks it up', async () => {
-    const stations = [{ ...TICKET.stations[0]!, status: 'requested' as const }];
-    renderTicket({ status: 'in_progress', station: 'plan', stations });
+    const started = [{ ...TICKET.runs[0]!, status: 'requested' as const }];
+    renderTicket({ status: 'in_progress', station: 'plan', runs: started });
     expect((await pipelineOf()).getByText('Plan: waiting for an agent')).toBeInTheDocument();
   });
 
@@ -349,11 +349,11 @@ it('shows who decided a gate, when, why and what came of it, on a click', async 
   renderTicket({
     station: 'build',
     status: 'in_progress',
-    stations: [
-      { id: 'p', name: 'plan', status: 'succeeded', attempt: 1 },
-      { id: 'b', name: 'build', status: 'succeeded', attempt: 1 },
-      { id: 'r', name: 'review', status: 'succeeded', attempt: 1 },
-      { id: 'b2', name: 'build', status: 'running', attempt: 2 },
+    runs: [
+      { id: 'p', station: 'plan', status: 'succeeded', attempt: 1 },
+      { id: 'b', station: 'build', status: 'succeeded', attempt: 1 },
+      { id: 'r', station: 'review', status: 'succeeded', attempt: 1 },
+      { id: 'b2', station: 'build', status: 'running', attempt: 2 },
     ],
     gates: [
       {
@@ -397,7 +397,7 @@ it('decides a budget gate: what was spent, and only approve or reject', async ()
   renderTicket({
     gate,
     gates: [{ ...gate, status: 'open' }],
-    stations: TICKET.stations.slice(0, 1),
+    runs: TICKET.runs.slice(0, 1),
     cost_usd: 12.5,
   });
   expect(await screen.findByText(/^Waiting for budget/)).toBeInTheDocument();

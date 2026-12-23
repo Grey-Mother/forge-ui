@@ -36,7 +36,7 @@ const ticket = (over = {}) => ({
   updatedAt: 2000,
   ...over,
 });
-const runs = (m) => m.stations.map((r) => `${r.name} ${r.status}`);
+const runs = (m) => m.runs.map((r) => `${r.station} ${r.status}`);
 const gates = (m) => m.gates.map((g) => `${g.kind} ${g.status}`);
 
 describe('mapTicket', () => {
@@ -73,7 +73,7 @@ describe('mapTicket', () => {
   ])('gives a $col ticket its pull request row, on the build run', ({ col, merged }) => {
     const pr = 'https://github.com/Example/API/pull/41';
     const m = mapTicket(ticket({ col, pr }), options);
-    const build = m.stations.find((r) => r.name === 'build');
+    const build = m.runs.find((r) => r.station === 'build');
     expect(m.pull_requests).toEqual([
       {
         id: expect.any(String),
@@ -156,7 +156,7 @@ describe('mapTicket', () => {
 
   it('leaves at most one open run per ticket, which forge enforces with an index', () => {
     for (const col of ['ready', 'plan', 'doing', 'review', 'done']) {
-      const open = mapTicket(ticket({ col }), options).stations.filter((r) =>
+      const open = mapTicket(ticket({ col }), options).runs.filter((r) =>
         ['requested', 'running'].includes(r.status),
       );
       expect(open.length).toBeLessThanOrEqual(1);
@@ -164,7 +164,7 @@ describe('mapTicket', () => {
   });
 
   it('starts an open run now, so the run timeout counts from the import', () => {
-    const [run] = mapTicket(ticket({ col: 'plan' }), options).stations;
+    const [run] = mapTicket(ticket({ col: 'plan' }), options).runs;
     expect(run).toMatchObject({ created: NOW, modified: NOW, output: null });
   });
 
@@ -174,7 +174,7 @@ describe('mapTicket', () => {
       ticket({ col: 'review', plan: PLAN, pr, review: 'Looks right.' }),
       options,
     );
-    const [plan, build, review] = mapped.stations;
+    const [plan, build, review] = mapped.runs;
     expect(plan.output).toMatchObject({
       version: 1,
       run_id: plan.id,
@@ -267,11 +267,15 @@ describe('mapBoard and toSql', () => {
       mapBoard([ticket({ title: "It's done", col: 'review' })], { now: NOW, pipeline: PIPELINE }),
     );
     const lines = sql.split('\n');
-    expect(lines.slice(0, 4)).toEqual([
+    const replaced =
+      "SELECT id FROM tickets WHERE origin = 'import' AND key = ANY(ARRAY['GM-7', 'GM-007']::text[])";
+    expect(lines.slice(0, 6)).toEqual([
       'BEGIN;',
       'SET standard_conforming_strings = on;',
       "SET client_encoding = 'UTF8';",
-      "DELETE FROM tickets WHERE origin = 'import' AND key = ANY(ARRAY['GM-7', 'GM-007']::text[]);",
+      `DELETE FROM runs WHERE cost_usd IS NULL AND ticket_id IN (${replaced});`,
+      `UPDATE runs SET output = NULL, reason = NULL WHERE ticket_id IN (${replaced});`,
+      `DELETE FROM tickets WHERE id IN (${replaced});`,
     ]);
     expect(lines.at(-1)).toBe('COMMIT;');
     expect(lines.at(-2)).toContain("setval('tickets_key_seq', GREATEST(7,");
@@ -282,14 +286,14 @@ describe('mapBoard and toSql', () => {
     expect(sql).toContain(
       `'{"version":1,"config":"sha","briefs":{"work":"Do the ticket''s work"}}'::jsonb`,
     );
-    expect(lines.filter((l) => l.startsWith('INSERT INTO stations'))).toHaveLength(2);
+    expect(lines.filter((l) => l.startsWith('INSERT INTO runs'))).toHaveLength(2);
     expect(lines.filter((l) => l.startsWith('INSERT INTO gates'))).toHaveLength(1);
   });
 
   it('replaces an earlier padded import of each key once, and counts only the pull requests of the keys it wrote', () => {
     const mapped = mapBoard([ticket(), ticket({ id: 'b3', num: 1234 })], { now: NOW });
-    expect(toSql(mapped).split('\n')[3]).toBe(
-      "DELETE FROM tickets WHERE origin = 'import' AND key = ANY(ARRAY['GM-7', 'GM-1234', 'GM-007']::text[]);",
+    expect(toSql(mapped).split('\n')[5]).toBe(
+      "DELETE FROM tickets WHERE id IN (SELECT id FROM tickets WHERE origin = 'import' AND key = ANY(ARRAY['GM-7', 'GM-1234', 'GM-007']::text[]));",
     );
     expect(keptPullsSql(mapped)).toBe(
       "SELECT count(*) FROM pull_requests WHERE ticket_id IN (SELECT id FROM tickets WHERE origin = 'import' AND key = ANY(ARRAY['GM-7', 'GM-1234']::text[]));",

@@ -17,9 +17,9 @@ function Stat({ label, title, children }: { label: string; title?: string; child
 }
 
 /** Why the ticket's cost is missing or may be too low; undefined when it is the whole of it. */
-function costGap({ cost_usd, stations }: Ticket): string | undefined {
+function costGap({ cost_usd, runs }: Ticket): string | undefined {
   if (cost_usd === undefined) return NO_COST;
-  const n: number = uncosted(stations);
+  const n: number = uncosted(runs);
   if (!n) return undefined;
   return `${n === 1 ? '1 run' : `${n} runs`} ended without sending a cost, so the total leaves ${n === 1 ? 'it' : 'them'} out.`;
 }
@@ -30,7 +30,7 @@ export function CostSummary({ ticket, passes }: { ticket: Ticket; passes: number
     <dl aria-label="Summary" className="grid grid-cols-2 gap-3 md:grid-cols-4">
       <Stat label="status">{STATUS_LABEL[ticket.status]}</Stat>
       <Stat label="passes">{passes}</Stat>
-      <Stat label="station runs">{ticket.stations.length}</Stat>
+      <Stat label="station runs">{ticket.runs.length}</Stat>
       <Stat label="cost so far" title={costGap(ticket)}>
         {money(ticketCost(ticket))}
       </Stat>
@@ -56,7 +56,7 @@ export function StationCosts({ ticket }: { ticket: Ticket }) {
         </thead>
         <tbody>
           {STATIONS.map((station) => {
-            const runs = ticket.stations.filter((r) => r.name === station);
+            const runs = ticket.runs.filter((r) => r.station === station);
             return (
               <tr key={station}>
                 <th scope="row" className={`${CELL} text-left font-normal`}>
@@ -73,7 +73,7 @@ export function StationCosts({ ticket }: { ticket: Ticket }) {
             <th scope="row" className="pt-2 text-left font-semibold">
               Total
             </th>
-            <td className="pt-2 text-right">{ticket.stations.length}</td>
+            <td className="pt-2 text-right">{ticket.runs.length}</td>
             <td className="pt-2 text-right">{money(ticketCost(ticket))}</td>
           </tr>
         </tfoot>

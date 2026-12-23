@@ -66,9 +66,9 @@ export interface Risk {
 }
 
 /** One run: an attempt of a station on the ticket. Its id is the run_id. */
-export interface StationRecord {
+export interface RunSummary {
   id: string;
-  name: Station;
+  station: Station;
   status: RunStatus;
   attempt: number;
   /** In US dollars; left out until the run's report sent one, and by a forge up to 1.3.0. */
@@ -101,7 +101,7 @@ export interface RunResult {
 }
 
 /** GET /v1/tickets/{id}/runs/{run_id}. A field without a value is left out. */
-export interface Run extends StationRecord {
+export interface Run extends RunSummary {
   ticket_id: string;
   /** Why it did not succeed. */
   error?: string;
@@ -152,7 +152,8 @@ export interface TicketSummary {
 }
 
 export interface Ticket extends TicketSummary {
-  stations: StationRecord[];
+  /** Every run, the oldest first. `station` is where the ticket is now. */
+  runs: RunSummary[];
   /** Every gate it came to, the oldest first; left out by a forge up to 1.3.0. */
   gates?: Gate[];
   /** The artifacts the ticket's runs produced, its plans among them. */

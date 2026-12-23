@@ -25,6 +25,14 @@ it('sends a fresh request id on every request, and leaves who is asking to the s
   expect(call(1).headers['X-Request-Id']).not.toBe(call().headers['X-Request-Id']);
 });
 
+it("reads an older forge's `stations` as the ticket's runs", async () => {
+  const run = { id: 'r1', status: 'running', attempt: 1 };
+  fetchMock.mockResolvedValue(json({ id: 't1', stations: [{ ...run, name: 'build' }] }));
+  expect(await Api.getTicket('t1')).toEqual({ id: 't1', runs: [{ ...run, station: 'build' }] });
+  fetchMock.mockResolvedValue(json({ ...run, name: 'build' }));
+  expect(await Api.getRun('t1', 'r1')).toEqual({ ...run, station: 'build' });
+});
+
 it('pages through the list until it has every ticket', async () => {
   const page = (n: number, size: number) =>
     json({

@@ -1,4 +1,4 @@
-import type { Gate, GateKind, Station, StationRecord, Ticket } from '../api/types';
+import type { Gate, GateKind, Station, RunSummary, Ticket } from '../api/types';
 import { STATIONS } from '../api/types';
 import { STATION_LABEL, STEP_LABEL, stationSteps, type StepState } from './pipeline';
 
@@ -13,7 +13,7 @@ export interface PassNode {
   /** The pass it belongs to, from 0. */
   pass: number;
   /** Left out where no agent runs, at a skipped station and at one still ahead. */
-  run?: StationRecord;
+  run?: RunSummary;
   /** `Build`, or `Build #2` once the station has more than one run. */
   label: string;
   /** The gates forge opened on what it made, the oldest first. A failed merge opens another. */
@@ -38,14 +38,14 @@ export const isAgentOn = (state: PassState): boolean =>
 
 const STOPPED: Ticket['status'][] = ['cancelled', 'failed', 'rolled_back'];
 
-type Walked = Pick<Ticket, 'station' | 'status' | 'stations' | 'gates'>;
+type Walked = Pick<Ticket, 'station' | 'status' | 'runs' | 'gates'>;
 
 /**
  * The latest run as the ticket has it: what it made may still wait for a person, or a person
  * rejected it. A run forge had asked for when the ticket was merged by hand never ran; forge fails
  * it after a while, and from then on it reads as failed.
  */
-function latestState(run: StationRecord, status: Ticket['status']): PassState {
+function latestState(run: RunSummary, status: Ticket['status']): PassState {
   if (run.status === 'succeeded' && (status === 'waiting' || status === 'cancelled')) return status;
   return run.status === 'requested' && status === 'done' ? 'skipped' : run.status;
 }
@@ -96,8 +96,8 @@ export function passNodes(ticket: Walked, createdOf?: CreatedOf): PassNode[] {
   const steps = stationSteps(ticket);
   const nodes: PassNode[] = [];
   let pass = 0;
-  const add = (station: Station, state: PassState, run?: StationRecord) => {
-    const runs = ticket.stations.filter((r) => r.name === station);
+  const add = (station: Station, state: PassState, run?: RunSummary) => {
+    const runs = ticket.runs.filter((r) => r.station === station);
     const nth = run && runs.length > 1 ? ` #${runs.indexOf(run) + 1}` : '';
     nodes.push({
       key: run?.id ?? `${station}-${pass}`,
@@ -112,8 +112,8 @@ export function passNodes(ticket: Walked, createdOf?: CreatedOf): PassNode[] {
 
   add('intake', steps[0]!.state);
   let at = 0;
-  ticket.stations.forEach((run, i) => {
-    const to = STATIONS.indexOf(run.name);
+  ticket.runs.forEach((run, i) => {
+    const to = STATIONS.indexOf(run.station);
     if (to <= at) {
       pass++;
       const last = nodes.at(-1)!;
@@ -121,10 +121,10 @@ export function passNodes(ticket: Walked, createdOf?: CreatedOf): PassNode[] {
     } else {
       STATIONS.slice(at + 1, to).forEach((s) => add(s, 'skipped'));
     }
-    const isLatest: boolean = i === ticket.stations.length - 1;
+    const isLatest: boolean = i === ticket.runs.length - 1;
     // NOTE: a budget gate is about the next run, so the last one stays as it ended.
     const waits: boolean = isLatest && !isHeld(ticket);
-    add(run.name, waits ? latestState(run, ticket.status) : run.status, run);
+    add(run.station, waits ? latestState(run, ticket.status) : run.status, run);
     at = to;
   });
 
@@ -151,7 +151,7 @@ export function loopReason(from: PassNode, to: PassNode, error?: string): string
 export const passCount = (nodes: PassNode[]): number => nodes.at(-1)!.pass + 1;
 
 /** What a station's runs cost together; undefined while none has a cost. */
-export function stationCost(runs: StationRecord[]): number | undefined {
+export function stationCost(runs: RunSummary[]): number | undefined {
   const costs = runs.flatMap((r) => r.cost_usd ?? []);
   return costs.length ? costs.reduce((a, b) => a + b, 0) : undefined;
 }
@@ -162,13 +162,12 @@ export function stationCost(runs: StationRecord[]): number | undefined {
  */
 export function ticketCost({
   cost_usd,
-  stations,
-}: Pick<Ticket, 'cost_usd' | 'stations'>): number | undefined {
-  const unknown: boolean =
-    cost_usd === 0 && stations.length > 0 && stationCost(stations) === undefined;
+  runs,
+}: Pick<Ticket, 'cost_usd' | 'runs'>): number | undefined {
+  const unknown: boolean = cost_usd === 0 && runs.length > 0 && stationCost(runs) === undefined;
   return unknown ? undefined : cost_usd;
 }
 
 /** How many runs ended without a cost, so no total has them. */
-export const uncosted = (runs: StationRecord[]): number =>
+export const uncosted = (runs: RunSummary[]): number =>
   runs.filter((r) => !isAgentOn(r.status) && r.cost_usd === undefined).length;

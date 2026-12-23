@@ -364,7 +364,7 @@ export function PipelineFlow({
   onPick: (picked: Record<string, string>) => void;
   footer?: ReactNode;
 }) {
-  const reads = useRuns(ticket.id, ticket.stations);
+  const reads = useRuns(ticket.id, ticket.runs);
   const nodes: PassNode[] = passNodes(ticket, (id) => reads.get(id)?.run?.created);
   const selected: PassNode = findPicked(nodes, picked);
   // NOTE: the stop whose gate is picked: then its decisions show in place of a run.

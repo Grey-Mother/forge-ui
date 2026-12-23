@@ -78,12 +78,14 @@ const pullRequest = (url) => {
 };
 
 /**
- * One board ticket as forge rows: the ticket, its runs (`stations`) and its gates.
+ * One board ticket as forge rows: the ticket, its runs and its gates.
  * `number` is the key's number; `now` is when the import runs;
  * `pipeline` is forge's own, which its gates, skips and retries follow.
  */
 export function mapTicket(ticket, { number, now, pipeline, prefix = 'GM', uuid = randomUUID }) {
   const id = uuid();
+  // Written as forge writes keys, so tickets_key_unique refuses one forge already gave out.
+  const key = `${prefix}-${number}`;
   const who = (ticket.who ?? '').trim();
   const created = ticket.createdAt ?? now;
   const modified = Math.max(ticket.updatedAt ?? created, created);
@@ -92,18 +94,21 @@ export function mapTicket(ticket, { number, now, pipeline, prefix = 'GM', uuid =
   const hasPlan = !!ticket.plan?.trim();
 
   // The agent's output document (agent: docs/output.md), which forge stores whole.
-  const run = (name, status, result, at = modified) => {
+  const run = (station, status, result, at = modified) => {
     const runId = uuid();
-    const agent_type = name === 'build' ? 'code' : name;
+    const agent_type = station === 'build' ? 'code' : station;
     return {
       id: runId,
       ticket_id: id,
-      name,
+      ticket_key: key,
+      station,
       status,
       attempt: 1,
       output: result
         ? { version: 1, run_id: runId, ticket_id: id, agent_type, status, error: null, result }
         : null,
+      // Only an ended run has a result.
+      finished: result ? at : null,
       created: at,
       modified: at,
     };
@@ -165,42 +170,42 @@ export function mapTicket(ticket, { number, now, pipeline, prefix = 'GM', uuid =
   let station = 'intake';
   let status = 'ready';
   let build;
-  const stations = [];
+  const runs = [];
   const gates = [];
   switch (ticket.col) {
     case 'plan':
       station = 'plan';
       if (hasPlan) {
         status = 'waiting';
-        stations.push(planRun());
+        runs.push(planRun());
         gates.push(gate('plan_approval', 'open', ticket.planAt ?? modified));
       } else {
         status = 'in_progress';
         // Requested now, so forge's run timeout counts from the import.
-        stations.push(run('plan', 'requested', null, now));
+        runs.push(run('plan', 'requested', null, now));
       }
       break;
     case 'doing':
       station = 'build';
       status = 'in_progress';
-      if (hasPlan) stations.push(planRun());
+      if (hasPlan) runs.push(planRun());
       if (ticket.approved) gates.push(gate('plan_approval', 'approved'));
-      stations.push(run('build', 'running', null, now));
+      runs.push(run('build', 'running', null, now));
       break;
     case 'review':
       station = 'review';
       status = 'waiting';
-      if (hasPlan) stations.push(planRun());
+      if (hasPlan) runs.push(planRun());
       build = buildRun();
-      stations.push(build, reviewRun());
+      runs.push(build, reviewRun());
       gates.push(gate('code_review', 'open'));
       break;
     case 'done':
       station = 'deploy';
       status = 'done';
-      if (hasPlan) stations.push(planRun());
+      if (hasPlan) runs.push(planRun());
       build = buildRun();
-      stations.push(build, reviewRun());
+      runs.push(build, reviewRun());
       gates.push(gate('plan_approval', 'approved'), gate('code_review', 'approved'));
       break;
   }
@@ -208,8 +213,7 @@ export function mapTicket(ticket, { number, now, pipeline, prefix = 'GM', uuid =
   return {
     ticket: {
       id,
-      // Written as forge writes keys, so tickets_key_unique refuses one forge already gave out.
-      key: `${prefix}-${number}`,
+      key,
       title: ticket.title.slice(0, 300),
       description: ticket.desc?.trim() ? ticket.desc : ticket.title,
       // The values forge's own create sets (tickets.model.ts).
@@ -235,7 +239,7 @@ export function mapTicket(ticket, { number, now, pipeline, prefix = 'GM', uuid =
       created,
       modified,
     },
-    stations,
+    runs,
     gates,
     pull_requests: build ? pullRequests(build) : [],
   };
@@ -297,7 +301,7 @@ function ticketSql(m) {
   try {
     return [
       insert('tickets', m.ticket),
-      ...m.stations.map((r) => insert('stations', { reason: null, ...r })),
+      ...m.runs.map((r) => insert('runs', { reason: null, ...r })),
       ...m.gates.map((g) => insert('gates', g)),
       // A pull request forge already has belongs to a ticket made in forge; it stays there.
       ...(m.pull_requests ?? []).map((p) =>
@@ -319,13 +323,16 @@ export function toSql(mapped, artifacts = []) {
   const max = Math.max(0, ...mapped.map((m) => Number(m.ticket.key.match(/\d+$/)?.[0] ?? 0)));
   const keys = keysOf(mapped);
   const replaced = [...new Set([...keys, ...keys.map(padded)])];
+  const replacedTickets = `SELECT id FROM tickets WHERE origin = 'import' AND key = ANY(${literal(replaced)})`;
   return [
     'BEGIN;',
     // A literal escapes only its quotes, which is safe only with standard strings.
     'SET standard_conforming_strings = on;',
     "SET client_encoding = 'UTF8';",
-    // Runs and gates go with their ticket (ON DELETE CASCADE).
-    `DELETE FROM tickets WHERE origin = 'import' AND key = ANY(${literal(replaced)});`,
+    // Runs outlive their ticket, so they go first; one with a real cost stays for the spend, without its documents.
+    `DELETE FROM runs WHERE cost_usd IS NULL AND ticket_id IN (${replacedTickets});`,
+    `UPDATE runs SET output = NULL, reason = NULL WHERE ticket_id IN (${replacedTickets});`,
+    `DELETE FROM tickets WHERE id IN (${replacedTickets});`,
     ...mapped.flatMap(ticketSql),
     // Artifacts have no origin to delete by, so a re-run skips a design forge already has.
     ...artifacts.map(
