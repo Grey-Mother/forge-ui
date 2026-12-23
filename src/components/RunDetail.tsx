@@ -285,6 +285,14 @@ function NoRun({ node, ticket }: { node: PassNode; ticket: Ticket }) {
   const pulls = ticket.pull_requests ?? [];
   if (node.state === 'skipped')
     return <p className="text-muted text-body">This station was skipped, so it has no run.</p>;
+  if (node.station !== 'intake' && node.station !== 'deploy')
+    return (
+      <p className="text-muted text-body">
+        {ticket.gate?.kind === 'budget'
+          ? 'Its agent starts once a person approves more budget.'
+          : 'The ticket stopped before its agent started.'}
+      </p>
+    );
   return (
     <>
       <p className="text-muted text-body">

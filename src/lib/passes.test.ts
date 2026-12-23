@@ -164,6 +164,16 @@ describe('passNodes', () => {
     expect(read(nodes).at(-1)).toBe('1 Plan: rejected');
   });
 
+  it.each([
+    { status: 'waiting', gate: 'open', build: '1 Build: waiting' },
+    { status: 'cancelled', gate: 'rejected', build: '1 Build: cancelled' },
+  ] as const)('keeps the plan done when a budget gate held the build: $status', (row) => {
+    const gates: Gate[] = [{ id: 'g', kind: 'budget', status: row.gate, created: '' }];
+    const stations = runs(['plan', 'succeeded']);
+    const nodes = passNodes({ station: 'build', status: row.status, stations, gates });
+    expect(read(nodes).slice(1, 3)).toEqual(['1 Plan: succeeded', row.build]);
+  });
+
   it('ends at Deploy when done, also when merged by hand during a fix', () => {
     const nodes = walk(
       'deploy',

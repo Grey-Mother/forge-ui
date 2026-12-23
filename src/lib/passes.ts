@@ -50,6 +50,13 @@ function latestState(run: StationRecord, status: Ticket['status']): PassState {
   return run.status === 'requested' && status === 'done' ? 'skipped' : run.status;
 }
 
+/** Whether a budget gate holds the ticket's next run, or was where the ticket was cancelled. */
+function isHeld({ gates = [] }: Walked): boolean {
+  const last: Gate | undefined = gates.at(-1);
+
+  return last?.kind === 'budget' && (last.status === 'open' || last.status === 'rejected');
+}
+
 /** When a run was created, once its full read is in. */
 export type CreatedOf = (runId: string) => string | undefined;
 
@@ -115,7 +122,9 @@ export function passNodes(ticket: Walked, createdOf?: CreatedOf): PassNode[] {
       STATIONS.slice(at + 1, to).forEach((s) => add(s, 'skipped'));
     }
     const isLatest: boolean = i === ticket.stations.length - 1;
-    add(run.name, isLatest ? latestState(run, ticket.status) : run.status, run);
+    // NOTE: a budget gate is about the next run, so the last one stays as it ended.
+    const waits: boolean = isLatest && !isHeld(ticket);
+    add(run.name, waits ? latestState(run, ticket.status) : run.status, run);
     at = to;
   });
 

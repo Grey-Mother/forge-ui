@@ -140,12 +140,14 @@ const NO_MOVE: Record<TicketStatus, string> = {
   rolled_back: 'it was rolled back',
 };
 
+const AT_BUDGET: string = 'it reached its spending cap, so decide its budget first';
+
 /** Where a ticket can go, in a sentence: shown when a drag starts and on a refused drop. */
 export function moveHint(t: Movable & Pick<TicketSummary, 'key'>): string {
   const move: Move | undefined = moveOf(t);
   const hint: string = move
     ? `Drop ${t.key} on ${columnName(move.to)} to ${move.does}, or reorder it in its column.`
-    : `${t.key} can only be reordered in its column: ${NO_MOVE[t.status]}.`;
+    : `${t.key} can only be reordered in its column: ${t.gate?.kind === 'budget' ? AT_BUDGET : NO_MOVE[t.status]}.`;
 
   return hint;
 }

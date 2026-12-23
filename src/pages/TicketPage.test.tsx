@@ -391,6 +391,35 @@ it('shows who decided a gate, when, why and what came of it, on a click', async 
   expect(review).toHaveTextContent('Went back to Build.');
 });
 
+it('decides a budget gate: what was spent, and only approve or reject', async () => {
+  const user = userEvent.setup();
+  const gate = { id: 'g1', kind: 'budget', created: TICKET.created } as const;
+  renderTicket({
+    gate,
+    gates: [{ ...gate, status: 'open' }],
+    stations: TICKET.stations.slice(0, 1),
+    cost_usd: 12.5,
+  });
+  expect(await screen.findByText(/^Waiting for budget/)).toBeInTheDocument();
+  expect(screen.getByText(/reached its spending cap/)).toHaveTextContent(
+    'Build is waiting for your approval to spend more.',
+  );
+  expect(screen.getByText(/Its agent starts once/)).toBeInTheDocument();
+  expect(screen.queryByText(/Shipped/)).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Needs a person: decide the budget' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Budget · GM-007' }));
+  expect(dialog.getByText(/^\$12\.50, which reached/)).toBeInTheDocument();
+  expect(dialog.getAllByRole('radio')).toHaveLength(2);
+  expect(dialog.queryByRole('radio', { name: /changes/ })).toBeNull();
+  await user.click(dialog.getByRole('button', { name: 'Approve more budget' }));
+  await waitFor(() =>
+    expect(writes()).toEqual([
+      { url: '/api/v1/gates/g1', method: 'PATCH', body: { status: 'approved' } },
+    ]),
+  );
+  await waitFor(() => expect(toastText()).toBe('GM-007: more budget approved.'));
+});
+
 it('keeps the decision open with why forge refused it, when someone else was first', async () => {
   const user = userEvent.setup();
   const gate = { id: 'g1', kind: 'plan_approval', created: TICKET.created } as const;

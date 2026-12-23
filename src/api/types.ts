@@ -20,7 +20,8 @@ export type TicketType = (typeof TICKET_TYPES)[number];
 export const PRIORITIES = ['critical', 'high', 'medium', 'low'] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
-export type GateKind = 'plan_approval' | 'code_review';
+/** `budget` opens instead of a run once the ticket's spend reaches its cap, at that run's station. */
+export type GateKind = 'plan_approval' | 'code_review' | 'budget';
 
 /** The gate a ticket waits at. Decide it with PATCH /v1/gates/{id}. */
 export interface OpenGate {
