@@ -1614,3 +1614,61 @@ dialog.orbit-sheet::backdrop {
     }
   }
 }
+
+/* The page for an address that leads nowhere. It borrows the agent and the dots of the sign-in page;
+   lib/lostMotion moves the agent. */
+@layer components {
+  .not-found {
+    --four: #e6e6e9;
+    --ring: #a9a9b2;
+    --dot: rgb(0 0 0 / 0.07);
+    --eye: #3d1a0e;
+    /* The shell leaves room under a page: for its edge, and on a phone for the bar. */
+    --under: 24px;
+    /* The drawing is 640 by 300, and shrinks to fit: 1px of it is this long. */
+    --unit: min(1px, (100vw - 96px) / 640, max(0.5px, (100dvh - 260px) / 300));
+    height: calc(100dvh - var(--under));
+    min-height: 536px;
+  }
+  .dark .not-found {
+    --four: #2c2c31;
+    --ring: #6c6c75;
+    --dot: rgb(255 255 255 / 0.07);
+  }
+  .not-found-space {
+    width: calc(var(--unit) * 640);
+    height: calc(var(--unit) * 300);
+  }
+  .not-found-scene {
+    /* NOTE: the angle of a slope is how CSS divides one length by another in every browser. */
+    transform: scale(tan(atan2(var(--unit), 1px)));
+  }
+  .not-found .sign-in-eye {
+    animation: not-found-blink 4.6s ease-in-out infinite;
+  }
+  .not-found-words {
+    animation: sign-in-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes not-found-blink {
+    0%,
+    93%,
+    100% {
+      transform: none;
+    }
+    96.5% {
+      transform: scaleY(0.18);
+    }
+  }
+  @media (width < 40rem) {
+    .not-found {
+      --under: 80px;
+      --unit: min(1px, (100vw - 40px) / 640, max(0.5px, (100dvh - 260px) / 300));
+      min-height: 480px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .not-found * {
+      animation: none !important;
+    }
+  }
+}
