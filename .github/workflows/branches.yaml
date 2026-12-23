@@ -295,6 +295,7 @@ jobs:
           docker ps -a
           for name in $(docker ps -a --format '{{.Names}}'); do
             echo "::group::$name"
-            docker logs "$name" 2>&1 || true
+            # Cut: forge logs the 2 MB ticket of a test as one line, which takes the runner minutes to print
+            docker logs "$name" 2>&1 | cut -c1-2000
             echo "::endgroup::"
           done
