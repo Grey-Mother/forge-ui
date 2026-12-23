@@ -8,6 +8,7 @@ import { useToast } from '../lib/toast';
 import { AccountMenu } from './AccountMenu';
 import { CommandBar } from './CommandBar';
 import { CommentMode } from './CommentMode';
+import { NotFound } from './NotFound';
 import { Icon, RAIL_ITEM, RailLabel } from './ui';
 
 const NAV = [
@@ -186,16 +187,12 @@ export function PageError() {
 
 export function RouteError() {
   const error = useRouteError();
-  const notFound = !error || (isRouteErrorResponse(error) && error.status === 404);
+  if (!error || (isRouteErrorResponse(error) && error.status === 404)) return <NotFound />;
   return (
     <div className="grid h-dvh place-content-center gap-3 p-6 text-center">
-      <h1 className="text-display font-bold">{notFound ? 'Nothing here' : 'Something broke'}</h1>
+      <h1 className="text-display font-bold">Something broke</h1>
       <p className="text-muted max-w-[60ch] text-body">
-        {notFound
-          ? 'That page does not exist.'
-          : error instanceof Error
-            ? error.message
-            : 'An unexpected error.'}
+        {error instanceof Error ? error.message : 'An unexpected error.'}
       </p>
       <Link to="/" className="btn mx-auto">
         Back to the board

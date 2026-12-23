@@ -3,7 +3,13 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { isSignedOut } from '../api';
 import { useSession } from '../api/queries';
 import { isHome, keepPlace, takePlace } from '../lib/returnTo';
-import { SIGN_IN_PARAMETER, followSignOut, isSignInReason, type SignInReason } from '../lib/signIn';
+import {
+  SIGN_IN_PARAMETER,
+  followSignOut,
+  isSignInReason,
+  rememberPerson,
+  type SignInReason,
+} from '../lib/signIn';
 import { toast } from '../lib/toast';
 import { NoAnswer, SessionEnded, SignIn } from './SignIn';
 
@@ -78,6 +84,9 @@ export function SessionGate({ children }: { children: ReactNode }) {
   useReloadOnNewPerson(me?.id);
   useWelcomeBack(ended);
   useEffect(followSignOut, []);
+  useEffect(() => {
+    if (me) rememberPerson(me);
+  }, [me]);
 
   if (me)
     return (
@@ -92,7 +101,11 @@ export function SessionGate({ children }: { children: ReactNode }) {
 
   if (error) return <NoAnswer reason={error.message} onRetry={() => void refetch()} />;
   return (
-    <p role="status" className="text-muted grid min-h-dvh place-items-center text-body">
+    // NOTE: shows only after a second, since a word that is gone in a moment is a flicker.
+    <p
+      role="status"
+      className="text-muted grid min-h-dvh animate-[pop_0.24s_1s_backwards] place-items-center text-body"
+    >
       Loading…
     </p>
   );

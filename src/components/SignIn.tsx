@@ -1,13 +1,12 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { SIGN_IN_URL } from '../api';
 import { useWaitForSignIn } from '../api/queries';
-import type { SignInReason } from '../lib/signIn';
+import { lastPerson, type SignInReason } from '../lib/signIn';
 import { Dialog } from './Dialog';
-import { Seal } from './Engraving';
+import { SignInScene } from './SignInScene';
 
 interface Words {
   title: string;
-  accent: string;
   text: string;
   small?: string;
 }
@@ -15,34 +14,40 @@ interface Words {
 /** What the sign-in page says: on a first visit, or after what happened last. */
 const SAYS: Record<SignInReason | 'welcome', Words> = {
   welcome: {
-    title: 'Sign in to',
-    accent: 'Grey Mother.',
-    text: 'Use your work account.',
-    small: 'Only people an admin invited can sign in.',
+    title: 'Welcome to Forge',
+    text: 'Your agents are already at work.',
+    small: 'New here? Ask your team for an invite.',
   },
   no_access: {
-    title: 'This account has',
-    accent: 'no access.',
-    text: 'Ask an admin for access, and tell them which email you used. If you have more than one Google account, try another.',
+    title: 'You’re not invited yet',
+    text: 'Ask your team to invite the email you used, then try again.',
   },
   failed: {
-    title: 'Sign-in did',
-    accent: 'not finish.',
+    title: 'Sign-in did not finish',
     text: 'Nothing was changed. Try again.',
     small: 'If it keeps happening, tell an admin.',
   },
   signed_out: {
-    title: 'You are',
-    accent: 'signed out.',
+    title: 'You are signed out',
     text: 'Sign in again when you need to.',
     small: 'You are still signed in to Google in this browser.',
   },
 };
 
+/** The welcome for someone who signed in here before. Google's page lets anyone else pick theirs. */
+const welcomeBack = (name: string): Words => ({
+  title: `Welcome back, ${name}`,
+  text: SAYS.welcome.text,
+  small: `Not ${name}? Choose your account on the next page.`,
+});
+
+const BUTTON: string =
+  'bg-ink text-bg mt-6 inline-flex h-9 items-center gap-[9px] rounded-lg px-3.5 text-body font-medium transition-opacity duration-150 hover:opacity-[.86]';
+
 // NOTE: the "G" as Google's branding guidelines have it; only its size may change.
-function GoogleMark() {
+function GoogleMark({ size = 18 }: { size?: number }) {
   return (
-    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
       <path
         fill="#EA4335"
         d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
@@ -63,62 +68,75 @@ function GoogleMark() {
   );
 }
 
-/** One card in the middle of an empty page. The heading takes the focus when it brings news. */
-function Card({ words, news, children }: { words: Words; news: boolean; children: ReactNode }) {
-  const { title, accent, text, small } = words;
+/** The words under the big agent. The heading takes the focus when it brings news. */
+function Message({ words, news, children }: { words: Words; news: boolean; children: ReactNode }) {
+  const { title, text, small } = words;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (news) heading.current?.focus();
   }, [news]);
 
   return (
-    <main className="grid min-h-dvh place-items-center p-4">
-      <title>{`${title} ${accent}`}</title>
-      <div className="plate [box-shadow:var(--shadow-card),var(--shadow-lift-lg)] grid w-[min(400px,100%)] justify-items-center p-10 text-center max-[480px]:px-6">
-        <Seal />
-        <h1
-          ref={heading}
-          tabIndex={-1}
-          className="mt-6 text-title font-medium text-balance outline-none"
-        >
-          {title}{' '}
-          <em className="block font-serif text-[40px] leading-[1.15] font-normal">{accent}</em>
-        </h1>
-        <p className="text-muted mt-2 text-subtitle text-pretty">{text}</p>
-        <div className="mt-7 grid w-full">{children}</div>
-        {small && <p className="text-muted mt-4 text-caption">{small}</p>}
-      </div>
-    </main>
+    <div className="sign-in-swap flex flex-col items-center">
+      <title>{title}</title>
+      <h1
+        ref={heading}
+        tabIndex={-1}
+        className="text-[32px] leading-[1.15] font-[600] tracking-[-.03em] text-balance outline-none [overflow-wrap:anywhere]"
+      >
+        {title}
+      </h1>
+      <p className="text-muted mt-2 text-balance">{text}</p>
+      {children}
+      {small && <p className="text-muted mt-3.5 text-body">{small}</p>}
+    </div>
   );
 }
 
-/** The page for anyone forge does not know: one card, one button. */
+/** The page for anyone forge does not know: one button. */
 export function SignIn({ reason, onLeave }: { reason?: SignInReason; onLeave: () => void }) {
+  const [person] = useState(lastPerson);
+  const welcome: Words = person ? welcomeBack(person.name) : SAYS.welcome;
+  const refused: boolean = reason === 'no_access';
+  const bad: boolean = refused || reason === 'failed';
+
   return (
-    <Card words={SAYS[reason ?? 'welcome']} news={!!reason}>
-      <a href={SIGN_IN_URL} onClick={onLeave} className="google-btn">
-        <GoogleMark />
-        Sign in with Google
-      </a>
-    </Card>
+    <SignInScene pose={bad ? 'sad' : 'idle'} person={reason ? undefined : person}>
+      <Message words={reason ? SAYS[reason] : welcome} news={!!reason}>
+        <a
+          href={SIGN_IN_URL}
+          onClick={onLeave}
+          data-wake
+          className={refused ? BUTTON : `${BUTTON} pl-2`}
+        >
+          {!refused && (
+            <span className="grid size-5 shrink-0 place-items-center rounded-full bg-white">
+              <GoogleMark size={13} />
+            </span>
+          )}
+          {refused ? 'Use another account' : 'Continue with Google'}
+        </a>
+      </Message>
+    </SignInScene>
   );
 }
 
 /** Forge did not say who is asking, so there is no page to show yet. */
 export function NoAnswer({ reason, onRetry }: { reason: string; onRetry: () => void }) {
   const words: Words = {
-    title: 'Grey Mother is',
-    accent: 'not answering.',
+    title: 'Forge is not answering',
     text: 'We could not check who you are.',
     small: reason,
   };
 
   return (
-    <Card words={words} news>
-      <button type="button" className="btn h-11" onClick={onRetry}>
-        Try again
-      </button>
-    </Card>
+    <SignInScene pose="sad">
+      <Message words={words} news>
+        <button type="button" className={BUTTON} onClick={onRetry}>
+          Try again
+        </button>
+      </Message>
+    </SignInScene>
   );
 }
 

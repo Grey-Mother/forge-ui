@@ -84,6 +84,9 @@ export const useSession = () =>
     // NOTE: always, however fresh: another person may have signed in from another tab since.
     // NOTE: not on the sign-in page, which has no data and would flash while it asks.
     refetchOnWindowFocus: ({ state }) => (state.data ? 'always' : false),
+    // NOTE: the same, but a page that says forge does not answer tries again.
+    refetchOnReconnect: ({ state }) =>
+      state.data || !api.isSignedOut(state.error) ? 'always' : false,
   });
 
 /** Asks forge every few seconds whether the person is back, while the sign-in is over their page. */
