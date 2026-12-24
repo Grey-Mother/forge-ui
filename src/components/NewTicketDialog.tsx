@@ -370,14 +370,22 @@ function organizationsProblem({
 function useCreateSubmit(onClose: () => void, onCreated?: (ticket: Ticket) => void) {
   const create = useCreateTicket();
   const navigate = useNavigate();
-  const organizations = useOrganizations();
+  // NOTE: read here, not in submit: React Query renders again only for what a render has read.
+  const { data: choices = [], isPending, error, refetch } = useOrganizations();
+  // NOTE: one organization is no choice: forge gives the ticket its only one.
+  const offered: Organization[] = choices.length > 1 ? choices : [];
   const { problems, setProblems, onInput } = useProblems();
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const unknown: string | undefined = organizationsProblem(organizations);
+    // NOTE: with a picker up the person chooses, even when reading the list again has failed since.
+    const unknown: string | undefined = offered.length
+      ? undefined
+      : organizationsProblem({ isPending, error });
     if (unknown) {
       setProblems({ form: unknown });
+      // Asks again, so the next try can go through without losing what was typed.
+      if (error) void refetch();
       return;
     }
 
@@ -403,10 +411,6 @@ function useCreateSubmit(onClose: () => void, onCreated?: (ticket: Ticket) => vo
       onError: (refusal: Error) => setProblems({ form: refusal.message }),
     });
   };
-
-  // NOTE: one organization is no choice: forge gives the ticket its only one.
-  const choices: Organization[] = organizations.data ?? [];
-  const offered: Organization[] = choices.length > 1 ? choices : [];
 
   return { problems, onInput, submit, pending: create.isPending, organizations: offered };
 }
