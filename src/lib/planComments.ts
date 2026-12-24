@@ -109,9 +109,16 @@ export function toGateComment(draft: PlanDraft, markdown: string, version: strin
   return [...parts, draft.note.trim()].filter(Boolean).join('\n\n');
 }
 
+interface Span {
+  start: { line: number };
+  end: { line: number };
+}
+
 interface Positioned {
   tagName?: string;
-  position?: { start: { line: number }; end: { line: number } };
+  /** Of a text. */
+  value?: string;
+  position?: Span;
   properties?: Record<string, unknown>;
   children?: unknown[];
 }
@@ -119,10 +126,21 @@ interface Positioned {
 const isNode = (value: unknown): value is Positioned => typeof value === 'object' && value !== null;
 const PARTS: string[] = ['p', 'pre', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'tr'];
 
+const textIn = ({ value, children }: Positioned): string =>
+  value ?? (children ?? []).filter(isNode).map(textIn).join('');
+
+/** The Markdown line a part's text starts on: under the fence of a code block that has one. */
+function firstLine(node: Positioned, { start, end }: Span): number {
+  const lines: number = textIn(node).split('\n').length - 1;
+  const isFenced: boolean = node.tagName === 'pre' && end.line - start.line + 1 > lines;
+
+  return start.line + Number(isFenced);
+}
+
 /** Writes on each part of a rendered plan which line of the Markdown it comes from. */
 function numberLines(node: Positioned): void {
   if (node.position && node.properties && PARTS.includes(node.tagName ?? ''))
-    node.properties.dataLine = node.position.start.line;
+    node.properties.dataLine = firstLine(node, node.position);
   node.children?.filter(isNode).forEach(numberLines);
 }
 
@@ -151,12 +169,12 @@ function offsetIn(part: HTMLElement, node: Node, offset: number): number {
 
 /**
  * The line of the Markdown at `offset` of a part's text, counted from the innermost part there: the
- * breaks between nested list items are not the source's. A code block's first line is its fence.
+ * breaks between nested list items are not the source's.
  */
 function lineAt(part: HTMLElement, offset: number): number {
   const [node, at] = pointIn(part, offset);
   const inner: HTMLElement = partAt(node) ?? part;
-  const first: number = Number(inner.dataset.line) + Number(inner.tagName === 'PRE');
+  const first: number = Number(inner.dataset.line);
   const before: string = (inner.textContent ?? '').slice(0, offsetIn(inner, node, at));
   const breaks: number = before.split('\n').length - 1;
 

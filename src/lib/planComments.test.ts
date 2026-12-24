@@ -1,4 +1,7 @@
+import { render } from '@testing-library/react';
+import { createElement } from 'react';
 import { expect, it } from 'vitest';
+import { Markdown } from '../components/Markdown';
 import * as Plan from './planComments';
 
 const MARKDOWN =
@@ -8,7 +11,7 @@ function rendered(): HTMLElement {
   const plan = document.createElement('div');
   plan.innerHTML =
     '<h1 data-line="1">Plan</h1><p data-line="3">One <b>line</b>\ntwo lines</p>' +
-    '<pre data-line="6"><code># not a heading\nrun\n</code></pre>' +
+    '<pre data-line="7"><code># not a heading\nrun\n</code></pre>' +
     '<h2 data-line="11">Tests</h2><ul><li data-line="13">a</li></ul>';
 
   return plan;
@@ -41,8 +44,15 @@ it('knows the lines of picked words, and finds the words again', () => {
   const words = Plan.wordsIn(plan, range)!;
   expect(words).toMatchObject({ line: 3, to: 4, quote: 'line\ntwo' });
   expect(Plan.rangeOf(plan, words)?.toString()).toBe('line\ntwo');
-  // NOTE: the first line of a code block is its fence.
   expect(Plan.wholePart(plan, plan.querySelector('pre')!)).toMatchObject({ line: 7, to: 8 });
+});
+
+it('counts the lines of code by its text, with a fence or indented by spaces', () => {
+  const children = 'Run\n\n    one\n    two\n\nor\n\n```sh\nthree\n```';
+  const { container } = render(createElement(Markdown, { numbered: true, children }));
+  const [indented, fenced] = container.querySelectorAll('pre');
+  expect(Plan.wholePart(container, indented!)).toMatchObject({ line: 3, to: 4 });
+  expect(Plan.wholePart(container, fenced!)).toMatchObject({ line: 9, to: 9 });
 });
 
 it('writes the comments as one, in plan order, without the empty ones', () => {
