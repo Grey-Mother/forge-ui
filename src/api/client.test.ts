@@ -283,3 +283,16 @@ describe('when forge does not answer', () => {
     expect(error).toMatchObject({ status: 200, message: "Forge's answer could not be read." });
   });
 });
+
+it('lists the organizations forge works with, and none for a forge from before it had them', async () => {
+  const data = [{ login: 'acme', name: 'Acme', default: true }];
+  fetchMock.mockResolvedValueOnce(json({ data }));
+  expect(await Api.listOrganizations()).toEqual(data);
+  expect(call().url).toBe('/api/v1/organizations');
+  // An older forge has no such route.
+  fetchMock.mockResolvedValueOnce(json({ description: 'Not Found' }, 404));
+  expect(await Api.listOrganizations()).toEqual([]);
+  // Any other failure is forge's, and is not read as "one organization".
+  fetchMock.mockResolvedValueOnce(json({ description: 'Internal Server Error' }, 500));
+  await expect(Api.listOrganizations()).rejects.toThrow('Internal Server Error');
+});

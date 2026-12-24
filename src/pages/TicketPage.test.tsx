@@ -119,6 +119,20 @@ function renderTicket(
   return qc;
 }
 
+it('says which organization the ticket belongs to: where its plan will look, and among its details', async () => {
+  renderTicket({ organization: 'acme', repositories: [], station: 'plan', status: 'in_progress' });
+  const repositories = within(await screen.findByRole('region', { name: 'Repositories' }));
+  expect(repositories.getByText('The plan picks them, in acme.')).toBeInTheDocument();
+  expect(screen.getByText('organization').nextElementSibling).toHaveTextContent('acme');
+});
+
+it('says nothing of an organization for a forge that names none', async () => {
+  renderTicket({ repositories: [], station: 'plan', status: 'in_progress' });
+  const repositories = within(await screen.findByRole('region', { name: 'Repositories' }));
+  expect(repositories.getByText('The plan picks them.')).toBeInTheDocument();
+  expect(screen.queryByText('organization')).not.toBeInTheDocument();
+});
+
 describe('the pipeline', () => {
   const pipelineOf = async () => within(await screen.findByRole('region', { name: 'Pipeline' }));
   const RUNS: Record<string, Partial<Run>> = {

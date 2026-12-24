@@ -137,6 +137,11 @@ export interface TicketSummary {
   status: TicketStatus;
   origin: 'ui' | 'api' | 'mcp' | 'monitoring' | 'import';
   risk?: Risk;
+  /**
+   * The GitHub organization the ticket belongs to: its login in lower case. Set when the ticket
+   * is created and never changed. Left out by a forge that works with one organization only.
+   */
+  organization?: string;
   repositories: string[];
   tags: string[];
   priority?: Priority;
@@ -176,6 +181,8 @@ export interface CreateTicket {
   type?: TicketType;
   origin: TicketSummary['origin'];
   risk?: Risk;
+  /** One of GET /v1/organizations, by its login. Left out, forge gives the ticket its default one. */
+  organization?: string;
   tags?: string[];
   priority?: Priority;
   dod: string[];
@@ -196,6 +203,16 @@ export interface UpdateTicket {
   rank?: number;
   /** `in_progress` starts a backlog ticket; `cancelled` cancels a ticket. */
   status?: 'in_progress' | 'cancelled';
+}
+
+/** A GitHub organization forge has a GitHub App for (GET /v1/organizations). */
+export interface Organization {
+  /** Lower case: what a ticket's `organization` holds. */
+  login: string;
+  /** The login as GitHub spells it. */
+  name: string;
+  /** The one a ticket gets when it names none. */
+  default: boolean;
 }
 
 export interface Health {

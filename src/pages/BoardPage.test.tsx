@@ -314,6 +314,219 @@ it.each([
   await waitFor(() => expect(toastText()).toBe(said));
 });
 
+const ORGANIZATIONS = [
+  { login: 'acme', name: 'Acme', default: true },
+  { login: 'acme-labs', name: 'acme-labs', default: false },
+];
+const isOrganizations = (url: unknown): boolean => String(url).endsWith('/v1/organizations');
+
+/** A forge that works with `organizations`, whose tickets are `tickets`. */
+function forgeWith(organizations: unknown, tickets: TicketSummary[] = TICKETS) {
+  const list = { metadata: { limit: 50, page: 1, total: tickets.length }, data: tickets };
+  vi.mocked(fetch).mockImplementation((url: unknown) => {
+    if (isOrganizations(url)) return Promise.resolve(new Response(JSON.stringify(organizations)));
+    return Promise.resolve(new Response(JSON.stringify(isList(url) ? list : reply)));
+  });
+}
+
+async function fillTicket(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: /New ticket/ }));
+  await user.type(screen.getByRole('textbox', { name: 'Title' }), 'T');
+  await user.type(screen.getByRole('textbox', { name: /Description/ }), 'D');
+  await user.type(screen.getByRole('textbox', { name: /Done when/ }), 'one');
+}
+
+const postedTicket = (): unknown => {
+  const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'POST');
+  return post ? JSON.parse(post[1]?.body as string) : undefined;
+};
+
+describe('with several organizations', () => {
+  beforeEach(() => forgeWith({ data: ORGANIZATIONS }));
+
+  it('asks which organization a new ticket is for, and sends none before one is picked', async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await fillTicket(user);
+    const picker = await screen.findByRole('combobox', { name: /GitHub organization/ });
+    expect(picker).toHaveValue('');
+    expect(
+      within(picker)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['choose…', 'Acme', 'acme-labs']);
+    await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+    expect(picker).toHaveAccessibleDescription('Choose the organization.');
+    expect(picker).toHaveFocus();
+    expect(postedTicket()).toBeUndefined();
+    await user.selectOptions(picker, 'acme-labs');
+    expect(picker).not.toHaveAttribute('aria-invalid');
+    await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+    expect(postedTicket()).toEqual({
+      title: 'T',
+      description: 'D',
+      origin: 'ui',
+      dod: ['one'],
+      status: 'ready',
+      organization: 'acme-labs',
+    });
+  });
+
+  it('offers the organization of the last new ticket again, and none that forge no longer has', async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await fillTicket(user);
+    await user.selectOptions(
+      await screen.findByRole('combobox', { name: /GitHub organization/ }),
+      'acme-labs',
+    );
+    await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+    await waitFor(() => expect(toastText()).toBe('GM-001 saved to the backlog.'));
+    expect(localStorage.getItem('forge-ui:organization')).toBe('acme-labs');
+    // The theme is another preference: saving this one leaves it alone.
+    expect(document.documentElement).not.toHaveClass('dark');
+  });
+
+  it('starts the picker at the remembered organization only while forge still has it', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('forge-ui:organization', 'gone-org');
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: /New ticket/ }));
+    expect(await screen.findByRole('combobox', { name: /GitHub organization/ })).toHaveValue('');
+  });
+
+  it("shows each card's organization, and filters the board by it", async () => {
+    const user = userEvent.setup();
+    forgeWith({ data: ORGANIZATIONS }, [
+      ticket({ key: 'GM-001', title: 'Dark theme', organization: 'acme' }),
+      ticket({ key: 'GM-002', title: 'Retry webhooks', organization: 'acme-labs' }),
+    ]);
+    renderBoard();
+    const backlog = await column('Backlog');
+    expect(await backlog.findByText('acme-labs ·')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Filter/ }));
+    const organization = within(screen.getByRole('group', { name: 'organization' }));
+    await user.click(organization.getByRole('button', { name: /acme-labs/ }));
+    expect(screen.getByText('Retry webhooks')).toBeInTheDocument();
+    expect(screen.queryByText('Dark theme')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'clear all' }));
+    expect(screen.getByText('Dark theme')).toBeInTheDocument();
+  });
+});
+
+it.each([
+  { name: 'one organization', organizations: { data: [ORGANIZATIONS[0]] } },
+  { name: 'none to name, as a forge from before it had them', organizations: {} },
+])('asks for no organization when forge has $name', async ({ organizations }) => {
+  const user = userEvent.setup();
+  forgeWith(organizations, [ticket({ key: 'GM-001', title: 'Dark theme', organization: 'acme' })]);
+  renderBoard();
+  await fillTicket(user);
+  expect(screen.queryByRole('combobox', { name: /GitHub organization/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+  expect(postedTicket()).toEqual({
+    title: 'T',
+    description: 'D',
+    origin: 'ui',
+    dod: ['one'],
+    status: 'ready',
+  });
+  // One organization says nothing on a card, and narrows nothing in the filter.
+  expect(screen.queryByText('acme ·')).not.toBeInTheDocument();
+});
+
+it('sends no ticket while forge cannot say which organizations it works with', async () => {
+  const user = userEvent.setup();
+  vi.mocked(fetch).mockImplementation((url: unknown) =>
+    Promise.resolve(
+      isOrganizations(url)
+        ? new Response(JSON.stringify({ description: 'Internal Server Error' }), { status: 500 })
+        : new Response(JSON.stringify(isList(url) ? LIST : reply)),
+    ),
+  );
+  renderBoard();
+  await fillTicket(user);
+  const dialog = within(screen.getByRole('dialog', { name: 'New ticket' }));
+  await waitFor(async () => {
+    await user.click(dialog.getByRole('button', { name: 'Save to backlog' }));
+    expect(dialog.getByRole('alert')).toHaveTextContent(
+      'Forge did not say which organizations it works with: Internal Server Error',
+    );
+  });
+  expect(postedTicket()).toBeUndefined();
+});
+
+it('asks for the organizations again when a ticket is sent after reading them failed', async () => {
+  const user = userEvent.setup();
+  let isDown = true;
+  vi.mocked(fetch).mockImplementation((url: unknown) => {
+    if (!isOrganizations(url))
+      return Promise.resolve(new Response(JSON.stringify(isList(url) ? LIST : reply)));
+    return Promise.resolve(
+      isDown
+        ? new Response(JSON.stringify({ description: 'Internal Server Error' }), { status: 500 })
+        : new Response(JSON.stringify({ data: ORGANIZATIONS })),
+    );
+  });
+  const client = renderBoard();
+  await fillTicket(user);
+  await waitFor(() => expect(client.getQueryState(['organizations'])?.status).toBe('error'), {
+    timeout: 3000,
+  });
+  isDown = false;
+  await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+  // The first click already gives the reason, not that forge has yet to answer.
+  expect(screen.getByRole('alert')).toHaveTextContent('Internal Server Error');
+  const picker = await screen.findByRole('combobox', { name: /GitHub organization/ });
+  expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('T');
+  await user.selectOptions(picker, 'acme');
+  await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+  expect(postedTicket()).toMatchObject({ title: 'T', organization: 'acme' });
+});
+
+describe('in a tab left open', () => {
+  const KEY = ['organizations'];
+  /** Makes what the tab knows of the organizations old enough to be read again. */
+  const age = (client: ReturnType<typeof renderBoard>) =>
+    act(() => {
+      client.setQueryData(KEY, (known: unknown) => known, { updatedAt: Date.now() - 61_000 });
+    });
+
+  it('offers a second organization that forge got since', async () => {
+    const user = userEvent.setup();
+    forgeWith({ data: [ORGANIZATIONS[0]] });
+    const client = renderBoard();
+    await waitFor(() => expect(client.getQueryData(KEY)).toHaveLength(1));
+    forgeWith({ data: ORGANIZATIONS });
+    age(client);
+    await user.click(await screen.findByRole('button', { name: /New ticket/ }));
+    expect(await screen.findByRole('combobox', { name: /GitHub organization/ })).toHaveValue('');
+  });
+
+  it('still sends a ticket with its organization picked when reading them again fails', async () => {
+    const user = userEvent.setup();
+    forgeWith({ data: ORGANIZATIONS });
+    const client = renderBoard();
+    await waitFor(() => expect(client.getQueryData(KEY)).toHaveLength(2));
+    vi.mocked(fetch).mockImplementation((url: unknown) =>
+      Promise.resolve(
+        isOrganizations(url)
+          ? new Response('{}', { status: 500 })
+          : new Response(JSON.stringify(isList(url) ? LIST : reply)),
+      ),
+    );
+    age(client);
+    await fillTicket(user);
+    await waitFor(() => expect(client.getQueryState(KEY)?.status).toBe('error'), { timeout: 3000 });
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: /GitHub organization/ }),
+      'acme-labs',
+    );
+    await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+    expect(postedTicket()).toMatchObject({ organization: 'acme-labs' });
+  });
+});
+
 it("shows forge's refusal in the dialog, and keeps what was typed", async () => {
   const user = userEvent.setup();
   renderBoard();

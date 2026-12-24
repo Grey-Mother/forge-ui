@@ -340,6 +340,10 @@ function Made({ ticket }: { ticket: Ticket }) {
 const willPlan = ({ station, status }: Ticket): boolean =>
   (station === 'intake' || station === 'plan') && (status === 'ready' || status === 'in_progress');
 
+/** Where the plan will look: the ticket's own organization, when forge names it. */
+const plannedIn = ({ organization }: Ticket): string =>
+  organization ? `The plan picks them, in ${organization}.` : 'The plan picks them.';
+
 /** The repositories the build may change. The plan names them, so there are none before it ran. */
 function Repositories({ ticket }: { ticket: Ticket }) {
   return (
@@ -347,9 +351,7 @@ function Repositories({ ticket }: { ticket: Ticket }) {
       <h2 className={PANEL_TITLE}>repositories · {ticket.repositories.length}</h2>
       <div className="px-4 py-3">
         {!ticket.repositories.length && (
-          <p className="text-muted text-body">
-            {willPlan(ticket) ? 'The plan picks them.' : 'None.'}
-          </p>
+          <p className="text-muted text-body">{willPlan(ticket) ? plannedIn(ticket) : 'None.'}</p>
         )}
         <Folded
           items={ticket.repositories}
@@ -436,6 +438,7 @@ function Details({ ticket }: { ticket: Ticket }) {
       <dl className="border-line grid gap-2 border-t px-4 py-3">
         <Fact label="type">{ticket.type}</Fact>
         <Fact label="origin">{ticket.origin}</Fact>
+        {ticket.organization && <Fact label="organization">{ticket.organization}</Fact>}
         {ticket.risk?.reason && <Fact label="risk">{ticket.risk.reason}</Fact>}
         <Fact label="created">{dateTime(ticket.created)}</Fact>
         <Fact label="changed">{dateTime(ticket.modified)}</Fact>

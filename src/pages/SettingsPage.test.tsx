@@ -17,7 +17,14 @@ function renderSettings({
   role = 'member',
   nickname,
   refusal,
-}: { role?: Role; nickname?: string; refusal?: () => Response } = {}) {
+  organizations,
+}: {
+  role?: Role;
+  nickname?: string;
+  refusal?: () => Response;
+  /** What forge answers to GET /v1/organizations; without it, what a forge from before it had them does. */
+  organizations?: unknown;
+} = {}) {
   let me: Me = { ...meAs(role), ...(nickname && { nickname }) };
   vi.stubGlobal(
     'fetch',
@@ -29,6 +36,10 @@ function renderSettings({
       }
       if (String(input).includes('/ai-credentials'))
         return Promise.resolve(json({ description: 'No AI plans here' }, 409));
+      if (String(input).endsWith('/v1/organizations'))
+        return Promise.resolve(
+          organizations ? json(organizations) : json({ description: 'Not Found' }, 404),
+        );
       return Promise.resolve(
         json(String(input).endsWith('/health') ? { status: 'ok', dependencies: [] } : me),
       );
@@ -287,4 +298,27 @@ describe('AI plans', () => {
     expect(await section.findByRole('alert')).toHaveTextContent('Not today');
     expect(section.queryByLabelText('Claude token')).toBeNull();
   });
+});
+
+it('lists the GitHub organizations forge works in, with the default one marked', async () => {
+  renderSettings({
+    organizations: {
+      data: [
+        { login: 'acme', name: 'Acme', default: true },
+        { login: 'acme-labs', name: 'acme-labs', default: false },
+      ],
+    },
+  });
+  const list = await screen.findByRole('list', { name: 'GitHub organizations' });
+  expect(
+    within(list)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent),
+  ).toEqual(['Acmedefault', 'acme-labs']);
+});
+
+it('shows no GitHub section for a forge from before it had organizations', async () => {
+  renderSettings();
+  await screen.findByText('forge');
+  expect(screen.queryByRole('region', { name: 'GitHub' })).not.toBeInTheDocument();
 });
