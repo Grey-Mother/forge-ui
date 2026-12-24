@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
 import type { Ticket } from '../api/types';
 import { STATIONS } from '../api/types';
+import { isWaitingForChecks } from '../lib/board';
 import { money } from '../lib/format';
 import { stationCost, ticketCost, uncosted } from '../lib/passes';
-import { STATION_LABEL, STATUS_LABEL } from '../lib/pipeline';
+import { STATION_LABEL, STATUS_LABEL, WAITING_FOR_CHECKS } from '../lib/pipeline';
 
 const NO_COST = 'This forge does not serve costs yet. They need a forge newer than 1.3.0.';
 
@@ -28,7 +29,9 @@ function costGap({ cost_usd, runs }: Ticket): string | undefined {
 export function CostSummary({ ticket, passes }: { ticket: Ticket; passes: number }) {
   return (
     <dl aria-label="Summary" className="grid grid-cols-2 gap-3 md:grid-cols-4">
-      <Stat label="status">{STATUS_LABEL[ticket.status]}</Stat>
+      <Stat label="status">
+        {isWaitingForChecks(ticket) ? WAITING_FOR_CHECKS : STATUS_LABEL[ticket.status]}
+      </Stat>
       <Stat label="passes">{passes}</Stat>
       <Stat label="station runs">{ticket.runs.length}</Stat>
       <Stat label="cost so far" title={costGap(ticket)}>

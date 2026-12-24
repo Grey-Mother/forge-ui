@@ -45,8 +45,10 @@ type Walked = Pick<Ticket, 'station' | 'status' | 'runs' | 'gates'>;
  * rejected it. A run forge had asked for when the ticket was merged by hand never ran; forge fails
  * it after a while, and from then on it reads as failed.
  */
-function latestState(run: RunSummary, status: Ticket['status']): PassState {
-  if (run.status === 'succeeded' && (status === 'waiting' || status === 'cancelled')) return status;
+function latestState(run: RunSummary, { station, status }: Walked): PassState {
+  const isHere: boolean = run.station === station;
+  if (isHere && run.status === 'succeeded' && (status === 'waiting' || status === 'cancelled'))
+    return status;
   return run.status === 'requested' && status === 'done' ? 'skipped' : run.status;
 }
 
@@ -61,19 +63,38 @@ function isHeld({ gates = [] }: Walked): boolean {
 export type CreatedOf = (runId: string) => string | undefined;
 
 /**
+ * Whether a person sent a build back that no review ran on: forge opens the review gate itself when
+ * the checks still fail, do not finish, or a pull request was closed.
+ */
+function isSentBack(gates: Gate[], from: RunSummary, to: RunSummary, createdOf?: CreatedOf) {
+  const start: number = Date.parse(createdOf?.(from.id) ?? '');
+  const end: number = Date.parse(createdOf?.(to.id) ?? '');
+  // NOTE: false while a time is missing, as NaN compares false.
+  return gates.some(({ kind, status, created }) => {
+    const at: number = Date.parse(created);
+    return kind === 'code_review' && status === 'changes_requested' && at >= start && at <= end;
+  });
+}
+
+/**
  * Puts each gate after the run it was opened for: the latest run of its station created before it.
+ * A review stop without a run counts from the build before it.
  * Until the runs' times are in, it guesses: a gate that asked for changes is the last one of its
  * run, so the next gate of its kind is a later run's.
  */
 function placeGates(nodes: PassNode[], gates: Gate[], createdOf?: CreatedOf): void {
   for (const [station, kind] of Object.entries(GATE_AFTER)) {
-    const ran = nodes.filter((n) => n.station === station && n.run);
-    const timed: boolean = !!createdOf && ran.every((n) => createdOf(n.run!.id));
-    const at = (n: PassNode): number => Date.parse(createdOf!(n.run!.id)!);
+    const stops = nodes.filter((n) => n.station === station);
+    const ran = stops.filter((n) => n.run || (n.state !== 'pending' && n.state !== 'skipped'));
+    const at = (n: PassNode): number => {
+      const { run } = nodes.slice(0, nodes.indexOf(n) + 1).findLast((m) => m.run) ?? {};
+      return Date.parse((run && createdOf?.(run.id)) ?? '');
+    };
+    const timed: boolean = !!createdOf && stops.every((n) => !Number.isNaN(at(n)));
     const sentBack = ran.filter((n) => n.state === 'changes');
     const guess = [...sentBack];
     for (const gate of gates.filter((g) => g.kind === kind)) {
-      const owner = timed ? ran.findLast((n) => at(n) <= Date.parse(gate.created)) : guess[0];
+      const owner = timed ? stops.findLast((n) => at(n) <= Date.parse(gate.created)) : guess[0];
       (owner ?? ran.at(-1))?.gates.push(gate);
       if (gate.status === 'changes_requested') guess.shift();
     }
@@ -83,14 +104,19 @@ function placeGates(nodes: PassNode[], gates: Gate[], createdOf?: CreatedOf): vo
         .filter((n) => !n.gates.some((g) => g.status === 'changes_requested'))
         .forEach((n) => (n.state = 'succeeded'));
   }
-  const last = nodes.findLast((n) => n.run);
+  // NOTE: a person let it through with no review.
+  nodes
+    .filter((n) => n.state === 'skipped' && n.gates.length)
+    .forEach((n) => (n.state = 'succeeded'));
+  const last = nodes.findLast((n) => n.run || n.gates.length);
   if (last?.gates.at(-1)?.status === 'rejected') last.state = 'rejected';
 }
 
 /**
  * The ticket's way through the stations, in order. Going back to a station, or running one again,
- * starts a new pass. Forge does not say why it went back, but only two things do that: a run that
- * did not succeed is tried again, and a person asks for changes to one that did.
+ * starts a new pass. Forge does not say why it went back, but only three things do that: a run that
+ * did not succeed is tried again, a build whose checks did not pass is fixed, and a person asks for
+ * changes to a run that succeeded.
  */
 export function passNodes(ticket: Walked, createdOf?: CreatedOf): PassNode[] {
   const steps = stationSteps(ticket);
@@ -115,16 +141,20 @@ export function passNodes(ticket: Walked, createdOf?: CreatedOf): PassNode[] {
   ticket.runs.forEach((run, i) => {
     const to = STATIONS.indexOf(run.station);
     if (to <= at) {
-      pass++;
       const last = nodes.at(-1)!;
-      if (last.state === 'succeeded') last.state = 'changes';
+      const isRebuild: boolean = last.station === 'build' && run.station === 'build';
+      if (isRebuild && isSentBack(ticket.gates ?? [], last.run!, run, createdOf))
+        add('review', 'changes');
+      // NOTE: build after build, with no person between them, is a fix of its checks.
+      else if (last.state === 'succeeded' && !isRebuild) last.state = 'changes';
+      pass++;
     } else {
       STATIONS.slice(at + 1, to).forEach((s) => add(s, 'skipped'));
     }
     const isLatest: boolean = i === ticket.runs.length - 1;
     // NOTE: a budget gate is about the next run, so the last one stays as it ended.
     const waits: boolean = isLatest && !isHeld(ticket);
-    add(run.station, waits ? latestState(run, ticket.status) : run.status, run);
+    add(run.station, waits ? latestState(run, ticket) : run.status, run);
     at = to;
   });
 
@@ -143,6 +173,8 @@ export function passNodes(ticket: Walked, createdOf?: CreatedOf): PassNode[] {
 /** Why the ticket went from `from` back to `to`, in a few words. */
 export function loopReason(from: PassNode, to: PassNode, error?: string): string {
   if (from.state === 'changes') return `Changes requested, back to ${STATION_LABEL[to.station]}`;
+  if (from.state === 'succeeded' && from.station === 'build')
+    return 'Checks did not pass, back to Build';
   if (from.state === 'succeeded') return `Back to ${STATION_LABEL[to.station]}`;
   const ended = from.state === 'incomplete' ? 'Incomplete' : 'Failed';
   return `${ended}, tried again${error ? `: ${error}` : ''}`;

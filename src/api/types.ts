@@ -48,6 +48,16 @@ export interface DecideGate {
   comment?: string;
 }
 
+/** `pending` from the moment a build succeeds until its checks finish; `none` when there are none. */
+export type ChecksStatus = 'pending' | 'passed' | 'failed' | 'none';
+
+/** The CI checks of a pull request, as forge last read them. */
+export interface PullRequestChecks {
+  status: ChecksStatus;
+  /** The checks that failed; empty unless the status is `failed`. */
+  failed: { name: string; url?: string }[];
+}
+
 /** A pull request of the ticket's latest succeeded build run. */
 export interface PullRequest {
   /** owner/name, lower-cased */
@@ -58,6 +68,8 @@ export interface PullRequest {
   merged?: string;
   /** GitHub's answer to the last failed merge; left out when there is none. */
   merge_error?: string;
+  /** Left out when forge never read them, as on an older ticket. */
+  checks?: PullRequestChecks;
 }
 
 export interface Risk {

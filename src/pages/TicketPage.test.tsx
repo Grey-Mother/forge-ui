@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Role, Run, Ticket } from '../api/types';
+import type { ChecksStatus, PullRequest, Role, Run, Ticket } from '../api/types';
 import { toUpdateTicket } from '../components/EditTicketDialog';
 import { ToastProbe, signedIn, toastText, writes } from '../test/helpers';
 import { Component as TicketPage } from './TicketPage';
@@ -35,6 +35,12 @@ const TICKET: Ticket = {
     { id: 'run-build-1', station: 'build', status: 'failed', attempt: 1 },
     { id: 'run-build-2', station: 'build', status: 'failed', attempt: 2 },
   ],
+};
+
+const PULL: PullRequest = {
+  repository: 'example/api',
+  number: 7,
+  url: 'https://github.com/example/api/pull/7',
 };
 
 afterEach(() => {
@@ -741,6 +747,108 @@ describe('the ••• menu', () => {
     expect(pulls.getByText('example/web#9')).toBeInTheDocument();
     expect(pulls.queryByRole('link', { name: 'example/web#9' })).not.toBeInTheDocument();
     expect(pulls.getByText('merge failed: Pull Request is not mergeable')).toBeInTheDocument();
+  });
+
+  it.each<[ChecksStatus, string]>([
+    ['pending', 'Checks running'],
+    ['passed', 'Checks passed'],
+    ['failed', 'Checks failed'],
+    ['none', 'No checks'],
+  ])('says in words that the checks of a pull request are %s', async (status, says) => {
+    renderTicket({ pull_requests: [{ ...PULL, checks: { status, failed: [] } }] });
+    const pulls = within(await screen.findByRole('region', { name: 'Pull requests' }));
+    expect(pulls.getByText(says)).toBeInTheDocument();
+  });
+
+  it('says nothing of checks forge never read, or of a merged pull request', async () => {
+    renderTicket({
+      pull_requests: [
+        PULL,
+        { ...PULL, number: 8, merged: TICKET.created, checks: { status: 'passed', failed: [] } },
+      ],
+    });
+    const pulls = within(await screen.findByRole('region', { name: 'Pull requests' }));
+    expect(pulls.queryByText(/checks/i)).not.toBeInTheDocument();
+  });
+
+  it('links the failed checks in a new tab, on the page and in the review dialog', async () => {
+    const user = userEvent.setup();
+    renderTicket({
+      station: 'review',
+      gate: { id: 'g1', kind: 'code_review', created: TICKET.created },
+      pull_requests: [
+        {
+          ...PULL,
+          checks: {
+            status: 'failed',
+            failed: [
+              { name: 'unit tests', url: 'https://github.com/example/api/runs/1' },
+              { name: 'lint', url: 'javascript:alert(1)' },
+              { name: 'build' },
+            ],
+          },
+        },
+      ],
+    });
+    const expectFailed = (scope: ReturnType<typeof within>) => {
+      const failed = within(scope.getByRole('list', { name: 'Failed checks' }));
+      const link = failed.getByRole('link');
+      expect(link).toHaveAccessibleName('unit tests');
+      expect(link).toHaveAttribute('href', 'https://github.com/example/api/runs/1');
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      expect(failed.getByText('lint')).toBeInTheDocument();
+      expect(failed.getByText('build')).toBeInTheDocument();
+    };
+    expectFailed(within(await screen.findByRole('region', { name: 'Pull requests' })));
+    await user.click(screen.getByRole('button', { name: 'Decide' }));
+    expectFailed(within(screen.getByRole('dialog', { name: 'Code review · GM-007' })));
+  });
+
+  it('says it waits for checks once the build is done, and takes no checks from an agent', async () => {
+    renderTicket(
+      {
+        status: 'in_progress',
+        runs: [{ id: 'run-build-1', station: 'build', status: 'succeeded', attempt: 1 }],
+        pull_requests: [{ ...PULL, checks: { status: 'pending', failed: [] } }],
+      },
+      {
+        runs: {
+          'run-build-1': {
+            summary: 'Built it.',
+            result: { pull_requests: [{ ...PULL, number: 99, checks: 'green' } as never] },
+          },
+        },
+      },
+    );
+    const pipeline = within(await screen.findByRole('region', { name: 'Pipeline' }));
+    expect(pipeline.getByText('Waiting for checks')).toBeInTheDocument();
+    // The pipeline's headline, the status under the title, and the one in the summary.
+    expect(screen.getAllByText('Waiting for checks')).toHaveLength(3);
+    expect(await pipeline.findByRole('link', { name: 'example/api#99' })).toBeInTheDocument();
+  });
+
+  it('waits for checks, not merging, after a build that reported no pull request', async () => {
+    renderTicket({
+      status: 'in_progress',
+      runs: [{ id: 'run-build-1', station: 'build', status: 'succeeded', attempt: 1 }],
+      pull_requests: [],
+    });
+    const pipeline = within(await screen.findByRole('region', { name: 'Pipeline' }));
+    expect(pipeline.getByText('Waiting for checks')).toBeInTheDocument();
+  });
+
+  it('says at the review gate that no review ran, when forge opened it for the checks', async () => {
+    renderTicket({
+      station: 'review',
+      status: 'waiting',
+      runs: [{ id: 'run-build-1', station: 'build', status: 'succeeded', attempt: 1 }],
+      gate: { id: 'g1', kind: 'code_review', created: '2026-12-08T10:15:00.000Z' },
+      gates: [
+        { id: 'g1', kind: 'code_review', status: 'open', created: '2026-12-08T10:15:00.000Z' },
+      ],
+    });
+    expect(await screen.findByText(/^No review ran:/)).toBeInTheDocument();
   });
 
   it('says at the gate why the merge failed, and what to do', async () => {
