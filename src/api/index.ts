@@ -255,6 +255,22 @@ export const getHealth = () => request<Types.Health>('/health');
 
 export const getPipeline = () => request<Types.Pipeline>('/v1/pipeline');
 
+/**
+ * The GitHub organizations forge works with, ordered by login. A forge from before it had them
+ * answers 404: it works with one organization, so there is none to choose and none to show.
+ */
+export async function listOrganizations(): Promise<Types.Organization[]> {
+  try {
+    const { data } = await request<{ data?: Types.Organization[] }>('/v1/organizations');
+    const organizations: Types.Organization[] = Array.isArray(data) ? data : [];
+
+    return organizations;
+  } catch (error) {
+    if (isNotFound(error)) return [];
+    throw error;
+  }
+}
+
 // ---- people ----
 
 /** Where the browser goes to sign in. Forge sends it to the provider, and then back to this app. */

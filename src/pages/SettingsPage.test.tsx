@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Me, Role } from '../api/types';
@@ -16,7 +16,14 @@ function renderSettings({
   role = 'member',
   nickname,
   refusal,
-}: { role?: Role; nickname?: string; refusal?: () => Response } = {}) {
+  organizations,
+}: {
+  role?: Role;
+  nickname?: string;
+  refusal?: () => Response;
+  /** What forge answers to GET /v1/organizations; without it, what a forge from before it had them does. */
+  organizations?: unknown;
+} = {}) {
   let me: Me = { ...meAs(role), ...(nickname && { nickname }) };
   vi.stubGlobal(
     'fetch',
@@ -26,6 +33,10 @@ function renderSettings({
         const sent = (JSON.parse(String(init.body)) as { nickname: string }).nickname.trim();
         me = { ...meAs(role), ...(sent && { nickname: sent }) };
       }
+      if (String(input).endsWith('/v1/organizations'))
+        return Promise.resolve(
+          organizations ? json(organizations) : json({ description: 'Not Found' }, 404),
+        );
       return Promise.resolve(
         json(String(input).endsWith('/health') ? { status: 'ok', dependencies: [] } : me),
       );
@@ -124,4 +135,27 @@ it('switches the theme back and forth when the browser blocks storage', async ()
   await userEvent.click(screen.getByRole('radio', { name: 'Light' }));
   expect(document.documentElement).not.toHaveClass('dark');
   blocked.mockRestore();
+});
+
+it('lists the GitHub organizations forge works in, with the default one marked', async () => {
+  renderSettings({
+    organizations: {
+      data: [
+        { login: 'acme', name: 'Acme', default: true },
+        { login: 'acme-labs', name: 'acme-labs', default: false },
+      ],
+    },
+  });
+  const list = await screen.findByRole('list', { name: 'GitHub organizations' });
+  expect(
+    within(list)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent),
+  ).toEqual(['Acmedefault', 'acme-labs']);
+});
+
+it('shows no GitHub section for a forge from before it had organizations', async () => {
+  renderSettings();
+  await screen.findByText('forge');
+  expect(screen.queryByRole('region', { name: 'GitHub' })).not.toBeInTheDocument();
 });

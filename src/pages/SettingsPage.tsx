@@ -1,8 +1,8 @@
 import { cabinet } from '@lucasmarkes/hairline';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { API_BASE, isInvalidRequest } from '../api';
-import { useHealth, useMe, useUpdateMe } from '../api/queries';
-import type { Me } from '../api/types';
+import { useHealth, useMe, useOrganizations, useUpdateMe } from '../api/queries';
+import type { Me, Organization } from '../api/types';
 import { RoleMark } from '../components/Engraving';
 import { Field, useProblems } from '../components/Field';
 import { Figure } from '../components/Figure';
@@ -167,6 +167,34 @@ function Health() {
   );
 }
 
+/**
+ * The GitHub organizations forge works in, read only: they change with forge's own settings.
+ * Nothing shows for a forge that names none, which is one from before it had them.
+ */
+function Organizations() {
+  const organizations: Organization[] = useOrganizations().data ?? [];
+  if (!organizations.length) return null;
+  return (
+    <Section
+      title="GitHub"
+      note="The organizations forge works in. A ticket belongs to one, and its agents work only there."
+    >
+      <ul aria-label="GitHub organizations" className="panel divide-line divide-y text-body">
+        {organizations.map((organization) => (
+          <li key={organization.login} className="flex items-center gap-2.5 px-5 py-3">
+            <span className="font-semibold [overflow-wrap:anywhere]">{organization.name}</span>
+            {organization.default && (
+              <span className="label" title="A ticket that names no organization gets this one">
+                default
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
 export function Component() {
   const me = useMe();
 
@@ -194,6 +222,7 @@ export function Component() {
             <McpSetup me={me} />
           </Section>
         )}
+        <Organizations />
         <Section title="Forge" note="The server behind every page. This UI stores nothing itself.">
           <div className="panel flex items-center gap-x-6 p-5 max-[480px]:flex-col max-[480px]:items-start">
             <Figure draw={cabinet} className="w-[180px] shrink-0" />
