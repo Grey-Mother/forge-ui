@@ -22,6 +22,9 @@ export interface PlanDraft {
   note: string;
 }
 
+/** Changes what the person wrote about a plan, given as it is at that moment. */
+export type EditDraft = (edit: (draft: PlanDraft) => PlanDraft) => void;
+
 export const NO_DRAFT: PlanDraft = { comments: [], note: '' };
 
 /** The longest comment forge takes with a decision. */

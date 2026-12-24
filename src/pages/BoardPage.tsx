@@ -35,18 +35,19 @@ import type { ArtifactSummary, TicketSummary } from '../api/types';
 import { BoardToolbar, type EditFilter } from '../components/BoardToolbar';
 import { NewTicketPanel, useCreate } from '../components/NewTicketPanel';
 import { PipelineTable } from '../components/PipelineTable';
-import { PlanReader, type EditDraft } from '../components/PlanReader';
+import { PlanReader } from '../components/PlanReader';
 import { TicketCard } from '../components/TicketCard';
 import { TicketPanel, latestPlan } from '../components/TicketPanel';
 import { ColumnIcon, Icon } from '../components/ui';
 import * as Board from '../lib/board';
 import { tear, useCardMotion } from '../lib/boardMotion';
+import { editPlanDraft, editTicketDraft, useDrafts, writeChanges } from '../lib/drafts';
 import { ago, cx } from '../lib/format';
 import { useHighlight } from '../lib/highlight';
 import { closestInLane, laneCoordinates } from '../lib/laneKeys';
 import { isStill, useMedia } from '../lib/media';
 import { doingOf } from '../lib/pipeline';
-import { NO_DRAFT, countOf, type PlanDraft } from '../lib/planComments';
+import { NO_DRAFT, countOf } from '../lib/planComments';
 import { useEscape, useShortcut } from '../lib/shortcut';
 import { useStaysTrue } from '../lib/staysTrue';
 import { BLANK_DRAFT, type TicketDraft } from '../lib/ticketDraft';
@@ -1034,26 +1035,6 @@ function BoardSkeleton() {
   );
 }
 
-/** Half-written words, by what they belong to: a plan's comments, and the changes asked at a gate. */
-function useDrafts() {
-  const [ticket, setTicket] = useState<TicketDraft>(BLANK_DRAFT);
-  const [plans, setPlans] = useState<Record<string, PlanDraft>>({});
-  const [changes, setChanges] = useState<Record<string, string>>({});
-  const planOf = (id?: string): PlanDraft => (id && plans[id]) || NO_DRAFT;
-  const editPlan =
-    (id: string): EditDraft =>
-    (edit) =>
-      setPlans((all) => ({ ...all, [id]: edit(all[id] ?? NO_DRAFT) }));
-
-  const changesOf = (gateId?: string): string => (gateId && changes[gateId]) || '';
-  const writeChanges = (gateId: string, text: string) =>
-    setChanges((all) => ({ ...all, [gateId]: text }));
-
-  return { ticket, setTicket, planOf, editPlan, changesOf, writeChanges };
-}
-
-type Drafts = ReturnType<typeof useDrafts>;
-
 /** What the filter leaves of the tickets, and how many each column holds without it. */
 function useShown(tickets: TicketSummary[], filter: Board.TicketFilter) {
   const me: string = useMe()?.email ?? '';
@@ -1123,7 +1104,7 @@ function useAnswers(
   page: RefObject<HTMLElement | null>,
   sky: RefObject<HTMLElement | null>,
   view: BoardView,
-  drafts: Drafts,
+  draft: TicketDraft,
 ) {
   // NOTE: forge can answer long after the person went on, to another ticket or off the board.
   const isStillOpen = (beside: string): boolean => !!page.current && view.isOpen(beside);
@@ -1133,8 +1114,8 @@ function useAnswers(
     view.show();
   };
 
-  const creating = useCreate({ draft: drafts.ticket, onDraft: drafts.setTicket }, () => {
-    drafts.setTicket(BLANK_DRAFT);
+  const creating = useCreate({ draft, onDraft: editTicketDraft }, () => {
+    editTicketDraft(() => BLANK_DRAFT);
     if (isStillOpen(NEW)) view.show();
   });
 
@@ -1145,16 +1126,15 @@ type Answers = ReturnType<typeof useAnswers>;
 
 /** The open ticket or the new one being written, in its place beside the board. */
 function SidePanel({
-  beside: { beside, lingering, panel, read, plan },
-  drafts,
+  beside: { beside, lingering, panel, read },
   answers: { onDecided, creating },
   show,
 }: {
   beside: Beside;
-  drafts: Drafts;
   answers: Answers;
   show: BoardView['show'];
 }) {
+  const { ticket: draft, plans, changes } = useDrafts();
   const close = () => show();
   if (!panel && lingering !== NEW) return null;
 
@@ -1165,17 +1145,17 @@ function SidePanel({
           key={panel.id}
           ticket={panel}
           read={read}
-          unsent={countOf(drafts.planOf(plan?.id))}
-          changes={drafts.changesOf(panel.gate?.id)}
-          onChanges={(text) => panel.gate && drafts.writeChanges(panel.gate.id, text)}
+          unsent={countOf(plans[panel.id] ?? NO_DRAFT)}
+          changes={changes[panel.gate?.id ?? ''] ?? ''}
+          onChanges={(text) => panel.gate && writeChanges(panel.gate.id, text)}
           onPlan={() => show({ ticket: panel.id, plan: '1' })}
           onDecided={(rejected) => onDecided(panel.id, rejected)}
           onClose={close}
         />
       ) : (
         <NewTicketPanel
-          draft={drafts.ticket}
-          onDraft={drafts.setTicket}
+          draft={draft}
+          onDraft={editTicketDraft}
           onClose={close}
           creating={creating}
         />
@@ -1196,14 +1176,14 @@ function TicketBoard() {
 
   const view: BoardView = useBoardView();
   const { filter, pipeline, setFilter, show } = view;
-  const drafts: Drafts = useDrafts();
+  const drafts = useDrafts();
   const page = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const sky = useRef<HTMLDivElement>(null);
   const { isShown, shown, filtered, counts } = useShown(tickets, filter);
   const beside: Beside = useBeside(tickets, view);
   const { open, plan, isReaderOpen } = beside;
-  const answers: Answers = useAnswers(page, sky, view, drafts);
+  const answers: Answers = useAnswers(page, sky, view, drafts.ticket);
   const toggle = (id: string) => (id === view.ticketId ? show() : show({ ticket: id }));
   const drag = useBoardDrag(movable, movable.filter(isShown), (id) => show({ ticket: id }));
   // NOTE: the drag works on tickets without the gates this person cannot decide; the cards show all.
@@ -1249,19 +1229,19 @@ function TicketBoard() {
               />
             )}
           </div>
-          <SidePanel beside={beside} drafts={drafts} answers={answers} show={show} />
+          <SidePanel beside={beside} answers={answers} show={show} />
         </div>
       </div>
       {isReaderOpen && open && plan && (
         <PlanReader
-          key={plan.id}
+          key={open.id}
           ticket={open}
           read={beside.read}
           artifact={plan}
-          draft={drafts.planOf(plan.id)}
-          onDraft={drafts.editPlan(plan.id)}
+          draft={drafts.plans[open.id] ?? NO_DRAFT}
+          onDraft={editPlanDraft(open.id)}
           onDecided={() => {
-            drafts.editPlan(plan.id)(() => NO_DRAFT);
+            editPlanDraft(open.id)(() => NO_DRAFT);
             answers.onDecided(open.id, false);
           }}
           onClose={() => show({ ticket: open.id })}

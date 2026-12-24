@@ -20,9 +20,6 @@ import { Markdown } from './Markdown';
 import { ReadProblem, isPlanCurrent, isRepeat, useDecision } from './TicketPanel';
 import { Icon } from './ui';
 
-/** Changes what the person wrote about this plan, given as it is at that moment. */
-export type EditDraft = (edit: (draft: Plan.PlanDraft) => Plan.PlanDraft) => void;
-
 // NOTE: kept out of every keystroke in a comment, so the words picked in it stay picked.
 const PlanText = memo(function PlanText({ children }: { children: string }) {
   return (
@@ -274,7 +271,7 @@ function Decide({
   ticket: TicketSummary;
   gate: OpenGate;
   draft: Plan.PlanDraft;
-  onDraft: EditDraft;
+  onDraft: Plan.EditDraft;
   content: string;
   onDecided: () => void;
 }) {
@@ -366,7 +363,7 @@ const newId = (comments: Plan.PlanComment[]): number =>
   Math.max(0, ...comments.map(({ id }) => id)) + 1;
 
 /** The comments on the plan: which one is open, and how each is added, written and taken away. */
-function useComments(draft: Plan.PlanDraft, onDraft: EditDraft) {
+function useComments(draft: Plan.PlanDraft, onDraft: Plan.EditDraft) {
   const [open, setOpen] = useState<number>();
   const add = (words: Plan.PickedWords) => {
     const id: number = newId(draft.comments);
@@ -443,7 +440,7 @@ function Reading({
   /** The plan's open gate, for a person who can decide it. */
   gate?: OpenGate;
   draft: Plan.PlanDraft;
-  onDraft: EditDraft;
+  onDraft: Plan.EditDraft;
   onDecided: () => void;
   onClose: () => void;
 }) {
@@ -642,7 +639,7 @@ export function PlanReader({
   read: TicketRead;
   artifact: ArtifactSummary;
   draft: Plan.PlanDraft;
-  onDraft: EditDraft;
+  onDraft: Plan.EditDraft;
   onDecided: () => void;
   onClose: () => void;
 }) {

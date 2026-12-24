@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
-import { useCan, useCreateTicket } from '../api/queries';
+import { useCan, useCreateTicket, useIsCreating } from '../api/queries';
 import {
   PRIORITIES,
   RISK_LEVELS,
@@ -256,7 +256,7 @@ interface Creating {
 
 /**
  * Sends the draft to forge, unless a tag is wrong; what forge refuses stays to be fixed. The board
- * keeps this with the draft, so a panel opened again knows of a ticket still on its way.
+ * keeps this, so a panel opened again still says why the last one was refused.
  */
 export function useCreate({ draft, onDraft }: Editing, onCreated: () => void): Creating {
   const [problem, setProblem] = useState<string>();
@@ -273,8 +273,9 @@ export function useCreate({ draft, onDraft }: Editing, onCreated: () => void): C
     },
   });
 
+  const pending: boolean = useIsCreating();
   const submit = (status: 'ready' | 'in_progress') => {
-    if (nextStep(draft, organization) || create.isPending) return;
+    if (nextStep(draft, organization) || pending) return;
     if (unknown) {
       setProblem(unknown);
       askAgain();
@@ -296,7 +297,7 @@ export function useCreate({ draft, onDraft }: Editing, onCreated: () => void): C
     create.mutate(body);
   };
 
-  return { submit, problem, pending: create.isPending };
+  return { submit, problem, pending };
 }
 
 /** A new ticket, written on the paper it will be read on. The board keeps the draft. */

@@ -100,10 +100,15 @@ afterEach(() => {
 
 const Address = () => <output data-testid="address">{useLocation().search}</output>;
 const address = (): string => screen.getByTestId('address').textContent ?? '';
-const Back = () => {
+const Steps = () => {
   const navigate = useNavigate();
 
-  return <button onClick={() => void navigate(-1)}>Back in the browser</button>;
+  return (
+    <>
+      <button onClick={() => void navigate(-1)}>Back in the browser</button>
+      <button onClick={() => void navigate(1)}>Forward in the browser</button>
+    </>
+  );
 };
 
 const openTicket = async () =>
@@ -124,7 +129,7 @@ function renderBoard(url = '/', role?: Role) {
       <MemoryRouter initialEntries={['/tickets/GM-009', url]}>
         <ToastProbe />
         <Address />
-        <Back />
+        <Steps />
         <Suspense fallback="loading">
           <Routes>
             <Route path="/" element={<BoardPage />} />
@@ -916,6 +921,44 @@ describe('while forge has yet to answer', () => {
     expect(posts()).toHaveLength(1);
     await user.click(screen.getByRole('button', { name: 'New ticket' }));
     expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue('');
+  });
+
+  it('keeps unsent words while the person is on another page', async () => {
+    const user = userEvent.setup();
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+
+      return isTicket(url, 'GM-002') ? json(READ_PLANNED) : undefined;
+    });
+
+    renderBoard('/?ticket=GM-002&plan=1');
+    const note = { name: 'Comment on the whole plan' };
+    await user.type(await screen.findByRole('textbox', note), 'Shorter');
+    await user.keyboard('{Escape}');
+    await user.click((await openTicket()).getByRole('link', { name: 'Open full ticket' }));
+    expect(await screen.findByText('the ticket page')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Back in the browser' }));
+    await user.click(await (await openTicket()).findByRole('button', { name: /1 not sent/ }));
+    expect(await screen.findByRole('textbox', note)).toHaveValue('Shorter');
+  });
+
+  it('clears a new ticket when it is created after the person left the board, and sends it once', async () => {
+    const user = userEvent.setup();
+    const post = held();
+    answering((_, method) => (method === 'POST' ? post.response : undefined));
+    renderBoard('/?new=1');
+    await screen.findByRole('form');
+    await write(user);
+    await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+    const goTo = (name: string) => user.click(screen.getByRole('button', { name }));
+    await goTo('Back in the browser');
+    expect(await screen.findByText('the ticket page')).toBeInTheDocument();
+    await goTo('Forward in the browser');
+    expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue('T');
+    expect(screen.getByRole('button', { name: 'Save to backlog' })).toBeDisabled();
+    await post.answer(json(TICKETS[0]));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: /^Title/ })).toHaveValue(''));
+    expect(posts()).toHaveLength(1);
   });
 
   it('says why a ticket was refused after its panel was closed, and keeps what was typed', async () => {

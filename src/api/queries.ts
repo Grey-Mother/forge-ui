@@ -301,10 +301,16 @@ export interface OnAnswer<Answer, Sent = unknown> {
   onError?: (refusal: Error) => void;
 }
 
+const CREATE_MUTATION = ['create-ticket'] as const;
+
+/** Whether a new ticket is on its way, also one sent before the person left the board. */
+export const useIsCreating = (): boolean => isAny(useIsMutating({ mutationKey: CREATE_MUTATION }));
+
 /** Creates a ticket. The dialog shows forge's refusal itself: a toast would sit behind it. */
 export function useCreateTicket({ onSuccess, onError }: OnAnswer<Ticket, CreateTicket> = {}) {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: CREATE_MUTATION,
     mutationFn: api.createTicket,
     onSuccess: (ticket, body) => {
       onSuccess?.(ticket, body);
