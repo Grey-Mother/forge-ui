@@ -142,6 +142,12 @@ const DROP_DOES: Partial<Record<ColumnId, string>> = {
   done: 'Drop to open it and merge',
 };
 
+const DROPPED: Partial<Record<ColumnId, string>> = {
+  plan: 'This starts it',
+  build: 'This approves its plan',
+  done: 'It opens, to be merged from there',
+};
+
 const NOT_YET: Partial<Record<ColumnId, string>> = {
   plan: 'The plan isn’t ready yet',
   build: 'Forge moves it when the code is ready',
@@ -171,6 +177,10 @@ export function dropHint(t: Movable, column: ColumnId): string | undefined {
 
   return hint;
 }
+
+/** What a drop on `column` did, or why it did not, for who cannot see the card land. */
+export const dropSaid = (t: Movable, column: ColumnId): string | undefined =>
+  dropsOn(t, column) ? DROPPED[column] : dropHint(t, column);
 
 /** Whether dropping the ticket on `column` makes its move. */
 export const dropsOn = (t: Movable, column: ColumnId): boolean => column === moveOf(t)?.to;

@@ -55,6 +55,9 @@ import { toast } from '../lib/toast';
 
 /** How far the pointer travels before a press becomes a drag, so a click still opens the card. */
 const DRAG_DISTANCE_PX = 6;
+/** How long a finger rests on a card to pick it up, and how far it may slip meanwhile. */
+const HOLD: Dnd.PointerActivationConstraint = { delay: 250, tolerance: DRAG_DISTANCE_PX };
+const PHONE: string = '(max-width: 699px)';
 const isEnter = (e: ReactKeyboardEvent): boolean => e.key === 'Enter';
 
 /** Whether any card is being dragged, by pointer or keyboard. */
@@ -235,9 +238,13 @@ function changeOf(
 }
 
 function useDragSensors(): Dnd.SensorDescriptor<Dnd.SensorOptions>[] {
-  // NOTE: no drag by touch, where the same move scrolls the lane; the open ticket has the buttons.
+  // NOTE: a phone shows one column at a time, so there the open ticket has the buttons instead.
+  const isPhone: boolean = useMedia(PHONE);
+  const byTouch = Dnd.useSensor(Dnd.TouchSensor, { activationConstraint: HOLD });
   const sensors: Dnd.SensorDescriptor<Dnd.SensorOptions>[] = Dnd.useSensors(
     Dnd.useSensor(Dnd.MouseSensor, { activationConstraint: { distance: DRAG_DISTANCE_PX } }),
+    // NOTE: a finger that moves at once scrolls the lane; one that rests on a card picks it up.
+    isPhone ? undefined : byTouch,
     // NOTE: Enter opens a card, so only Space picks one up and only Space drops it.
     Dnd.useSensor(Dnd.KeyboardSensor, {
       coordinateGetter: laneCoordinates,
@@ -349,17 +356,20 @@ function useBoardDrag(
 }
 
 const NO_COLUMN: string = 'no column';
-const columnNameOf = (id: Dnd.UniqueIdentifier): string =>
-  Board.columnNamed(String(id)) ?? NO_COLUMN;
+
+/** The column a drag is over, or over a card of. */
+function columnOver(over: Dnd.Over | null): Board.ColumnId | undefined {
+  const id: string = String(
+    hasSortableData(over) ? over.data.current.sortable.containerId : over?.id,
+  );
+
+  return Board.isColumnId(id) ? id : undefined;
+}
 
 /** Where a drag is, for a screen reader: read from what it is over now, not from the last render. */
 function placeOf(over: Dnd.Over | null): string {
-  if (!over) return NO_COLUMN;
-  const id: Dnd.UniqueIdentifier = hasSortableData(over)
-    ? over.data.current.sortable.containerId
-    : over.id;
-
-  const column: string = columnNameOf(id);
+  const id: Board.ColumnId | undefined = columnOver(over);
+  const column: string = id ? Board.columnName(id) : NO_COLUMN;
   if (!hasSortableData(over)) return column;
   const { index, items } = over.data.current.sortable;
   const place: string = `${column}, position ${index + 1} of ${items.length}`;
@@ -372,13 +382,25 @@ const DRAG_HOW: Dnd.ScreenReaderInstructions = {
     'To move a ticket, press Space, use the arrow keys to move it within its column or to the next one, and press Space again to drop it. Escape cancels.',
 };
 
+type Says = (ticket: TicketSummary, column: Board.ColumnId) => string | undefined;
+
 /** What a screen reader hears as a ticket is picked up, moved, dropped or put back. */
-function announcementsOf(byId: ById): Dnd.Announcements {
+function announcementsOf({ byId, active }: Pick<BoardDrag, 'byId' | 'active'>): Dnd.Announcements {
   const title = (id: Dnd.UniqueIdentifier): string => ticketIn(byId, id)?.title ?? 'ticket';
+  // NOTE: by the ticket in the hand, which has no gate for a person who cannot decide it.
+  const also = (over: Dnd.Over | null, says: Says): string => {
+    const column: Board.ColumnId | undefined = columnOver(over);
+    const said: string | undefined = active && column && says(active, column);
+
+    return said ? ` ${said}.` : '';
+  };
+
   const announcements: Dnd.Announcements = {
     onDragStart: ({ active: dragged }) => `Picked up ${title(dragged.id)}.`,
-    onDragOver: ({ active: dragged, over }) => `${title(dragged.id)} is over ${placeOf(over)}.`,
-    onDragEnd: ({ active: dragged }) => `Dropped ${title(dragged.id)}.`,
+    onDragOver: ({ active: dragged, over }) =>
+      `${title(dragged.id)} is over ${placeOf(over)}.${also(over, Board.dropHint)}`,
+    onDragEnd: ({ active: dragged, over }) =>
+      `Dropped ${title(dragged.id)}.${also(over, Board.dropSaid)}`,
     onDragCancel: ({ active: dragged }) =>
       `Move cancelled. ${title(dragged.id)} is back where it was.`,
   };
@@ -746,7 +768,7 @@ function LaneTabs({
  */
 function useFolds(open?: Board.ColumnId | 'new') {
   const isNarrow: boolean = useMedia('(max-width: 999px)');
-  const isPhone: boolean = useMedia('(max-width: 699px)');
+  const isPhone: boolean = useMedia(PHONE);
   const isOver: boolean = useMedia('(max-width: 1259px)');
   const isTight: boolean = useMedia('(max-width: 1399px)');
   const [unfolded, setUnfolded] = useState<Board.ColumnId[]>([]);
@@ -774,7 +796,7 @@ function Lanes({ openColumn, ...view }: LanesView & { openColumn?: Board.ColumnI
   const { board } = view;
   const { isPhone, isFolded, unfold } = useFolds(openColumn);
   const [tab, setTab] = useState<Board.ColumnId>(FIRST_TAB);
-  const announcements: Dnd.Announcements = announcementsOf(board.byId);
+  const announcements: Dnd.Announcements = announcementsOf(board);
   return (
     <Dnd.DndContext
       {...board.dnd}

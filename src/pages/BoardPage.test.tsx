@@ -1640,7 +1640,7 @@ describe('dragging by keyboard', () => {
     await user.keyboard('{ArrowRight}');
     await waitFor(() =>
       expect(document.querySelector('[aria-live="assertive"]')).toHaveTextContent(
-        'Dark theme is over Plan, position 1 of 2.',
+        'Dark theme is over Plan, position 1 of 2. Drop to start it.',
       ),
     );
     await user.keyboard('{Enter}');
@@ -1649,6 +1649,45 @@ describe('dragging by keyboard', () => {
     expect(writes()).toEqual([]);
     await user.keyboard('{Escape}');
     expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
+  });
+
+  it('tells a screen reader that a drop on Build approves the plan', async () => {
+    const gate = { id: 'g2', kind: 'plan_approval', created: TICKETS[1]!.created } as const;
+    const data = TICKETS.map((t) => (t.key === 'GM-002' ? { ...t, gate } : t));
+    vi.mocked(fetch).mockImplementation((url) =>
+      Promise.resolve(new Response(JSON.stringify(isList(url) ? { ...LIST, data } : reply))),
+    );
+    const spoken = () => document.querySelector('[aria-live="assertive"]');
+    const user = await drag('Plan', /Retry webhooks/, '{ArrowRight}');
+    expect(spoken()).toHaveTextContent('Dropped Retry webhooks. This approves its plan.');
+    await waitFor(() => expect(writes()).toMatchObject([{ url: '/api/v1/gates/g2' }]));
+    (await column('Build')).getByRole('button', { name: /Warm workers/ }).focus();
+    await user.keyboard(' ');
+    await user.keyboard('{ArrowRight}');
+    expect(spoken()).toHaveTextContent(/is over Review.*Forge moves it when the code is ready/);
+    await user.keyboard('{Escape}');
+  });
+
+  it.each([
+    { screen: 'tablet', isPhone: false, said: 'Picked up Rate limit the API.' },
+    { screen: 'phone', isPhone: true, said: '' },
+  ])('on a $screen, a finger resting on a card says "$said"', async ({ isPhone, said }) => {
+    vi.spyOn(globalThis, 'matchMedia').mockImplementation((media) =>
+      Object.assign(new EventTarget() as MediaQueryList, { media, matches: isPhone }),
+    );
+    renderBoard();
+    const card = (await column('Review')).getByRole('button', { name: /Rate limit the API/ });
+    vi.useFakeTimers();
+    try {
+      fireEvent.touchStart(card, { touches: [{ clientX: 5, clientY: 5 }] });
+      act(() => void vi.advanceTimersByTime(300));
+      expect(document.querySelector('[aria-live="assertive"]')?.textContent ?? '').toBe(said);
+      fireEvent.touchEnd(card);
+      // NOTE: dnd-kit holds clicks back for a moment after a drag.
+      act(() => void vi.advanceTimersByTime(100));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reorders inside a column with the midpoint of the new neighbours', async () => {
