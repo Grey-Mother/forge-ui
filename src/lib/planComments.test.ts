@@ -57,7 +57,7 @@ it('writes the comments as one, in plan order, without the empty ones', () => {
     note: 'Shorter, please.',
   };
   expect(Plan.countOf(draft)).toBe(3);
-  expect(Plan.toGateComment(draft, MARKDOWN)).toBe(
+  expect(Plan.toGateComment(draft, MARKDOWN, '')).toBe(
     '**Lines 3–4 · Plan**\n> One line\n> two lines\n\nWhy two?\n\n' +
       '**Line 13 · Tests**\n> a\n\nTest b too\n\nShorter, please.',
   );

@@ -1163,14 +1163,15 @@ describe('while forge has yet to answer', () => {
     isDown = true;
     await act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
     expect(await reader.findByRole('alert')).toHaveTextContent('Forge is down');
-    expect(screen.queryAllByRole('button', { name: /^(Approve|Send)$/, hidden: true })).toEqual([]);
+    const note = reader.getByRole('textbox', { name: 'Comment on the whole plan' });
+    expect(reader.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(reader.getByText(/has to be read before a decision/)).toBeInTheDocument();
+    await user.type(note, ', please');
     isDown = false;
     await user.click(reader.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(reader.queryByRole('alert')).toBeNull());
-    expect(reader.getByRole('textbox', { name: 'Comment on the whole plan' })).toHaveValue(
-      'Shorter',
-    );
-
+    expect(note).toBeInTheDocument();
+    expect(note).toHaveValue('Shorter, please');
     expect(reader.getByRole('button', { name: 'Send' })).toBeEnabled();
   });
 
@@ -1269,6 +1270,84 @@ describe('while forge has yet to answer', () => {
     await act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
     expect(await reader.findByText('Two per wait.')).toBeInTheDocument();
     expect(reader.queryByText('One per wait.')).toBeNull();
+  });
+
+  it('keeps the comments when a newer plan arrives, and says so instead of offering to approve', async () => {
+    const user = userEvent.setup();
+    let plan = { ...PLAN, content: PLAN_TEXT };
+    let listed: TicketSummary = PLANNED;
+    answering((url) => {
+      if (isList(url)) return listOf(listed);
+      if (url.includes('/v1/artifacts/')) return json(plan);
+
+      return isTicket(url, 'GM-002')
+        ? json({ ...READ_PLANNED, ...listed, artifacts: [plan] })
+        : undefined;
+    });
+
+    const client = renderBoard('/?ticket=GM-002&plan=1');
+    const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+    fireEvent.pointerOver(await reader.findByText('One per wait.'));
+    await user.click(reader.getByRole('button', { name: 'Comment on this part' }));
+    const comment = reader.getByRole('textbox', { name: 'Your comment on line 7' });
+    await user.type(comment, 'Two');
+    plan = { ...PLAN, id: 'plan-2', content: '# Tests\n\nThree per wait.' };
+    listed = { ...PLANNED, gate: { ...GATE, id: 'g3' } };
+    await act(() => client.invalidateQueries({ queryKey: ['tickets'] }));
+    expect(await reader.findByText('Three per wait.')).toBeInTheDocument();
+    expect(comment).toHaveValue('Two');
+    expect(comment).toHaveFocus();
+    expect(reader.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(reader.getByText(/^The plan changed after you began your comments/)).toBeInTheDocument();
+    await user.click(reader.getByRole('button', { name: 'Send' }));
+    await waitFor(() =>
+      expect(writes()).toMatchObject([
+        {
+          url: '/api/v1/gates/g3',
+          body: {
+            status: 'changes_requested',
+            comment: '**Earlier version**\n> One per wait.\n\nTwo',
+          },
+        },
+      ]),
+    );
+  });
+
+  it.each([
+    {
+      what: 'is a link',
+      canApprove: true,
+      content: () => json({ ...PLAN, content: 'https://example.com/plan' }),
+    },
+    {
+      what: 'could not be read',
+      canApprove: false,
+      content: () => json({ description: 'Gone' }, 404),
+    },
+  ])('takes changes to a plan that $what', async ({ canApprove, content }) => {
+    const user = userEvent.setup();
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+      if (url.includes('/v1/artifacts/')) return content();
+
+      return isTicket(url, 'GM-002') ? json(READ_PLANNED) : undefined;
+    });
+
+    renderBoard('/?ticket=GM-002');
+    await user.click(await (await openTicket()).findByRole('button', { name: 'Request changes' }));
+    const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+    const shown = canApprove ? 'example.com' : 'Gone';
+    expect(await reader.findByText(shown, {}, LONG_ENOUGH_TO_RETRY)).toBeInTheDocument();
+    expect(reader.getByRole<HTMLButtonElement>('button', { name: 'Approve' }).disabled).toBe(
+      !canApprove,
+    );
+    await user.type(reader.getByRole('textbox', { name: 'Comment on the whole plan' }), 'Shorter');
+    await user.click(reader.getByRole('button', { name: 'Send' }));
+    await waitFor(() =>
+      expect(writes()).toMatchObject([
+        { body: { status: 'changes_requested', comment: 'Shorter' } },
+      ]),
+    );
   });
 
   it('says a ticket cannot be read, with a retry, and offers no decision on its plan', async () => {
@@ -1383,7 +1462,8 @@ describe('while forge has yet to answer', () => {
     const client = renderBoard('/?ticket=GM-002&plan=1');
     const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
     expect(await reader.findByText('One per wait.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Approve|Reject|Send/, hidden: true })).toBeNull();
+    expect(reader.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Reject', hidden: true })).toBeNull();
     read = { ...READ_PLANNED, gate: rewritten.gate };
     await act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
     expect(await reader.findByRole('button', { name: 'Approve' })).toBeEnabled();

@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type RefObject,
 } from 'react';
 import { useArtifact, useCan, useSentDecision, type TicketRead } from '../api/queries';
@@ -15,9 +16,9 @@ import { isStill, useMedia } from '../lib/media';
 import * as Plan from '../lib/planComments';
 import { rem } from '../lib/scale';
 import { useEscape } from '../lib/shortcut';
-import { ArtifactContent, ContentSkeleton } from './ArtifactLink';
+import { ArtifactContent } from './ArtifactLink';
 import { Markdown } from './Markdown';
-import { ReadProblem, isPlanCurrent, isRepeat, useDecision } from './TicketPanel';
+import { PLAN_UNREAD, ReadProblem, isPlanCurrent, isRepeat, useDecision } from './TicketPanel';
 import { Icon } from './ui';
 
 // NOTE: kept out of every keystroke in a comment, so the words picked in it stay picked.
@@ -78,10 +79,19 @@ function roomFor(commentsEnd: number, plan: HTMLElement, rail: HTMLElement): num
   return commentsEnd + form - text.offsetTop - text.offsetHeight;
 }
 
-/** Puts a comment level with its words but not above `least`, and says where the next one may go. */
-function placeCard(card: HTMLElement, words: Range, box: HTMLElement, least: number): number {
-  const at: number =
-    words.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - CARD_PAD;
+/**
+ * Puts a comment level with its words but not above `least`, and says where the next one may go. One
+ * on an earlier version has no words here, and goes right under the comment before it.
+ */
+function placeCard(
+  card: HTMLElement,
+  words: Range | undefined,
+  box: HTMLElement,
+  least: number,
+): number {
+  const at: number = words
+    ? words.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - CARD_PAD
+    : least;
 
   const top: number = Math.max(least, at);
   card.style.top = `${top}px`;
@@ -104,7 +114,7 @@ function useLevel(
       );
 
       const words: Range | undefined = Plan.rangeOf(box, comment);
-      if (card && words && beside) return placeCard(card, words, box, next);
+      if (card && beside) return placeCard(card, words, box, next);
       card?.style.removeProperty('top');
 
       return next;
@@ -202,6 +212,7 @@ const SMALL = 'tk-btn h-7 px-[9px] text-[12.5px]';
 
 function CommentCard({
   comment,
+  place,
   open,
   onOpen,
   onText,
@@ -209,6 +220,7 @@ function CommentCard({
   onDone,
 }: {
   comment: Plan.PlanComment;
+  place: string;
   open: boolean;
   onOpen: () => void;
   onText: (text: string) => void;
@@ -218,7 +230,7 @@ function CommentCard({
   const head = (
     <span className="text-muted flex w-full items-baseline gap-3 text-[12.5px]">
       <span className="min-w-0 flex-1 truncate">{comment.quote.replace(/\s+/g, ' ')}</span>
-      <span className="flex-none tabular-nums">{Plan.lineLabel(comment)}</span>
+      <span className="flex-none tabular-nums">{place}</span>
     </span>
   );
   if (!open)
@@ -244,7 +256,7 @@ function CommentCard({
         rows={2}
         onChange={(e) => onText(e.target.value)}
         placeholder="What should change here?"
-        aria-label={`Your comment on ${Plan.lineLabel(comment).toLowerCase()}`}
+        aria-label={`Your comment on ${place.toLowerCase()}`}
         className="tk-field max-h-40 min-h-[60px]"
       />
       <span className="flex justify-end gap-1">
@@ -259,6 +271,29 @@ function CommentCard({
   );
 }
 
+/** What a person reads of a plan and says about it. */
+interface Judged {
+  /** The plan's text, or nothing for a link and for one that is not read. */
+  content?: string;
+  version: string;
+  /** Forge has yet to say that this is still the plan the gate is about. */
+  isUnread: boolean;
+  /** Why the plan cannot be approved as it shows here. Changes can always be asked for. */
+  whyNot?: string;
+  draft: Plan.PlanDraft;
+  onDraft: Plan.EditDraft;
+  onDecided: () => void;
+}
+
+/** What sending does; a draft begun on another version says so, and is still never an approval. */
+function tipFor(draft: Plan.PlanDraft, version: string): string {
+  if (!Plan.countOf(draft)) return 'The build starts once you approve.';
+  if (draft.plan !== version)
+    return 'The plan changed after you began your comments. Check them, then send them.';
+
+  return 'The agent will update the plan for you to review.';
+}
+
 /** Under the comments: one on the whole plan, then send them all, or approve when there are none. */
 function Decide({
   ticket,
@@ -266,22 +301,17 @@ function Decide({
   draft,
   onDraft,
   content,
+  version,
+  isUnread,
+  whyNot,
   onDecided,
-}: {
-  ticket: TicketSummary;
-  gate: OpenGate;
-  draft: Plan.PlanDraft;
-  onDraft: Plan.EditDraft;
-  content: string;
-  onDecided: () => void;
-}) {
+}: Judged & { ticket: TicketSummary; gate: OpenGate }) {
   const { send, problem, pending } = useDecision(ticket, gate, onDecided);
   const hasComments: boolean = Plan.countOf(draft) > 0;
-  const comment: string = Plan.toGateComment(draft, content);
+  const comment: string = Plan.toGateComment(draft, content ?? '', version);
   const isTooLong: boolean = comment.length > Plan.MAX_COMMENT;
-  const tip: string = hasComments
-    ? 'The agent will update the plan for you to review.'
-    : 'The build starts once you approve.';
+  const isOff: boolean = isUnread || (!hasComments && !!whyNot);
+  const tip: string = isUnread ? PLAN_UNREAD : (whyNot ?? tipFor(draft, version));
   const wrong: string | undefined = isTooLong
     ? `Forge takes ${Plan.MAX_COMMENT.toLocaleString()} characters at most, quotes included. These are ${comment.length.toLocaleString()}.`
     : problem;
@@ -306,13 +336,14 @@ function Decide({
       />
       <p
         role={wrong ? 'alert' : undefined}
+        aria-live="polite"
         className={cx('text-[12.5px] text-pretty', wrong ? 'text-bad' : 'text-muted')}
       >
         {wrong ?? tip}
       </p>
       <button
         type="submit"
-        disabled={pending || isTooLong}
+        disabled={pending || isTooLong || isOff}
         className="tk-btn tk-pri"
         onClick={(e) => isRepeat(e) && e.preventDefault()}
       >
@@ -428,30 +459,31 @@ function useCommentsBeside(
 /** The plan and, while it waits for this person, the comments on it. */
 function Reading({
   ticket,
-  content,
   gate,
-  draft,
   onDraft,
-  onDecided,
   onClose,
-}: {
+  children,
+  ...judged
+}: Judged & {
   ticket: TicketSummary;
-  content: string;
   /** The plan's open gate, for a person who can decide it. */
   gate?: OpenGate;
-  draft: Plan.PlanDraft;
-  onDraft: Plan.EditDraft;
-  onDecided: () => void;
   onClose: () => void;
+  /** What shows in place of a plan without a text. */
+  children: ReactNode;
 }) {
+  const { content, version, draft } = judged;
   const plan = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLDivElement>(null);
   const [beside, setBeside] = useState<PartBeside>();
   const { pending } = useSentDecision(gate?.id);
   // NOTE: the plan closes once forge has the decision, so no comment is added meanwhile.
-  const canComment: boolean = !!gate && !pending;
+  const canComment: boolean = !!gate && !pending && content !== undefined;
   const { spot, drop } = usePicked(plan, canComment);
-  const { open, setOpen, add, remove, write } = useComments(draft, onDraft);
+  const edit: Plan.EditDraft = (change) =>
+    onDraft((d) => ({ ...change(d), plan: Plan.countOf(d) ? d.plan : version }));
+
+  const { open, setOpen, add, remove, write } = useComments(draft, edit);
   const comments: Plan.PlanComment[] = gate ? shownOf(draft.comments, open) : [];
   const level = useCommentsBeside(plan, rail, comments, open);
   useEscape((e) => {
@@ -479,6 +511,7 @@ function Reading({
       {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events */}
       <div
         ref={plan}
+        data-plan={version}
         className="relative min-h-0 min-w-0 flex-1 overflow-y-auto px-6 pt-[22px] pb-20"
         onScroll={level}
         onPointerOver={(e) => {
@@ -488,7 +521,7 @@ function Reading({
         onClick={(e) => canComment && onPress({ x: e.clientX, y: e.clientY })}
       >
         <div className="mx-auto max-w-[680px] pr-9">
-          <PlanText>{content}</PlanText>
+          {content === undefined ? children : <PlanText>{content}</PlanText>}
         </div>
         {canComment && beside && (
           <div
@@ -544,7 +577,7 @@ function Reading({
                   {Plan.written(draft).length || ''}
                 </span>
               </h3>
-              {!comments.length && (
+              {!comments.length && content !== undefined && (
                 <p className="text-muted">
                   Select words in the plan to comment on them, or use the icon beside a line.
                 </p>
@@ -557,6 +590,7 @@ function Reading({
                 >
                   <CommentCard
                     comment={c}
+                    place={Plan.placeLabel(c, version)}
                     open={c.id === open}
                     onOpen={() => {
                       setOpen(c.id);
@@ -570,41 +604,44 @@ function Reading({
               ))}
             </div>
           </div>
-          <Decide
-            key={gate.id}
-            ticket={ticket}
-            gate={gate}
-            draft={draft}
-            onDraft={onDraft}
-            content={content}
-            onDecided={onDecided}
-          />
+          <Decide key={gate.id} ticket={ticket} gate={gate} onDraft={edit} {...judged} />
         </aside>
       )}
     </div>
   );
 }
 
+/** Why a plan that does not show cannot be approved here. */
+function whyUnseen(isRead: boolean, hasFailed: boolean): string | undefined {
+  if (isRead) return undefined;
+  const why: string = hasFailed
+    ? 'The plan could not be read. You can still ask for changes.'
+    : 'The plan is still loading.';
+
+  return why;
+}
+
+/** The plan as forge has it: its text to comment on, a link, or why there is nothing to read. */
 function Content({
-  artifact: { id, modified },
+  artifact,
   ...reading
-}: { artifact: ArtifactSummary } & Omit<Parameters<typeof Reading>[0], 'content'>) {
+}: { artifact: ArtifactSummary } & Omit<
+  Parameters<typeof Reading>[0],
+  'content' | 'version' | 'whyNot' | 'children'
+>) {
+  const { id, modified } = artifact;
   const { data, error } = useArtifact(id, modified);
   const isText: boolean = !!data && !isLink(data.content);
-  // NOTE: over its text Escape first lets go of what is picked or open there, so Reading takes it.
-  useEscape((e) => {
-    if (isText) return;
-    e.preventDefault();
-    reading.onClose();
-  });
-
-  if (error && !data) return <p className="text-bad p-7">{error.message}</p>;
-  if (data && isText) return <Reading content={data.content} {...reading} />;
 
   return (
-    <div className="mx-auto w-full max-w-[680px] py-7">
-      {data ? <ArtifactContent id={id} modified={modified} /> : <ContentSkeleton />}
-    </div>
+    <Reading
+      content={isText ? data?.content : undefined}
+      version={Plan.versionOf(artifact)}
+      whyNot={whyUnseen(!!data, !!error)}
+      {...reading}
+    >
+      <ArtifactContent id={id} modified={modified} />
+    </Reading>
   );
 }
 
@@ -620,12 +657,8 @@ function useFocusBack(): void {
 }
 
 /** Why the plan on screen takes no comments and no decision. */
-function whyNoGate(waits: boolean, canDecide: boolean): string {
-  if (!waits) return 'It is not waiting for approval, so it takes no comments.';
-  if (!canDecide) return 'It waits for an approver.';
-
-  return 'The newest plan has to be read before a decision.';
-}
+const whyNoGate = (waits: boolean): string =>
+  waits ? 'It waits for an approver.' : 'It is not waiting for approval, so it takes no comments.';
 
 /** A ticket's plan at full size over the board. While it waits for approval it takes comments. */
 export function PlanReader({
@@ -646,8 +679,7 @@ export function PlanReader({
   const canDecide: boolean = useCan('gates:decide');
   useFocusBack();
   const waits: boolean = ticket.gate?.kind === 'plan_approval';
-  const isCurrent: boolean = isPlanCurrent(ticket, read);
-  const gate: OpenGate | undefined = waits && canDecide && isCurrent ? ticket.gate : undefined;
+  const gate: OpenGate | undefined = waits && canDecide ? ticket.gate : undefined;
   return (
     <section
       aria-label={`Plan for ${ticket.key}`}
@@ -673,10 +705,16 @@ export function PlanReader({
         <h2 className="line-clamp-2 text-[26px] leading-[1.15] font-semibold tracking-[-0.025em] [overflow-wrap:anywhere]">
           {ticket.title}
         </h2>
-        {!gate && <p className="text-muted">{whyNoGate(waits, canDecide)}</p>}
+        {!gate && <p className="text-muted">{whyNoGate(waits)}</p>}
         <ReadProblem {...read} />
       </header>
-      <Content ticket={ticket} artifact={artifact} gate={gate} {...reading} />
+      <Content
+        ticket={ticket}
+        artifact={artifact}
+        gate={gate}
+        isUnread={!isPlanCurrent(ticket, read)}
+        {...reading}
+      />
     </section>
   );
 }

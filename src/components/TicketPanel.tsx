@@ -62,6 +62,8 @@ export const latestPlan = (ticket?: Ticket): ArtifactSummary | undefined =>
 export const isPlanCurrent = (listed: TicketSummary, { ticket, isFresh }: TicketRead): boolean =>
   isFresh && Board.isAtSameGate(listed, ticket);
 
+export const PLAN_UNREAD: string = 'The newest plan has to be read before a decision.';
+
 function Cut({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="tk-cut">
@@ -388,7 +390,8 @@ function Decision({
   onChanges,
   onPlan,
   onDecided,
-}: Deciding & { ticket: TicketSummary; gate: OpenGate }) {
+  isUnread,
+}: Deciding & { ticket: TicketSummary; gate: OpenGate; isUnread: boolean }) {
   const { send, problem, pending } = useDecision(ticket, gate, onDecided);
   const [armed, setArmed] = useState<Armed>();
   // NOTE: a refusal was about the choice before this one, unless this one was sent too.
@@ -400,9 +403,12 @@ function Decision({
   const wrong: string | undefined = isRefusalOld ? undefined : problem;
   const isRejecting: boolean = armed === 'rejected';
   const isMerging: boolean = armed === 'approved';
-  const tip: string = isRejecting
+  const isOff: boolean = pending || isUnread;
+  const doing: string = isRejecting
     ? rejectTip(ticket)
     : APPROVE_TIP[gate.kind](ticket, !!onPlan, unsent);
+
+  const tip: string = isUnread ? PLAN_UNREAD : doing;
 
   const arm = (next?: Armed) => {
     setArmed(next);
@@ -457,20 +463,24 @@ function Decision({
       <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
-          disabled={pending || (status === 'changes_requested' && !changes.trim())}
+          disabled={isOff || (status === 'changes_requested' && !changes.trim())}
           className={cx('tk-btn', isMerging ? 'tk-line' : 'tk-pri')}
           onClick={(e) => !isRepeat(e) && onLeft()}
         >
           {isMerging ? 'Not yet' : sendLabels(gate.kind)[status]}
         </button>
         {!armed && canAskChanges(gate) && (
-          <button type="button" className="tk-btn tk-line" onClick={canAskHere ? ask : onPlan}>
+          <button
+            type="button"
+            className="tk-btn tk-line"
+            onClick={asking || canAskHere ? ask : onPlan}
+          >
             {asking ? 'Back' : 'Request changes'}
           </button>
         )}
         <button
           type="button"
-          disabled={pending}
+          disabled={isOff}
           className={cx('tk-btn ml-auto', isMerging ? 'tk-pri' : 'text-muted px-2.5')}
           onClick={(e) => !isRepeat(e) && onRight()}
         >
@@ -526,12 +536,15 @@ function Footer({
   const canWrite: boolean = useCan('tickets:write');
   const { gate } = ticket;
   // NOTE: the plan comes from another read than the gate, and may still be the one before it.
-  if (gate && canDecide && isPlanGate(gate) && !isPlanCurrent(ticket, read))
-    return <p className={cx(FOOTER, 'text-muted')}>The plan has to be read before a decision.</p>;
+  const isUnread: boolean = !!gate && isPlanGate(gate) && !isPlanCurrent(ticket, read);
+  // NOTE: what was typed stays on screen, and only sending it waits.
+  if (canDecide && isUnread && !deciding.changes)
+    return <p className={cx(FOOTER, 'text-muted')}>{PLAN_UNREAD}</p>;
 
   // NOTE: by gate, so what was armed for one never decides the next.
   if (gate && canDecide)
-    return <Decision key={gate.id} ticket={ticket} gate={gate} {...deciding} />;
+    return <Decision key={gate.id} ticket={ticket} gate={gate} isUnread={isUnread} {...deciding} />;
+
   if (gate) return <p className={cx(FOOTER, 'text-muted')}>Waits for an approver.</p>;
   if (ticket.status === 'ready' && canWrite)
     return <Start ticket={ticket} onStarted={() => deciding.onDecided(false)} />;

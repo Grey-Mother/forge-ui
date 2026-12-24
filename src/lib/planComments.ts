@@ -1,6 +1,10 @@
+import type { ArtifactSummary } from '../api/types';
+
 /** A comment on part of a plan: words picked in it, or a whole line. */
 export interface PlanComment {
   id: number;
+  /** Which version of which plan it is on. Its places mean nothing in another. */
+  plan: string;
   /** The plan's parts it starts and ends in, counted over `[data-line]`, and where in their text. */
   from: number;
   start: number;
@@ -17,6 +21,8 @@ export type PickedWords = Omit<PlanComment, 'id' | 'text'>;
 
 /** What a person wrote about a plan and has not sent. */
 export interface PlanDraft {
+  /** The version it was begun on. */
+  plan?: string;
   comments: PlanComment[];
   /** On the plan as a whole. */
   note: string;
@@ -65,6 +71,14 @@ export function headingsOf(markdown: string): Heading[] {
 export const lineLabel = ({ line, to }: Pick<PlanComment, 'line' | 'to'>): string =>
   to > line ? `Lines ${line}–${to}` : `Line ${line}`;
 
+/** What tells a plan from the one before it, which may be the same artifact, edited. */
+export const versionOf = ({ id, modified }: Pick<ArtifactSummary, 'id' | 'modified'>): string =>
+  `${id} ${modified}`;
+
+/** Where a comment is, for a reader of the plan in `version`. */
+export const placeLabel = (comment: PlanComment, version: string): string =>
+  comment.plan === version ? lineLabel(comment) : 'Earlier version';
+
 export const inPlanOrder = (comments: PlanComment[]): PlanComment[] =>
   [...comments].sort((a, b) => a.from - b.from || a.start - b.start || a.id - b.id);
 
@@ -79,11 +93,15 @@ export const countOf = (draft: PlanDraft): number =>
  * The draft as the one comment forge takes with "changes requested": each part with its lines and
  * its words quoted, for the agent that writes the plan again.
  */
-export function toGateComment(draft: PlanDraft, markdown: string): string {
+export function toGateComment(draft: PlanDraft, markdown: string, version: string): string {
   const headings: Heading[] = headingsOf(markdown);
   const parts: string[] = written(draft).map((comment) => {
-    const section: string | undefined = headings.findLast((h) => h.line <= comment.line)?.text;
-    const where: string = [lineLabel(comment), section].filter(Boolean).join(' · ');
+    const isHere: boolean = comment.plan === version;
+    const section: string | undefined = isHere
+      ? headings.findLast((h) => h.line <= comment.line)?.text
+      : undefined;
+
+    const where: string = [placeLabel(comment, version), section].filter(Boolean).join(' · ');
     const quote: string = comment.quote.replace(/^/gm, '> ');
     return `**${where}**\n${quote}\n\n${comment.text.trim()}`;
   });
@@ -110,6 +128,9 @@ function numberLines(node: Positioned): void {
 
 /** `numberLines` as a rehype plugin. */
 export const rehypeLines = () => numberLines;
+
+/** The version of the plan that is rendered in `plan`. */
+const versionIn = (plan: HTMLElement): string => plan.dataset.plan ?? '';
 
 export const partsOf = (plan: HTMLElement): HTMLElement[] => [
   ...plan.querySelectorAll<HTMLElement>('[data-line]'),
@@ -162,6 +183,7 @@ function picked(
   const parts: HTMLElement[] = partsOf(plan);
 
   return {
+    plan: versionIn(plan),
     from: parts.indexOf(first),
     start,
     until: parts.indexOf(last),
@@ -217,12 +239,12 @@ function pointIn(part: HTMLElement, offset: number): [Node, number] {
   return [part, part.childNodes.length];
 }
 
-/** Where a comment's words are in the rendered plan. */
+/** Where a comment's words are in the rendered plan, unless they are on another version of it. */
 export function rangeOf(plan: HTMLElement, comment: PickedWords): Range | undefined {
   const parts: HTMLElement[] = partsOf(plan);
   const first: HTMLElement | undefined = parts[comment.from];
   const last: HTMLElement | undefined = parts[comment.until];
-  if (!first || !last) return undefined;
+  if (!first || !last || comment.plan !== versionIn(plan)) return undefined;
   const range: Range = document.createRange();
   range.setStart(...pointIn(first, comment.start));
   range.setEnd(...pointIn(last, comment.end));
