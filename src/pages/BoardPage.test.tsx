@@ -840,12 +840,70 @@ describe('while forge has yet to answer', () => {
 
     const client = renderBoard('/?ticket=GM-002&plan=1');
     const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+    await user.type(
+      await reader.findByRole('textbox', { name: 'Comment on the whole plan' }),
+      'Shorter',
+    );
+
     isDown = true;
     await act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
     expect(await reader.findByRole('alert')).toHaveTextContent('Forge is down');
+    expect(screen.queryAllByRole('button', { name: /^(Approve|Send)$/, hidden: true })).toEqual([]);
     isDown = false;
     await user.click(reader.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(reader.queryByRole('alert')).toBeNull());
+    expect(reader.getByRole('textbox', { name: 'Comment on the whole plan' })).toHaveValue(
+      'Shorter',
+    );
+
+    expect(reader.getByRole('button', { name: 'Send' })).toBeEnabled();
+  });
+
+  it('offers no decision on a plan read before its ticket was opened again', async () => {
+    const user = userEvent.setup();
+    const again = held();
+    let isAgain = false;
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+      if (!isTicket(url, 'GM-002')) return undefined;
+
+      return isAgain ? again.response : json(READ_PLANNED);
+    });
+
+    renderBoard('/?ticket=GM-002');
+    await (await openTicket()).findByRole('button', { name: 'Approve' });
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(screen.queryByRole('complementary', { name: 'Open ticket' })).toBeNull(),
+    );
+
+    isAgain = true;
+    await user.click(screen.getByRole('button', { name: /Retry webhooks/ }));
+    const panel = await openTicket();
+    expect(panel.getByRole('button', { name: 'The plan' })).toBeInTheDocument();
+    expect(panel.queryByRole('button', { name: 'Approve' })).toBeNull();
+    await again.answer(json(READ_PLANNED));
+    expect(await panel.findByRole('button', { name: 'Approve' })).toBeEnabled();
+  });
+
+  it('keeps the decision on a plan while its ticket is read in the background', async () => {
+    const again = held();
+    let isAgain = false;
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+      if (!isTicket(url, 'GM-002')) return undefined;
+
+      return isAgain ? again.response : json(READ_PLANNED);
+    });
+
+    const client = renderBoard('/?ticket=GM-002');
+    const approve = await (await openTicket()).findByRole('button', { name: 'Approve' });
+    isAgain = true;
+    act(() => void client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
+    await waitFor(() => expect(client.isFetching({ queryKey: ['tickets', 'GM-002'] })).toBe(1));
+    expect(approve).toBeInTheDocument();
+    await again.answer(json(READ_PLANNED));
+    expect(approve).toBeEnabled();
   });
 
   it('reads a plan again when it was edited in place', async () => {

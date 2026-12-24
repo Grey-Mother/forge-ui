@@ -183,6 +183,8 @@ export function useTicket(id: string) {
 export interface TicketRead {
   ticket?: Ticket;
   error?: Error;
+  /** Whether forge answered since the ticket was opened, and its newest answer was no error. */
+  isFresh: boolean;
   trying: boolean;
   retry: () => void;
 }
@@ -204,9 +206,11 @@ function useLastError(
 /** The same, beside the board: no suspense, and no ticket until forge has answered. */
 export function useTicketQuietly(id?: string): TicketRead {
   const refetching: Refetching = useRefetching();
-  const { data, error, isFetching, refetch } = useQuery({
+  const { data, error, isFetching, isFetchedAfterMount, refetch } = useQuery({
     queryKey: ['tickets', id],
     queryFn: id ? () => api.getTicket(id) : skipToken,
+    // NOTE: read each time it is opened, however fresh, since a decision waits for that read.
+    staleTime: 0,
     ...refetching,
   });
 
@@ -215,6 +219,8 @@ export function useTicketQuietly(id?: string): TicketRead {
   return {
     ticket: data,
     error: error ?? lastError,
+    // NOTE: the query counts from when its key last changed, so also from one ticket to the next.
+    isFresh: isFetchedAfterMount && !error,
     trying: isFetching,
     retry: () => void refetch(),
   };

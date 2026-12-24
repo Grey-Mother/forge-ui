@@ -55,6 +55,13 @@ export function ReceiptTop({ children, onClose }: { children: ReactNode; onClose
 export const latestPlan = (ticket?: Ticket): ArtifactSummary | undefined =>
   ticket?.artifacts?.findLast(({ type }) => type === 'plan');
 
+/**
+ * Whether the plan read is the one the open gate is about. The gate alone does not say so: a plan
+ * can be attached or edited under the same gate.
+ */
+export const isPlanCurrent = (listed: TicketSummary, { ticket, isFresh }: TicketRead): boolean =>
+  isFresh && Board.isAtSameGate(listed, ticket);
+
 function Cut({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="tk-cut">
@@ -475,7 +482,7 @@ function Footer({
   const canWrite: boolean = useCan('tickets:write');
   const { gate } = ticket;
   // NOTE: the plan comes from another read than the gate, and may still be the one before it.
-  if (gate && canDecide && isPlanGate(gate) && !Board.isAtSameGate(ticket, read.ticket))
+  if (gate && canDecide && isPlanGate(gate) && !isPlanCurrent(ticket, read))
     return <p className={cx(FOOTER, 'text-muted')}>The plan has to be read before a decision.</p>;
 
   // NOTE: by gate, so what was armed for one never decides the next.

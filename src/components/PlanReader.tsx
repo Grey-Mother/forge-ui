@@ -10,7 +10,6 @@ import {
 import { useArtifact, useCan, useSentDecision, type TicketRead } from '../api/queries';
 import type { ArtifactSummary, OpenGate, TicketSummary } from '../api/types';
 import { isLink } from '../lib/artifacts';
-import { isAtSameGate } from '../lib/board';
 import { cx } from '../lib/format';
 import { isStill, useMedia } from '../lib/media';
 import * as Plan from '../lib/planComments';
@@ -18,7 +17,7 @@ import { rem } from '../lib/scale';
 import { useEscape } from '../lib/shortcut';
 import { ArtifactContent, ContentSkeleton } from './ArtifactLink';
 import { Markdown } from './Markdown';
-import { ReadProblem, useDecision } from './TicketPanel';
+import { ReadProblem, isPlanCurrent, useDecision } from './TicketPanel';
 import { Icon } from './ui';
 
 /** Changes what the person wrote about this plan, given as it is at that moment. */
@@ -605,7 +604,7 @@ function whyNoGate(waits: boolean, canDecide: boolean): string {
   if (!waits) return 'It is not waiting for approval, so it takes no comments.';
   if (!canDecide) return 'It waits for an approver.';
 
-  return 'Reading the newest plan…';
+  return 'The newest plan has to be read before a decision.';
 }
 
 /** A ticket's plan at full size over the board. While it waits for approval it takes comments. */
@@ -627,8 +626,7 @@ export function PlanReader({
   const canDecide: boolean = useCan('gates:decide');
   useFocusBack();
   const waits: boolean = ticket.gate?.kind === 'plan_approval';
-  // NOTE: a gate newer than the read is for a plan that is not the one on screen.
-  const isCurrent: boolean = isAtSameGate(ticket, read.ticket);
+  const isCurrent: boolean = isPlanCurrent(ticket, read);
   const gate: OpenGate | undefined = waits && canDecide && isCurrent ? ticket.gate : undefined;
   return (
     <section

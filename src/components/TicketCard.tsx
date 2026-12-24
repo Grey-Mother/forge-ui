@@ -69,14 +69,6 @@ const FOOT = 'mx-[-14px] mt-0.5 mb-[-13px] flex h-[43px] items-center gap-2 px-3
 /** What the ticket waits for. The card itself opens it, so for a person this is the same press. */
 function CardAsk({ ticket }: { ticket: TicketSummary }) {
   const canDecide: boolean = useCan('gates:decide');
-  if (!ticket.gate)
-    return (
-      <div className={cx(FOOT, 'border-line text-(--tk-ask) border-t')}>
-        <i className="bg-human size-2 rounded-full" />
-        {doingOf(ticket)}
-      </div>
-    );
-
   return (
     <div
       className={cx(
@@ -86,7 +78,7 @@ function CardAsk({ ticket }: { ticket: TicketSummary }) {
     >
       <Icon name="person" size={16} />
       <span className="min-w-0 flex-1 truncate">
-        {canDecide ? REVIEW[ticket.gate.kind] : doingOf(ticket)}
+        {canDecide && ticket.gate ? REVIEW[ticket.gate.kind] : doingOf(ticket)}
       </span>
       {canDecide && (
         <Icon
