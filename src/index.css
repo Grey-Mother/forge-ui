@@ -14,6 +14,10 @@
   --font-mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
   --font-serif: 'Instrument Serif', Georgia, serif;
 
+  /* Below this the rail is a bar and the board shows one column: the board's 699px, in rem as
+     Tailwind's other breakpoints are. */
+  --breakpoint-sm: 43.6875rem;
+
   /* Six type roles, each a size with its own line height (fluid-functionalism's scale). */
   --text-display: 28px;
   --text-display--line-height: 34px;
@@ -1104,12 +1108,12 @@ dialog.orbit-sheet::backdrop {
   z-index: 30;
   animation: art-in 0.45s var(--ease-out-soft) both;
 }
-@media (width < 40rem) {
+@media (width < 43.6875rem) {
   .art-side {
     bottom: 68px;
   }
 }
-@media (width >= 40rem) {
+@media (width >= 43.6875rem) {
   .art-group {
     grid-template-columns: 92px minmax(0, 1fr);
   }
@@ -1538,7 +1542,7 @@ dialog.orbit-sheet::backdrop {
       transform: scaleY(0.18);
     }
   }
-  @media (width < 40rem) {
+  @media (width < 43.6875rem) {
     .not-found {
       --under: 80px;
       --unit: min(1px, (100vw - 40px) / 640, max(0.5px, (100dvh - 260px) / 300));
