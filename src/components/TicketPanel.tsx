@@ -1,0 +1,663 @@
+import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import {
+  useCan,
+  useDecideGate,
+  useNameOf,
+  useRuns,
+  useSentDecision,
+  useTicketAction,
+  type TicketRead,
+} from '../api/queries';
+import type {
+  ArtifactSummary,
+  Gate,
+  GateDecision,
+  GateKind,
+  OpenGate,
+  PullRequest,
+  RunSummary,
+  Ticket,
+  TicketSummary,
+} from '../api/types';
+import { openable } from '../lib/artifacts';
+import * as Board from '../lib/board';
+import { ago, capital, cx, dateTime, money, shortDay } from '../lib/format';
+import { RISK_MEANS, doingOf } from '../lib/pipeline';
+import { MAX_COMMENT } from '../lib/planComments';
+import { toast } from '../lib/toast';
+import { ArtifactLink } from './ArtifactLink';
+import { CHOICES } from './GateDialog';
+import { Markdown } from './Markdown';
+import { Avatar, ColumnIcon, Icon } from './ui';
+
+/** The paper the open ticket and a new one are written on. */
+export function Receipt({ children }: { children: ReactNode }) {
+  return (
+    <div className="tk-receipt flex max-h-full min-h-0 flex-auto flex-col">
+      <div className="tk-paper flex min-h-0 flex-auto flex-col overflow-hidden">{children}</div>
+    </div>
+  );
+}
+
+export function ReceiptTop({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  return (
+    <div className="flex items-center gap-2">
+      {children}
+      <button type="button" aria-label="Close" onClick={onClose} className="tk-icon ml-auto">
+        <Icon name="close" size={12} />
+      </button>
+    </div>
+  );
+}
+
+/** The plan a person reads and approves: the one attached last, which is the one forge builds. */
+export const latestPlan = (ticket?: Ticket): ArtifactSummary | undefined =>
+  ticket?.artifacts?.findLast(({ type }) => type === 'plan');
+
+/**
+ * Whether the plan read is the one the open gate is about. The gate alone does not say so: a plan
+ * can be attached or edited under the same gate.
+ */
+export const isPlanCurrent = (listed: TicketSummary, { ticket, isFresh }: TicketRead): boolean =>
+  isFresh && Board.isAtSameGate(listed, ticket);
+
+export const PLAN_UNREAD: string = 'The newest plan has to be read before a decision.';
+
+function Cut({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="tk-cut">
+      <h3 className="mb-1.5 font-semibold">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function Artifacts({
+  artifacts,
+  plan,
+  unsent,
+  onPlan,
+}: {
+  artifacts: ArtifactSummary[];
+  plan?: ArtifactSummary;
+  unsent: number;
+  onPlan: () => void;
+}) {
+  return (
+    <Cut title="Artifacts">
+      {artifacts.map((a) =>
+        a.id === plan?.id ? (
+          <button key={a.id} type="button" className="tk-row" onClick={onPlan}>
+            <Icon name="plan" size={17} strokeWidth="1.35" className="text-plan" />
+            <span className="min-w-0 flex-1 truncate font-medium">{a.name}</span>
+            {unsent > 0 && (
+              <span className="flex-none text-[12.5px] text-(--tk-ask)">{unsent} not sent</span>
+            )}
+          </button>
+        ) : (
+          <div key={a.id} className="tk-row font-medium">
+            <Icon name="artifact" size={17} strokeWidth="1.35" className="text-muted" />
+            <ArtifactLink artifact={a} />
+          </div>
+        ),
+      )}
+    </Cut>
+  );
+}
+
+/** What people wrote when they decided its gates. */
+function Comments({ gates }: { gates: Gate[] }) {
+  const nameOf = useNameOf();
+  return (
+    <Cut title="Comments">
+      <div className="flex flex-col gap-2.5">
+        {gates.map((gate) => (
+          <div key={gate.id} className="flex gap-[9px]">
+            {gate.decided_by && (
+              <Avatar name={gate.decided_by} label={nameOf(gate.decided_by)} size={18} />
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="text-muted text-[12.5px]">
+                {gate.decided_by && nameOf(gate.decided_by)} · {gate.status.replace('_', ' ')}
+              </p>
+              <Markdown className="text-body leading-[1.5]">{gate.comment ?? ''}</Markdown>
+            </div>
+          </div>
+        ))}
+      </div>
+    </Cut>
+  );
+}
+
+/** The row of a pull request: a link, unless its url from an agent is no http(s) one. */
+function PullRow({ pr, children }: { pr: PullRequest; children: ReactNode }) {
+  if (!openable(pr.url))
+    return (
+      <div title={pr.merge_error} className="tk-row">
+        {children}
+      </div>
+    );
+
+  return (
+    <a
+      href={pr.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={pr.merge_error ?? 'Open on GitHub'}
+      className="tk-row"
+    >
+      {children}
+      <Icon name="arrow" size={11} className="text-muted" />
+    </a>
+  );
+}
+
+interface PullState {
+  icon: 'merged' | 'pr';
+  color: string;
+  says: string;
+}
+
+/** How forge's merge of a pull request went, or nothing yet. */
+function pullStateOf({ merged, merge_error }: PullRequest): PullState {
+  if (merged) return { icon: 'merged', color: 'text-ok', says: 'Merged' };
+  if (merge_error) return { icon: 'pr', color: 'text-bad', says: 'Couldn’t merge' };
+
+  return { icon: 'pr', color: 'text-muted', says: '' };
+}
+
+function PullStatus({ pr }: { pr: PullRequest }) {
+  const { icon, color, says }: PullState = pullStateOf(pr);
+
+  return (
+    <>
+      <Icon name={icon} className={color} />
+      <span className="min-w-0 truncate font-medium">
+        {pr.repository.split('/').pop()}{' '}
+        <span className="text-muted font-mono text-caption">#{pr.number}</span>
+      </span>
+      <span className={cx('ml-auto text-[12.5px]', pr.merge_error ? 'text-bad' : 'text-muted')}>
+        {says}
+      </span>
+    </>
+  );
+}
+
+function Pulls({ ticket }: { ticket: TicketSummary }) {
+  return (
+    <Cut title="Pull requests">
+      {ticket.pull_requests?.map((pr) => (
+        <PullRow key={pr.url} pr={pr}>
+          <PullStatus pr={pr} />
+        </PullRow>
+      ))}
+    </Cut>
+  );
+}
+
+function Details({ ticket }: { ticket: TicketSummary }) {
+  const nameOf = useNameOf();
+  const { risk } = ticket;
+  const facts: [string, string | undefined][] = [
+    ['Type', capital(ticket.type)],
+    ['Priority', ticket.priority && capital(ticket.priority)],
+    ['Tags', ticket.tags.join(', ')],
+    ['Risk', risk ? `${risk.level} · ${RISK_MEANS[risk.level]}` : 'Not set, same as R3'],
+    ['Why', risk?.reason],
+    ['Cost', ticket.cost_usd === undefined ? undefined : money(ticket.cost_usd)],
+    ['Created', `${nameOf(ticket.user_id)}, ${shortDay(ticket.created)}`],
+    ['Modified', ago(ticket.modified)],
+  ];
+
+  return (
+    <details open className="tk-cut group py-1.5">
+      <summary className="tk-row min-h-8 cursor-pointer list-none justify-between font-semibold [&::-webkit-details-marker]:hidden">
+        Details
+        <Icon
+          name="chevron"
+          size={10}
+          className="transition-transform duration-160 group-open:rotate-90"
+        />
+      </summary>
+      <dl className="flex flex-col gap-[5px] pt-1 pb-1.5">
+        {facts.map(
+          ([name, value]) =>
+            value && (
+              <div key={name} className="flex items-baseline gap-2">
+                <dt className="text-muted flex-none">{name}</dt>
+                <i
+                  aria-hidden="true"
+                  className="min-w-3.5 flex-1 border-b-[1.5px] border-dotted border-(--tk-faint)"
+                />
+                <dd className="min-w-0 text-right font-mono text-caption [overflow-wrap:anywhere]">
+                  {value}
+                </dd>
+              </div>
+            ),
+        )}
+      </dl>
+    </details>
+  );
+}
+
+const hasFailed = ({ status }: RunSummary): boolean =>
+  status === 'failed' || status === 'incomplete';
+
+/** Why a ticket stands still with no gate to decide: what its last run said. */
+function Stopped({ ticket }: { ticket: Ticket }) {
+  const last: RunSummary | undefined = ticket.runs.at(-1);
+  const failed: RunSummary[] = last && hasFailed(last) ? [last] : [];
+  const read = useRuns(ticket.id, failed).get(last?.id ?? '');
+  const why: string = read?.run?.error ?? 'Its last run did not get it to the next step.';
+  return (
+    <Cut title="Why it stopped">
+      <p className="text-bad line-clamp-6 whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {failed.length && !read?.run && !read?.error ? 'Reading its last run…' : why}
+      </p>
+      <p className="text-muted mt-1.5">
+        Forge cannot try again yet. Cancel it on its own page, or fix the cause and make a new one.
+      </p>
+    </Cut>
+  );
+}
+
+const FOOTER =
+  'flex flex-none flex-col gap-2.5 border-t border-dashed border-(--tk-faint) px-5 pt-3 pb-[22px]';
+
+interface Deciding {
+  /** Unsent comments on the plan. */
+  unsent: number;
+  /** What was typed so far under "Request changes" at the open gate. */
+  changes: string;
+  onChanges: (text: string) => void;
+  onPlan?: () => void;
+  onDecided: (rejected: boolean) => void;
+}
+
+function mergeTip(ticket: TicketSummary): string {
+  const mergeError: string | undefined = Board.mergeErrorOf(ticket);
+
+  return mergeError
+    ? `The merge failed: ${mergeError}. Fix it on GitHub, then approve again.`
+    : 'A merge can’t be undone.';
+}
+
+function planTip(hasPlan: boolean, unsent: number): string {
+  if (!hasPlan) return 'There is no plan to read. Approving starts the build without one.';
+  if (unsent) return 'Your comments aren’t sent. Approving starts the build without them.';
+
+  return 'The build starts right away.';
+}
+
+type ApproveTip = (ticket: TicketSummary, hasPlan: boolean, unsent: number) => string;
+
+/** What happens on an approve, said beside its button. */
+const APPROVE_TIP: Record<GateKind, ApproveTip> = {
+  plan_approval: (_, hasPlan, unsent) => planTip(hasPlan, unsent),
+  code_review: mergeTip,
+  budget: ({ cost_usd }) =>
+    `It spent ${money(cost_usd)}, which is its limit. Approving lets it spend as much as its limit again.`,
+};
+
+const APPROVE: Record<GateKind, string> = {
+  plan_approval: 'Approve',
+  code_review: 'Approve and merge',
+  budget: 'Approve more budget',
+};
+
+/**
+ * Sends a person's decision to forge. A toast always says what came of it, since the ticket may be
+ * closed or lose its gate meanwhile; a refusal also shows beside the buttons.
+ */
+export function useDecision(
+  ticket: TicketSummary,
+  gate: OpenGate,
+  onDecided: (rejected: boolean) => void,
+) {
+  const { pending, refusal } = useSentDecision(gate.id);
+  const problem: string | undefined = refusal && Board.plainReason(refusal.message, ticket);
+  const decide = useDecideGate({
+    onSuccess: (now, { body: { status } }) => {
+      const said: string = `${ticket.key}: ${CHOICES[gate.kind][status]?.done}.`;
+      toast(now ? Board.moveOutcome(now, 'done') : said);
+      // NOTE: a failed merge can be tried again, so its ticket stays open.
+      if (!now || !Board.mergeErrorOf(now)) onDecided(status === 'rejected');
+    },
+    onError: ({ message }) => toast(`${ticket.key}: ${Board.plainReason(message, ticket)}`),
+  });
+
+  const send = (status: GateDecision, comment?: string) => {
+    // NOTE: forge takes an approve even when the merge then fails, so ask where the ticket is.
+    const isMerge: boolean = merges(gate) && status === 'approved';
+    decide.mutate({
+      ...(isMerge && { ticketId: ticket.id }),
+      gateId: gate.id,
+      body: { status, ...(comment && { comment }) },
+    });
+  };
+
+  return { send, problem, pending };
+}
+
+const rejectTip = ({ pull_requests }: TicketSummary): string =>
+  pull_requests?.length
+    ? 'This cancels the ticket and closes its open pull requests.'
+    : 'This cancels the ticket.';
+
+/** A decision that cannot be undone, pressed once and not yet confirmed. */
+type Armed = Extract<GateDecision, 'approved' | 'rejected'>;
+
+/** The second press of a double-click, which may have begun on what was there before. */
+export const isRepeat = ({ detail }: Pick<MouseEvent, 'detail'>): boolean => detail > 1;
+
+/** What the footer decides as it is now: what was armed comes first. */
+function statusOf(armed: Armed | undefined, asking: boolean): GateDecision {
+  if (armed) return armed;
+  const status: GateDecision = asking ? 'changes_requested' : 'approved';
+
+  return status;
+}
+
+/** What the button on the right says: the way back from a rejection, but the merge itself. */
+function rightLabel(armed?: Armed): string {
+  if (!armed) return 'Reject';
+  const label: string = armed === 'approved' ? 'Yes, merge' : 'Keep it';
+
+  return label;
+}
+
+/** What the main button says for each decision; an approval names what it is for. */
+const sendLabels = (kind: GateKind): Record<GateDecision, string> => ({
+  approved: APPROVE[kind],
+  changes_requested: 'Send',
+  rejected: 'Yes, reject',
+});
+
+const merges = ({ kind }: OpenGate): boolean => kind === 'code_review';
+const isPlanGate = ({ kind }: OpenGate): boolean => kind === 'plan_approval';
+const canAskChanges = ({ kind }: OpenGate): boolean => !!CHOICES[kind].changes_requested;
+
+/**
+ * The open gate's decision. A merge and a rejection ask twice, and the second press is always on the
+ * other side of the footer. Changes to the code take a comment here.
+ */
+function Decision({
+  ticket,
+  gate,
+  unsent,
+  changes,
+  onChanges,
+  onPlan,
+  onDecided,
+  isUnread,
+}: Deciding & { ticket: TicketSummary; gate: OpenGate; isUnread: boolean }) {
+  const { send, problem, pending } = useDecision(ticket, gate, onDecided);
+  const [armed, setArmed] = useState<Armed>();
+  // NOTE: a refusal was about the choice before this one, unless this one was sent too.
+  const [isRefusalOld, setRefusalOld] = useState(false);
+  const [asking, setAsking] = useState(!!changes);
+  const status: GateDecision = statusOf(armed, asking);
+  // NOTE: a plan takes its comments in the reader, when there is a plan to open.
+  const canAskHere: boolean = !isPlanGate(gate) || !onPlan;
+  const wrong: string | undefined = isRefusalOld ? undefined : problem;
+  const isRejecting: boolean = armed === 'rejected';
+  const isMerging: boolean = armed === 'approved';
+  const isOff: boolean = pending || isUnread;
+  const doing: string = isRejecting
+    ? rejectTip(ticket)
+    : APPROVE_TIP[gate.kind](ticket, !!onPlan, unsent);
+
+  const tip: string = isUnread ? PLAN_UNREAD : doing;
+
+  const arm = (next?: Armed) => {
+    setArmed(next);
+    setRefusalOld(true);
+  };
+
+  const ask = () => {
+    setAsking(!asking);
+    setRefusalOld(true);
+  };
+
+  const decide = () => {
+    // NOTE: a merge that fails can be tried again, and then asks twice again.
+    if (isMerging) setArmed(undefined);
+    setRefusalOld(false);
+    send(status, status === 'changes_requested' ? changes.trim() : undefined);
+  };
+
+  const onLeft = () => {
+    if (isMerging) return arm();
+    if (status === 'approved' && merges(gate)) return arm('approved');
+    decide();
+  };
+
+  const onRight = () => {
+    if (isMerging) return decide();
+    arm(isRejecting ? undefined : 'rejected');
+  };
+
+  return (
+    <div className={cx(FOOTER, 'bg-(--tk-ask-bg)')}>
+      <p
+        role={wrong ? 'alert' : undefined}
+        aria-live="polite"
+        className={cx('text-[12.5px]', armed || wrong ? 'text-bad' : 'text-muted')}
+      >
+        {wrong ?? tip}
+      </p>
+      {asking && !armed && (
+        <textarea
+          autoFocus
+          value={changes}
+          // NOTE: the ticket closes once forge has the decision, so nothing is added meanwhile.
+          readOnly={pending}
+          maxLength={MAX_COMMENT}
+          onChange={(e) => onChanges(e.target.value)}
+          placeholder="What should change?"
+          aria-label="What to change"
+          className="tk-field max-h-40 min-h-[60px]"
+        />
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          disabled={isOff || (status === 'changes_requested' && !changes.trim())}
+          className={cx('tk-btn', isMerging ? 'tk-line' : 'tk-pri')}
+          onClick={(e) => !isRepeat(e) && onLeft()}
+        >
+          {isMerging ? 'Not yet' : sendLabels(gate.kind)[status]}
+        </button>
+        {!armed && canAskChanges(gate) && (
+          <button
+            type="button"
+            className="tk-btn tk-line"
+            onClick={asking || canAskHere ? ask : onPlan}
+          >
+            {asking ? 'Back' : 'Request changes'}
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={isOff}
+          className={cx('tk-btn ml-auto', isMerging ? 'tk-pri' : 'text-muted px-2.5')}
+          onClick={(e) => !isRepeat(e) && onRight()}
+        >
+          {rightLabel(armed)}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Start({ ticket, onStarted }: { ticket: TicketSummary; onStarted: () => void }) {
+  const act = useTicketAction({ onSuccess: onStarted });
+  const move: Board.Move | undefined = Board.moveOf(ticket);
+  if (!move) return null;
+  return (
+    <div className={FOOTER}>
+      <button
+        type="button"
+        className="tk-btn tk-pri self-start"
+        disabled={act.isPending}
+        onClick={(e) => !isRepeat(e) && act.mutate({ ticket, ...move })}
+      >
+        Start ticket
+      </button>
+    </div>
+  );
+}
+
+/** Says why forge did not let the ticket be read, with a way to ask again. */
+export function ReadProblem({ error, trying, retry }: TicketRead) {
+  if (!error) return null;
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2">
+      {/* NOTE: without the button, whose words change every time it asks: that would say it again. */}
+      <p role="alert" className="text-bad min-w-0 flex-1 [overflow-wrap:anywhere]">
+        {error.message}
+      </p>
+      <button type="button" disabled={trying} className="tk-btn tk-line" onClick={retry}>
+        {trying ? 'Trying…' : 'Try again'}
+      </button>
+    </div>
+  );
+}
+
+/** What this person can do about the ticket now. */
+function Footer({
+  ticket,
+  read,
+  ...deciding
+}: Deciding & { ticket: TicketSummary; read: TicketRead }) {
+  const canDecide: boolean = useCan('gates:decide');
+  const canWrite: boolean = useCan('tickets:write');
+  const { gate } = ticket;
+  // NOTE: the plan comes from another read than the gate, and may still be the one before it.
+  const isUnread: boolean = !!gate && isPlanGate(gate) && !isPlanCurrent(ticket, read);
+  // NOTE: what was typed stays on screen, and only sending it waits.
+  if (canDecide && isUnread && !deciding.changes)
+    return <p className={cx(FOOTER, 'text-muted')}>{PLAN_UNREAD}</p>;
+
+  // NOTE: by gate, so what was armed for one never decides the next.
+  if (gate && canDecide)
+    return <Decision key={gate.id} ticket={ticket} gate={gate} isUnread={isUnread} {...deciding} />;
+
+  if (gate) return <p className={cx(FOOTER, 'text-muted')}>Waits for an approver.</p>;
+  if (ticket.status === 'ready' && canWrite)
+    return <Start ticket={ticket} onStarted={() => deciding.onDecided(false)} />;
+
+  return null;
+}
+
+function Status({ ticket }: { ticket: TicketSummary }) {
+  const isWorking: boolean = ticket.status === 'in_progress';
+  return (
+    <p
+      className={cx(
+        'flex items-center gap-[7px] font-medium',
+        Board.isWaiting(ticket) ? 'text-(--tk-ask)' : 'text-muted',
+      )}
+    >
+      {isWorking && <span className="tk-blob mx-px size-3.5" />}
+      {ticket.gate && <Icon name="person" size={16} />}
+      <span className={cx(isWorking && 'orbit-shimmer tk-shim')}>{doingOf(ticket)}</span>
+    </p>
+  );
+}
+
+const DOT = 'mt-[7px] size-[5px] flex-none rounded-full bg-(--tk-faint)';
+
+/** The open ticket, beside the board: what it is, what it made, and what a person can do. */
+export function TicketPanel({
+  ticket: listed,
+  read,
+  onClose,
+  ...deciding
+}: Deciding & {
+  /** The ticket as the board's list has it. */
+  ticket: TicketSummary;
+  /** The same one read on its own, with its plan and its runs. */
+  read: TicketRead;
+  onPlan: () => void;
+  onClose: () => void;
+}) {
+  const full: Ticket | undefined = read.ticket;
+  // NOTE: the board's copy leads, since a change shows there first.
+  const ticket = { ...listed, gates: full?.gates };
+  const column = Board.COLUMNS.find((c) => c.id === Board.columnOf(ticket));
+  const plan: ArtifactSummary | undefined = latestPlan(full);
+  const artifacts: ArtifactSummary[] = full?.artifacts ?? [];
+  const commented: Gate[] = full?.gates?.filter(({ comment }) => comment) ?? [];
+  const isStopped: boolean =
+    (Board.isWaiting(ticket) && !ticket.gate) || ticket.status === 'failed';
+
+  return (
+    <Receipt>
+      <header className="flex flex-none flex-col gap-[5px] pt-4 pr-3.5 pb-3 pl-5">
+        <ReceiptTop onClose={onClose}>
+          {column && (
+            <span
+              title={column.does}
+              className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-(--tk-text)"
+            >
+              <ColumnIcon id={column.id} color={column.color} />
+              {column.name}
+            </span>
+          )}
+          <i className="bg-muted size-[3px] rounded-full" />
+          <span className="text-muted font-mono text-caption font-medium">{ticket.key}</span>
+        </ReceiptTop>
+        <h2 className="pr-2.5 text-[18px] leading-[1.3] font-semibold tracking-[-0.015em] [overflow-wrap:anywhere]">
+          {ticket.title}
+        </h2>
+        <Status ticket={ticket} />
+      </header>
+      <div className="mx-5 min-h-0 flex-auto overflow-x-hidden overflow-y-auto border-t border-dashed border-(--tk-faint) pb-3">
+        <ReadProblem {...read} />
+        <Cut title="Ticket">
+          <Markdown className="text-body leading-[1.5] text-(--tk-text)">
+            {ticket.description}
+          </Markdown>
+          <Link to={`/tickets/${ticket.id}`} className="tk-row mt-1 font-medium">
+            <Icon name="ticket" size={17} strokeWidth="1.35" className="text-muted" />
+            <span className="flex-1">Open full ticket</span>
+            <Icon name="arrow" size={11} className="text-muted" />
+          </Link>
+        </Cut>
+        {isStopped && full && <Stopped ticket={full} />}
+        {artifacts.length > 0 && (
+          <Artifacts
+            artifacts={artifacts}
+            plan={plan}
+            unsent={deciding.unsent}
+            onPlan={deciding.onPlan}
+          />
+        )}
+        {commented.length > 0 && <Comments gates={commented} />}
+        {!!ticket.pull_requests?.length && <Pulls ticket={ticket} />}
+        <Cut title="Definition of done">
+          <ul className="flex flex-col gap-[5px]">
+            {ticket.dod.map((item, i) => (
+              <li key={i} className="flex gap-[9px] text-(--tk-text)">
+                <i className={DOT} />
+                <Markdown className="text-body min-w-0 leading-[1.5]">{item}</Markdown>
+              </li>
+            ))}
+          </ul>
+        </Cut>
+        <Details ticket={ticket} />
+      </div>
+      <Footer
+        ticket={listed}
+        read={read}
+        {...deciding}
+        // NOTE: without a plan to open, its changes are asked for right here.
+        onPlan={plan && deciding.onPlan}
+      />
+      <span className="sr-only">Modified {dateTime(ticket.modified)}</span>
+    </Receipt>
+  );
+}

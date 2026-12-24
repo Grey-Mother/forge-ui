@@ -1,7 +1,9 @@
 import {
+  skipToken,
   useSuspenseQuery,
   useQueryClient,
   useIsMutating,
+  useMutationState,
   MutationCache,
   QueryClient,
   QueryCache,
@@ -9,7 +11,7 @@ import {
   useQueries,
   useQuery,
 } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { moveOutcome, plainReason } from '../lib/board';
 import type { ColumnId, TicketAction } from '../lib/board';
 import { NO_REASON, isTaken, namesByEmail, type InviteOutcome } from '../lib/people';
@@ -17,6 +19,7 @@ import { leaveEverywhere } from '../lib/signIn';
 import { toast } from '../lib/toast';
 import * as api from './index';
 import type {
+  CreateTicket,
   CreateToken,
   DecideGate,
   InviteUser,
@@ -155,6 +158,15 @@ export const useTickets = () => useSuspenseQuery(useTicketsQuery()).data;
 /** For the shell: no suspense and no throw, so a forge outage never takes the navigation down. */
 export const useTicketsQuietly = () => useQuery(useTicketsQuery()).data ?? [];
 
+/** Whether the last time the board asked, forge did not answer; what it shows is from `since`. */
+export function useBoardTrouble() {
+  const { isRefetchError, error, dataUpdatedAt, isFetching, refetch } = useQuery(useTicketsQuery());
+  // NOTE: a session that ended has its own page (SessionGate).
+  const down: boolean = isRefetchError && !isSessionError(error);
+
+  return { down, since: dataUpdatedAt, trying: isFetching, retry: () => void refetch() };
+}
+
 /** The pipeline changes only with a rollout of forge, so one read lasts the visit. */
 const PIPELINE = { queryKey: ['pipeline'], queryFn: api.getPipeline, staleTime: Infinity };
 export const usePipeline = () => useSuspenseQuery(PIPELINE).data;
@@ -182,6 +194,53 @@ export function useTicket(id: string) {
     queryFn: () => api.getTicket(id),
     ...refetching,
   }).data;
+}
+
+/** A ticket as last read, and why the newest read failed when it did. */
+export interface TicketRead {
+  ticket?: Ticket;
+  error?: Error;
+  /** Whether forge answered since the ticket was opened, and its newest answer was no error. */
+  isFresh: boolean;
+  trying: boolean;
+  retry: () => void;
+}
+
+/** Why the last read of `id` failed, until one succeeds: a query with no data drops it on asking again. */
+function useLastError(
+  id: string | undefined,
+  error: Error | null,
+  hasData: boolean,
+): Error | undefined {
+  const [last, setLast] = useState<{ id?: string; error: Error }>();
+  if (hasData && last) setLast(undefined);
+  if (!hasData && error && error !== last?.error) setLast({ id, error });
+  const lastError: Error | undefined = last?.id === id ? last?.error : undefined;
+
+  return lastError;
+}
+
+/** The same, beside the board: no suspense, and no ticket until forge has answered. */
+export function useTicketQuietly(id?: string): TicketRead {
+  const refetching: Refetching = useRefetching();
+  const { data, error, isFetching, isFetchedAfterMount, refetch } = useQuery({
+    queryKey: ['tickets', id],
+    queryFn: id ? () => api.getTicket(id) : skipToken,
+    // NOTE: read each time it is opened, however fresh, since a decision waits for that read.
+    staleTime: 0,
+    ...refetching,
+  });
+
+  const lastError: Error | undefined = useLastError(id, error, !!data);
+
+  return {
+    ticket: data,
+    error: error ?? lastError,
+    // NOTE: the query counts from when its key last changed, so also from one ticket to the next.
+    isFresh: isFetchedAfterMount && !error,
+    trying: isFetching,
+    retry: () => void refetch(),
+  };
 }
 
 /** What forge has on one run. `missing` when it serves no such run, as a forge up to 1.3.0. */
@@ -233,12 +292,32 @@ export const useHealth = () =>
 
 const say = (error: Error) => toast(error.message);
 
+/**
+ * What to do once forge has answered. It runs also when what asked is no longer on the page, where
+ * `mutate`'s own callbacks do not, so what it does must fit whatever the page shows by then.
+ */
+export interface OnAnswer<Answer, Sent = unknown> {
+  onSuccess?: (answer: Answer, sent: Sent) => void;
+  onError?: (refusal: Error) => void;
+}
+
+const CREATE_MUTATION = ['create-ticket'] as const;
+
+/** Whether a new ticket is on its way, also one sent before the person left the board. */
+export const useIsCreating = (): boolean => isAny(useIsMutating({ mutationKey: CREATE_MUTATION }));
+
 /** Creates a ticket. The dialog shows forge's refusal itself: a toast would sit behind it. */
-export function useCreateTicket() {
+export function useCreateTicket({ onSuccess, onError }: OnAnswer<Ticket, CreateTicket> = {}) {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: CREATE_MUTATION,
     mutationFn: api.createTicket,
-    onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
+    onSuccess: (ticket, body) => {
+      onSuccess?.(ticket, body);
+
+      return qc.invalidateQueries({ queryKey: LIST_KEY });
+    },
+    onError,
   });
 }
 
@@ -377,7 +456,9 @@ function sayOutcome(sent: Sent, change: TicketChange): void {
  * A move, a new rank, a start or a cancel. The board shows the change before forge answers;
  * when forge refuses (a stale move is a 409) the ticket goes back and a toast says why.
  */
-export function useTicketAction() {
+export function useTicketAction({
+  onSuccess,
+}: Pick<OnAnswer<Sent, TicketChange>, 'onSuccess'> = {}) {
   const qc = useQueryClient();
   return useMutation<Sent, Error, TicketChange, TicketSummary | undefined>({
     mutationKey: TICKET_MUTATION,
@@ -390,7 +471,10 @@ export function useTicketAction() {
       const reason: string = plainReason(error.message, ticket);
       toast(reason);
     },
-    onSuccess: sayOutcome,
+    onSuccess: (sent, change) => {
+      sayOutcome(sent, change);
+      onSuccess?.(sent, change);
+    },
     onSettled: () => refreshAfterLast(qc),
   });
 }
@@ -398,21 +482,53 @@ export function useTicketAction() {
 /** `ticketId` when the caller wants the ticket read once it is decided. */
 type GateDecided = { ticketId?: string; gateId: string; body: DecideGate };
 
+const GATE_MUTATION = [...TICKET_MUTATION, 'gate'] as const;
+
 /**
  * Decides a ticket's open gate, and answers the ticket as it is then, when asked for and when it
  * can be read. The dialog shows forge's refusal itself, so there is no toast.
  */
-export function useDecideGate() {
+export function useDecideGate({
+  onSuccess,
+  onError,
+}: OnAnswer<Ticket | undefined, GateDecided> = {}) {
   const qc = useQueryClient();
   return useMutation({
-    mutationKey: TICKET_MUTATION,
+    mutationKey: GATE_MUTATION,
     mutationFn: async ({ ticketId, gateId, body }: GateDecided): Promise<Ticket | undefined> => {
       await api.decideGate(gateId, body);
 
       return ticketId ? readDecided(ticketId) : undefined;
     },
+    onSuccess,
+    onError,
     onSettled: () => refreshAfterLast(qc),
   });
+}
+
+/** How the last decision sent for a gate stands. */
+export interface SentDecision {
+  pending: boolean;
+  refusal?: Error;
+}
+
+const isForGate = (variables: unknown, gateId?: string): boolean =>
+  typeof variables === 'object' &&
+  variables !== null &&
+  'gateId' in variables &&
+  variables.gateId === gateId;
+
+/** Read from the client, not from who sent it: its ticket may have been closed and opened since. */
+export function useSentDecision(gateId?: string): SentDecision {
+  const sent = useMutationState({
+    filters: {
+      mutationKey: GATE_MUTATION,
+      predicate: ({ state }) => isForGate(state.variables, gateId),
+    },
+    select: ({ state }) => state,
+  }).at(-1);
+
+  return { pending: sent?.status === 'pending', refusal: sent?.error ?? undefined };
 }
 
 /** Saves an edit. The dialog shows forge's refusal itself, so there is no toast. */
@@ -620,9 +736,16 @@ export function useUpdateUser() {
   });
 }
 
-/** One artifact with its content. Forge never changes one behind the UI's back but by an edit. */
-export const useArtifact = (id: string) =>
-  useQuery({ queryKey: ['artifact', id], queryFn: () => api.getArtifact(id), staleTime: 60_000 });
+/**
+ * One artifact with its content. Forge changes one only by an edit: with `modified`, as its ticket
+ * was last read, an edited one is read again at once.
+ */
+export const useArtifact = (id: string, modified?: string) =>
+  useQuery({
+    queryKey: ['artifact', id, modified],
+    queryFn: () => api.getArtifact(id),
+    staleTime: 60_000,
+  });
 
 export function useCreateArtifact() {
   const qc = useQueryClient();

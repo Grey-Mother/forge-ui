@@ -1,18 +1,18 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNameOf } from '../api/queries';
-import { PRIORITIES, RISK_LEVELS, type Priority, type TicketSummary } from '../api/types';
+import { PRIORITIES, RISK_LEVELS, type TicketSummary } from '../api/types';
 import * as Board from '../lib/board';
 import { useDismiss } from '../lib/dismiss';
-import { cx } from '../lib/format';
+import { capital, cx } from '../lib/format';
 import { useShortcut } from '../lib/shortcut';
-import { Icon, PriorityTag, Tag } from './ui';
-import { Who } from './Who';
+import { toast } from '../lib/toast';
+import { Icon } from './ui';
 
 const SCOPE_LABEL: Record<Board.Scope, string> = {
   all: 'All',
   active: 'Active',
-  waiting: 'Needs a person',
-  mine: 'By me',
+  waiting: 'Needs approval',
+  mine: 'Mine',
 };
 
 const FACET_LABEL: Record<Board.Facet, string> = {
@@ -31,138 +31,135 @@ interface Filtering {
   onFilter: EditFilter;
 }
 
-/** The board's controls in one hairline bar: what to show, how to show it, and where it stands. */
+interface Covered {
+  /** Whether a plan is open over the board, so its keys must do nothing. */
+  covered: boolean;
+}
+
+/** The board's header: how the tickets are spread, and what to show of them. */
 export function BoardToolbar({
   tickets,
-  shown,
   filter,
   onFilter,
   pipeline,
   onPipeline,
   onNew,
   counts,
-}: Filtering & {
-  tickets: TicketSummary[];
-  /** How many tickets are left after the filter. */
-  shown: number;
-  pipeline: boolean;
-  onPipeline: (on: boolean) => void;
-  /** Left out for someone who can only read. */
-  onNew?: () => void;
-  counts: Record<Board.ColumnId, number>;
-}) {
+  covered,
+}: Filtering &
+  Covered & {
+    tickets: TicketSummary[];
+    pipeline: boolean;
+    onPipeline: (on: boolean) => void;
+    /** Left out for someone who can only read. */
+    onNew?: () => void;
+    counts: Record<Board.ColumnId, number>;
+  }) {
   return (
-    <div className="border-line border-b">
-      <div className="flex flex-wrap items-center sm:relative gap-x-3 gap-y-2.5 px-3.5 py-3">
+    <header className="flex flex-none flex-wrap items-end justify-between gap-x-5 gap-y-3.5">
+      <div className="flex max-w-[560px] min-w-0 flex-auto flex-col gap-[9px]">
+        <div className="flex min-w-0 items-center gap-3.5">
+          <h1 className="text-display flex-none font-bold">Tickets</h1>
+          <FilterChips filter={filter} onFilter={onFilter} />
+        </div>
+        <Spread counts={counts} />
+      </div>
+      <div className="flex max-w-full min-w-0 items-center gap-2 max-[1179px]:flex-wrap max-[699px]:flex-[1_1_100%]">
+        <Search filter={filter} onFilter={onFilter} covered={covered} />
         {onNew && (
-          <>
-            <button type="button" className="btn btn-pri" onClick={onNew}>
-              <Icon name="plus" />
-              New ticket
-              <kbd className="border-bg/30 text-bg/70 rounded border px-1 font-mono text-micro">
-                N
-              </kbd>
-            </button>
-            <span className="bg-line h-5 w-px" />
-          </>
+          <button
+            type="button"
+            className="tk-btn tk-pri group min-[700px]:order-4 min-[700px]:pr-2 min-[700px]:pl-[11px] max-[699px]:w-[34px] max-[699px]:px-0"
+            onClick={onNew}
+          >
+            <Icon
+              name="plus"
+              size={12}
+              strokeWidth="1.8"
+              className="transition-transform duration-300 group-hover:rotate-90"
+            />
+            <span className="max-[699px]:sr-only">New ticket</span>
+            <kbd aria-hidden="true" className="tk-kbd max-[699px]:hidden">
+              N
+            </kbd>
+          </button>
         )}
         <ScopeSwitch tickets={tickets} filter={filter} onFilter={onFilter} />
-        <FilterMenu tickets={tickets} filter={filter} onFilter={onFilter} />
-        <Search filter={filter} onFilter={onFilter} />
-        <div className="ml-auto flex items-center gap-4 max-xl:ml-0">
-          <Progress counts={counts} />
-          <ViewSwitch pipeline={pipeline} onPipeline={onPipeline} />
+        <div className="relative inline-flex gap-0.5">
+          <FilterMenu tickets={tickets} filter={filter} onFilter={onFilter} covered={covered} />
+          <button
+            type="button"
+            title={`Show the ${pipeline ? 'board' : 'pipeline'} (V)`}
+            aria-label={pipeline ? 'Board' : 'Pipeline'}
+            onClick={() => onPipeline(!pipeline)}
+            className="tk-icon size-[34px]"
+          >
+            <Icon name={pipeline ? 'lanes' : 'rows'} size={15} strokeWidth="1.5" />
+          </button>
         </div>
       </div>
-      <FilterChips filter={filter} onFilter={onFilter} shown={shown} />
-    </div>
+    </header>
   );
 }
 
-/** The white pill under a switch's pressed label. One name per switch, so it slides to the next one. */
-const Pill = ({ name }: { name: string }) => (
-  <i aria-hidden="true" className="views-pill" style={{ viewTransitionName: name }} />
-);
-
-/** A switch's label. Its own name keeps it in place, above the pill that slides under it. */
-const PillLabel = ({ name, children }: { name: string; children: ReactNode }) => (
-  <span
-    className="relative inline-flex items-center [view-transition-class:pill-label]"
-    style={{ viewTransitionName: name }}
-  >
-    {children}
-  </span>
-);
+/** How many tickets each column has, as one bar and in words. */
+function Spread({ counts }: { counts: Record<Board.ColumnId, number> }) {
+  const columns = Board.COLUMNS.filter((c) => counts[c.id] > 0);
+  if (!columns.length) return null;
+  return (
+    <div className="flex flex-col gap-[7px] max-[699px]:hidden">
+      <div aria-hidden="true" className="flex h-1 gap-0.5">
+        {columns.map((c) => (
+          <span
+            key={c.id}
+            style={{ flexGrow: counts[c.id], background: c.color }}
+            className="min-w-1 basis-0 rounded-sm transition-[flex-grow] duration-600"
+          />
+        ))}
+      </div>
+      <div className="text-muted flex justify-between gap-3 text-caption whitespace-nowrap">
+        {columns.map((c) => (
+          <span key={c.id} className="inline-flex items-center gap-[5px]">
+            <i className="size-1.5 rounded-full" style={{ background: c.color }} />
+            {counts[c.id]} {c.name.toLowerCase()}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /** All, active, waiting for a person, or created by you. */
 function ScopeSwitch({ tickets, filter, onFilter }: Filtering & { tickets: TicketSummary[] }) {
   const waiting: number = tickets.filter(Board.isWaiting).length;
   return (
-    <div role="group" aria-label="Show" className="views">
-      {Board.SCOPES.map((scope) => {
-        const on: boolean = filter.scope === scope;
-        return (
-          <button
-            key={scope}
-            type="button"
-            aria-pressed={on}
-            onClick={() => onFilter((f) => ({ ...f, scope }))}
-          >
-            {on && <Pill name="scope-pill" />}
-            <PillLabel name={`scope-${scope}`}>
-              {SCOPE_LABEL[scope]}
-              {scope === 'waiting' && waiting > 0 && (
-                <span className="text-human ml-1.5 tabular-nums">{waiting}</span>
-              )}
-            </PillLabel>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-const VIEWS = [
-  { name: 'Board', icon: 'board', pipeline: false },
-  { name: 'Pipeline', icon: 'pipeline', pipeline: true },
-] as const;
-
-/** The board's two looks: columns of cards, or one row per ticket along the stations. */
-function ViewSwitch({
-  pipeline,
-  onPipeline,
-}: {
-  pipeline: boolean;
-  onPipeline: (on: boolean) => void;
-}) {
-  return (
-    <div role="group" aria-label="View" className="views">
-      {VIEWS.map((view) => {
-        const on: boolean = view.pipeline === pipeline;
-        return (
-          <button
-            key={view.name}
-            type="button"
-            aria-pressed={on}
-            title={`${view.name} (V switches)`}
-            onClick={() => !on && onPipeline(view.pipeline)}
-          >
-            {on && <Pill name="view-pill" />}
-            <PillLabel name={`view-${view.name}`}>
-              <Icon name={view.icon} size={12} className="mr-1.5 shrink-0" />
-              {view.name}
-            </PillLabel>
-          </button>
-        );
-      })}
+    <div
+      role="group"
+      aria-label="Show"
+      className="bg-panel2 inline-flex max-w-full gap-[3px] overflow-x-auto rounded-[7px] p-[3px] [scrollbar-width:none]"
+    >
+      {Board.SCOPES.map((scope) => (
+        <button
+          key={scope}
+          type="button"
+          aria-pressed={filter.scope === scope}
+          onClick={() => onFilter((f) => ({ ...f, scope }))}
+          className="text-muted hover:text-ink aria-pressed:bg-bg aria-pressed:text-ink h-7 flex-none rounded-[5px] px-2.5 text-[12.5px] font-medium whitespace-nowrap transition-colors duration-160 aria-pressed:[box-shadow:0_1px_2px_rgb(0_0_0/0.1)] dark:aria-pressed:bg-[#34343a]"
+        >
+          {SCOPE_LABEL[scope]}
+          {scope === 'waiting' && waiting > 0 && (
+            <span className="ml-1.5 font-mono text-(--tk-ask)">{waiting}</span>
+          )}
+        </button>
+      ))}
     </div>
   );
 }
 
 /** The board's search. "/" jumps to it; Escape clears it, and leaves it once it is empty. */
-function Search({ filter, onFilter }: Filtering) {
+function Search({ filter, onFilter, covered }: Filtering & Covered) {
   const input = useRef<HTMLInputElement>(null);
-  useShortcut('/', () => input.current?.focus());
+  useShortcut('/', () => !covered && input.current?.focus());
 
   // NOTE: while you type the input leads, since the URL lags a key behind; otherwise it follows.
   useEffect(() => {
@@ -177,8 +174,8 @@ function Search({ filter, onFilter }: Filtering) {
   };
 
   return (
-    <label className="group bg-panel2 focus-within:bg-bg flex h-9 w-48 items-center gap-2 rounded-[9px] px-2.5 transition-[width,background-color,box-shadow] duration-160 [box-shadow:inset_0_0_0_1px_var(--color-line)] focus-within:w-64 focus-within:[box-shadow:inset_0_0_0_1px_var(--color-dim),var(--shadow-card)]">
-      <Icon name="search" className="text-soft group-focus-within:text-ink shrink-0" />
+    <label className="bg-panel2 text-muted flex h-[34px] w-[180px] flex-none items-center gap-2 rounded-[7px] pr-2 pl-2.5 max-[699px]:w-auto max-[699px]:flex-[1_1_200px]">
+      <Icon name="search" size={13} />
       <input
         ref={input}
         defaultValue={filter.q}
@@ -189,136 +186,152 @@ function Search({ filter, onFilter }: Filtering) {
           onEscape(e.currentTarget);
         }}
         type="search"
-        placeholder="Search the board"
-        aria-label="Search the board"
-        className="placeholder:text-soft text-body min-w-0 flex-1 bg-transparent outline-none"
+        placeholder="Search"
+        aria-label="Search tickets"
+        className="placeholder:text-muted text-ink min-w-0 flex-1 bg-transparent outline-none"
       />
-      <kbd className="border-line text-soft text-micro rounded border px-1 font-mono group-focus-within:hidden">
+      <kbd aria-hidden="true" className="tk-kbd bg-bg! max-[699px]:hidden">
         /
       </kbd>
     </label>
   );
 }
 
-/** The picked filters, each a click from gone, and what is left of the board. */
-function FilterChips({ filter, onFilter, shown }: Filtering & { shown: number }) {
+function useFacetText(): (facet: Board.Facet, value: string) => string {
   const nameOf = useNameOf();
-  const chips = Board.FACETS.flatMap((facet) =>
-    filter[facet].map((value) => ({
-      facet,
-      value,
-      label: facet === 'user' ? nameOf(value) : value,
-    })),
-  );
-  if (!chips.length) return null;
+  return (facet, value) => {
+    if (facet === 'user') return nameOf(value);
+    if (facet === 'priority') return capital(value);
+
+    return value;
+  };
+}
+
+/** The picked filters, each a click from gone. */
+function FilterChips({ filter, onFilter }: Filtering) {
+  const textOf = useFacetText();
+  const picked = Board.FACETS.flatMap((facet) => filter[facet].map((value) => ({ facet, value })));
+  if (!picked.length && !filter.closed) return null;
+  const chip: string =
+    'bg-panel2 hover:text-ink inline-flex h-[26px] flex-none items-center gap-[7px] rounded-md pr-2 pl-2.5 text-[12.5px] font-medium whitespace-nowrap';
+
   return (
-    <div className="flex flex-wrap items-center gap-1.5 px-3.5 pb-3">
-      {chips.map(({ facet, value, label }) => (
-        <button
-          key={`${facet}:${value}`}
-          type="button"
-          className="chip animate-pop group"
-          aria-label={`Remove the ${FACET_LABEL[facet]} filter ${label}`}
-          title={label === value ? undefined : value}
-          onClick={() => onFilter((f) => Board.toggleFacet(f, facet, value))}
-        >
-          <span className="opacity-60">{FACET_LABEL[facet]}</span>
-          {label}
-          <Icon name="close" size={10} className="opacity-50 group-hover:opacity-100" />
-        </button>
-      ))}
+    <div className="flex h-[26px] w-0 min-w-0 flex-auto items-center gap-1.5">
+      <div className="-m-1 flex min-w-0 gap-1.5 overflow-x-auto p-1 [scrollbar-width:none]">
+        {picked.map(({ facet, value }) => (
+          <button
+            key={`${facet}:${value}`}
+            type="button"
+            className={chip}
+            aria-label={`Remove the ${FACET_LABEL[facet]} filter ${textOf(facet, value)}`}
+            title={value}
+            onClick={() => onFilter((f) => Board.toggleFacet(f, facet, value))}
+          >
+            {facet === 'user' && 'By '}
+            {textOf(facet, value)}
+            {facet === 'priority' && ' priority'}
+            <Icon name="close" size={9} className="text-muted" />
+          </button>
+        ))}
+        {filter.closed && (
+          <button
+            type="button"
+            className={chip}
+            aria-label="Hide closed tickets"
+            onClick={() => onFilter((f) => ({ ...f, closed: false }))}
+          >
+            With closed
+            <Icon name="close" size={9} className="text-muted" />
+          </button>
+        )}
+      </div>
       <button
         type="button"
-        className="label hover:text-ink ml-1 underline-offset-2 hover:underline"
-        onClick={() => onFilter(Board.clearFacets)}
+        className="text-muted hover:text-ink h-[26px] flex-none px-2 text-[12.5px]"
+        onClick={() => onFilter(() => Board.NO_FILTER)}
       >
-        clear all
+        Clear
       </button>
-      <span role="status" className="label ml-auto tabular-nums">
-        {shown} {shown === 1 ? 'ticket' : 'tickets'}
-      </span>
     </div>
   );
 }
 
-/** The column split as one thin bar; the columns themselves carry the numbers. */
-function Progress({ counts }: { counts: Record<Board.ColumnId, number> }) {
-  const said: string = Board.COLUMNS.map((c) => `${counts[c.id]} ${c.name.toLowerCase()}`).join(
-    ' · ',
-  );
-
-  return (
-    <div
-      role="img"
-      title={said}
-      aria-label={said}
-      className="bg-panel2 flex h-[5px] w-32 gap-0.5 overflow-hidden rounded-full max-2xl:hidden"
-    >
-      {Board.COLUMNS.map((c) => (
-        <span
-          key={c.id}
-          style={{ flex: counts[c.id], background: c.color }}
-          className="transition-[flex] duration-240"
-        />
-      ))}
-    </div>
-  );
+async function copyView(): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(window.location.href);
+    toast('Link copied.');
+  } catch {
+    toast('The browser did not let the link be copied. Copy the address instead.');
+  }
 }
 
-/** One Filter button, also on F: creator, tag, priority, risk, organization and closed tickets in a popover. */
-function FilterMenu({ tickets, filter, onFilter }: Filtering & { tickets: TicketSummary[] }) {
+/** Creator, tag, priority, risk, organization and closed tickets, in a popover that F opens too. */
+function FilterMenu({
+  tickets,
+  filter,
+  onFilter,
+  covered,
+}: Filtering & Covered & { tickets: TicketSummary[] }) {
   const [open, setOpen] = useState(false);
   const [close] = useState(() => () => setOpen(false));
   const box = useDismiss(open, close);
-  const closed: number = tickets.filter(Board.isClosed).length;
-  const n: number = Board.filterCount(filter) + Number(filter.closed);
-  useShortcut('f', () => setOpen(!open));
+  const isOn: boolean = Board.filterCount(filter) > 0 || filter.closed;
+  useShortcut('f', () => !covered && setOpen(!open));
 
   return (
-    <div ref={box} className="@4xl:relative">
+    <div ref={box}>
       <button
         type="button"
         aria-expanded={open}
         aria-haspopup="dialog"
+        aria-label="Filter"
         title="Filter (F)"
         onClick={() => setOpen(!open)}
-        className="btn"
+        className={cx('tk-icon size-[34px]', (open || isOn) && 'bg-panel2 text-ink')}
       >
-        <Icon name="filter" className={n ? 'text-ink' : 'text-muted'} />
-        Filter
-        {n > 0 && (
-          <span className="bg-ink text-bg text-micro grid h-4 min-w-4 place-items-center rounded-full px-1 font-mono">
-            {n}
-          </span>
-        )}
+        <Icon name="narrow" size={15} strokeWidth="1.5" />
       </button>
       {open && (
         <div
           role="dialog"
           aria-label="Filter the board"
-          className="bg-bg animate-pop absolute top-full left-0 z-30 mt-2 grid w-[400px] @max-4xl:left-3.5 @max-4xl:max-w-[calc(100%-1.75rem)] max-sm:top-36 max-sm:bottom-3.5 max-sm:mt-0 max-sm:content-start max-sm:overflow-y-auto gap-3.5 rounded-xl p-3.5 [box-shadow:var(--shadow-card),var(--shadow-lift-lg)] [view-transition-name:filter-menu]"
+          className="tk-pop animate-pop absolute top-full right-0 z-30 mt-2 flex max-h-[60dvh] w-[400px] max-w-[calc(100vw-32px)] flex-col gap-2 overflow-y-auto rounded-xl p-3 max-[699px]:right-auto max-[699px]:left-0"
         >
           {Board.FACETS.map((facet) => (
             <FacetGroup
               key={facet}
               facet={facet}
-              tickets={tickets}
+              tickets={tickets.filter((t) => filter.closed || !Board.isClosed(t))}
               filter={filter}
               onFilter={onFilter}
             />
           ))}
-          {closed > 0 && (
-            <label className="border-line text-muted hover:text-ink text-body flex cursor-pointer items-center gap-2 border-t pt-3">
-              <input
-                type="checkbox"
-                checked={filter.closed}
-                onChange={(e) => onFilter((f) => ({ ...f, closed: e.target.checked }))}
-                className="accent-ink"
-              />
-              Show {closed} closed ({closed === 1 ? 'it was' : 'they were'} cancelled, failed or
-              rolled back)
-            </label>
-          )}
+          <div className="border-line flex items-center gap-2 border-t pt-2">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={filter.closed}
+              onClick={() => onFilter((f) => ({ ...f, closed: !f.closed }))}
+              className="inline-flex items-center gap-[9px] font-medium"
+            >
+              <span
+                className={cx(
+                  'flex h-4 w-7 rounded-full p-0.5 transition-colors duration-160',
+                  filter.closed ? 'bg-ok justify-end' : 'bg-(--tk-faint)',
+                )}
+              >
+                <i className="size-3 rounded-full bg-white" />
+              </span>
+              Show closed
+            </button>
+            <button
+              type="button"
+              onClick={() => void copyView()}
+              className="tk-btn text-muted ml-auto h-7 px-2 text-[12.5px] font-normal"
+            >
+              Copy link to this view
+            </button>
+          </div>
         </div>
       )}
     </div>
@@ -331,23 +344,14 @@ const FACET_OPTIONS: Partial<Record<Board.Facet, readonly string[]>> = {
   risk: RISK_LEVELS,
 };
 
-const isPriority = (value: string): value is Priority => PRIORITIES.some((p) => p === value);
-
-function FacetValue({ facet, value }: { facet: Board.Facet; value: string }): ReactNode {
-  if (facet === 'tag') return <Tag name={value} />;
-  if (facet === 'priority' && isPriority(value)) return <PriorityTag prio={value} />;
-  if (facet === 'user') return <Who email={value} size={18} />;
-
-  return value;
-}
-
-/** One facet's values as chips; any number can be picked. */
+/** One facet's values; any number can be picked. */
 function FacetGroup({
   facet,
   tickets,
   filter,
   onFilter,
 }: Filtering & { facet: Board.Facet; tickets: TicketSummary[] }) {
+  const textOf = useFacetText();
   const counted: [string, number][] = Board.countBy(tickets, Board.FACET_VALUES[facet]);
   const counts: Map<string, number> = new Map(counted);
   const options: readonly string[] = FACET_OPTIONS[facet] ?? counted.map(([value]) => value);
@@ -355,22 +359,27 @@ function FacetGroup({
   const isPointless: boolean = facet === 'org' && options.length < 2 && !filter.org.length;
   if (!options.length || isPointless) return null;
   return (
-    <fieldset>
-      <legend className="label mb-1.5">{FACET_LABEL[facet]}</legend>
-      <div className="-m-1 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto p-1">
+    <div
+      role="group"
+      aria-label={FACET_LABEL[facet]}
+      className="grid grid-cols-[88px_minmax(0,1fr)] items-start"
+    >
+      <span className="text-muted leading-[26px] first-letter:uppercase">{FACET_LABEL[facet]}</span>
+      <span className="flex flex-wrap gap-0.5">
         {options.map((value) => (
           <button
             key={value}
             type="button"
-            className={cx('chip aria-pressed:[&_span]:text-inherit', facet === 'user' && 'pl-1')}
+            title={facet === 'user' ? value : undefined}
             aria-pressed={filter[facet].includes(value)}
             onClick={() => onFilter((f) => Board.toggleFacet(f, facet, value))}
+            className="bg-panel2 aria-pressed:bg-ink aria-pressed:text-bg inline-flex h-[26px] items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium transition-colors duration-160 hover:bg-(--tk-hover)"
           >
-            <FacetValue facet={facet} value={value} />
-            <span className="tabular-nums opacity-60">{counts.get(value) ?? 0}</span>
+            {textOf(facet, value)}
+            <span className="font-mono text-micro opacity-65">{counts.get(value) ?? 0}</span>
           </button>
         ))}
-      </div>
-    </fieldset>
+      </span>
+    </div>
   );
 }

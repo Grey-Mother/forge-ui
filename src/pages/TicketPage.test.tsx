@@ -471,6 +471,23 @@ it('lists what the runs of the ticket made, and shows one when clicked', async (
   expect(await dialog.findByText('limit')).toBeInTheDocument();
 });
 
+it('links only the web pages of the pull requests under review', async () => {
+  const user = userEvent.setup();
+  renderTicket({
+    station: 'review',
+    gate: { id: 'g1', kind: 'code_review', created: '2026-12-08T10:15:00.000Z' },
+    pull_requests: [
+      { repository: 'example/api', number: 7, url: 'https://github.com/example/api/pull/7' },
+      { repository: 'example/web', number: 9, url: 'ftp://example.com/9' },
+    ],
+  });
+
+  await user.click(await screen.findByRole('button', { name: 'Decide' }));
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByText('PR #9')).toBeInTheDocument();
+  expect(dialog.getAllByRole('link')).toEqual([dialog.getByRole('link', { name: 'PR #7' })]);
+});
+
 it('says so when an approved review could not be merged', async () => {
   const user = userEvent.setup();
   const gate = { id: 'g1', kind: 'code_review', created: '2026-12-08T10:15:00.000Z' } as const;

@@ -1,102 +1,178 @@
-import { useNameOf, useSeveralOrganizations } from '../api/queries';
-import type { TicketSummary } from '../api/types';
+import type { SyntheticEvent } from 'react';
+import { useCan, useNameOf, useSeveralOrganizations } from '../api/queries';
+import type { GateKind, Priority, TicketSummary } from '../api/types';
 import { isClosed, isWaiting } from '../lib/board';
-import { ago, cx } from '../lib/format';
-import { NeedsPerson } from './GateDialog';
+import { cx, dateTime, shortDay } from '../lib/format';
+import { RISK_MEANS, doingOf } from '../lib/pipeline';
+import { rem } from '../lib/scale';
+import { swarm } from '../lib/swarm';
 import { InlineMarkdown } from './Markdown';
-import { PrChip, PriorityTag, RiskBadge, StatusBadge, StatusIcon, Tag } from './ui';
+import { Avatar, Icon } from './ui';
 
-interface CardProps {
-  ticket: TicketSummary;
-  onDecide?: (ticket: TicketSummary) => void;
+const LEVEL: Record<Priority, number> = { critical: 4, high: 3, medium: 2, low: 1 };
+const LEVEL_COLOR: Record<Priority, string> = {
+  critical: 'var(--color-bad)',
+  high: 'var(--color-human)',
+  medium: 'var(--color-warn)',
+  low: 'var(--color-plan)',
+};
+
+function PriorityLevel({ prio }: { prio: Priority }) {
+  return (
+    <span
+      role="img"
+      aria-label={`${prio} priority`}
+      title={`${prio} priority`}
+      className="ml-0.5 inline-flex h-3 w-[18px] flex-none items-end gap-0.5"
+    >
+      {[1, 2, 3, 4].map((i) => (
+        <i
+          key={i}
+          className="w-[3px] rounded-[1px]"
+          style={{
+            height: rem(i * 3),
+            background: i <= LEVEL[prio] ? LEVEL_COLOR[prio] : 'var(--color-ink)',
+            opacity: i <= LEVEL[prio] ? 1 : 0.18,
+          }}
+        />
+      ))}
+    </span>
+  );
 }
 
-function CardTop({ ticket }: { ticket: TicketSummary }) {
-  const [tag, ...more] = ticket.tags;
+function CardTop({ ticket: { key, risk, priority } }: { ticket: TicketSummary }) {
   return (
-    <div className="@container flex items-center gap-2">
-      <span className="shrink-0 font-mono text-micro font-semibold whitespace-nowrap">
-        {ticket.key}
-      </span>
-      {tag && <Tag name={tag} />}
-      {more.length > 0 && (
-        <span className="label shrink-0" title={more.join(', ')}>
-          +{more.length}
+    <div className="flex h-4 items-center gap-2">
+      <span className="text-muted mr-auto font-mono text-[11.5px] font-medium">{key}</span>
+      {risk && (
+        <span
+          title={risk.reason ?? RISK_MEANS[risk.level]}
+          className="text-muted inline-flex flex-none items-center gap-1 font-mono text-[11.5px]"
+        >
+          <Icon name="shield" size={16} strokeWidth="1.5" className="text-(--tk-text)" />
+          {risk.level}
         </span>
       )}
-      <span className="ml-auto flex shrink-0 items-center gap-2">
-        <PriorityTag prio={ticket.priority} />
-        {ticket.risk && <RiskBadge risk={ticket.risk} />}
-      </span>
+      {priority && <PriorityLevel prio={priority} />}
     </div>
   );
 }
 
-/** What the ticket needs: its gate's decision, its status, or nothing but when it changed. */
-function CardCue({ ticket, onDecide }: CardProps) {
-  if (ticket.gate && onDecide)
-    return <NeedsPerson kind={ticket.gate.kind} onDecide={() => onDecide(ticket)} />;
-  // NOTE: where a ticket is shows in its column; only what needs attention gets a cue.
-  if (isWaiting(ticket) || isClosed(ticket)) return <StatusBadge status={ticket.status} />;
+const REVIEW: Record<GateKind, string> = {
+  plan_approval: 'Review plan',
+  code_review: 'Review code',
+  budget: 'Review budget',
+};
+
+const FOOT = 'mx-[-14px] mt-0.5 mb-[-13px] flex h-[43px] items-center gap-2 px-3.5 font-medium';
+
+/** What the ticket waits for. The card itself opens it, so for a person this is the same press. */
+function CardAsk({ ticket }: { ticket: TicketSummary }) {
+  const canDecide: boolean = useCan('gates:decide');
   return (
-    <time
-      dateTime={ticket.modified}
-      className="text-soft shrink-0 font-mono text-micro whitespace-nowrap"
+    <div
+      className={cx(
+        FOOT,
+        'border-line group/ask text-(--tk-ask) rounded-b-lg border-t bg-(--tk-ask-bg)',
+      )}
     >
-      {ago(ticket.modified)}
-    </time>
+      <Icon name="person" size={16} />
+      <span className="min-w-0 flex-1 truncate">
+        {canDecide && ticket.gate ? REVIEW[ticket.gate.kind] : doingOf(ticket)}
+      </span>
+      {canDecide && (
+        <Icon
+          name="right"
+          size={14}
+          className="transition-transform duration-160 group-hover/ask:translate-x-0.5"
+        />
+      )}
+    </div>
   );
 }
 
-function CardFoot({ ticket, onDecide }: CardProps) {
+/** The agent at work. Poke it and it calls its crew; where nothing may move, the card opens. */
+function CardWork({ ticket }: { ticket: TicketSummary }) {
+  const hold = (e: SyntheticEvent) => e.stopPropagation();
+  return (
+    <div className="border-line mt-0.5 flex min-h-[29px] items-center gap-[7px] border-t pt-2.5 text-[12.5px] whitespace-nowrap">
+      <span
+        data-swarm=""
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-1 overflow-hidden rounded-lg"
+      />
+      <button
+        type="button"
+        aria-label="Poke the agent"
+        tabIndex={-1}
+        onMouseDown={hold}
+        onClick={(e) => swarm(e.currentTarget) && e.stopPropagation()}
+        className="relative mx-0.5 size-3.5 flex-none rounded-full before:absolute before:-inset-2 before:content-['']"
+      >
+        <span className="tk-blob size-3.5" />
+      </button>
+      <span className="orbit-shimmer tk-shim">{doingOf(ticket)}</span>
+    </div>
+  );
+}
+
+function CardFoot({ ticket }: { ticket: TicketSummary }) {
+  if (ticket.status === 'in_progress') return <CardWork ticket={ticket} />;
+  if (isWaiting(ticket)) return <CardAsk ticket={ticket} />;
+  if (!isClosed(ticket)) return null;
+  return (
+    <div className="border-line text-muted mt-0.5 border-t pt-2.5 text-[12.5px] font-medium">
+      {doingOf(ticket)}
+    </div>
+  );
+}
+
+/** How much of a description shows before what the search found in it. */
+const BEFORE_MATCH: number = 24;
+
+/** A ticket's description, where it helps: before it starts, or when the search is in it. */
+function aboutOf({ key, title, description, status }: TicketSummary, q: string): string {
+  const needle: string = q.trim().toLowerCase();
+  const at: number = needle ? description.toLowerCase().indexOf(needle) : -1;
+  if (at >= 0 && !`${key} ${title}`.toLowerCase().includes(needle))
+    return at > BEFORE_MATCH ? `…${description.slice(at - BEFORE_MATCH)}` : description;
+
+  return status === 'ready' && description !== title ? description : '';
+}
+
+/** The card's content. The board wraps it in a sortable element that opens the ticket. */
+export function TicketCard({ ticket, q = '' }: { ticket: TicketSummary; q?: string }) {
   const nameOf = useNameOf();
+  const about: string = aboutOf(ticket, q);
   // NOTE: with one organization every card would say the same, so it shows only once forge has several.
   const several: boolean = useSeveralOrganizations();
   const organization: string | undefined = several ? ticket.organization : undefined;
   return (
-    <div className="border-line mt-2.5 flex items-center justify-between gap-2 border-t pt-2">
-      {/* NOTE: no avatar, which on a card reads as the person assigned to it. */}
-      <span
-        className="text-muted truncate text-caption"
-        title={[organization && `In ${organization}`, `Created by ${ticket.user_id}`]
-          .filter(Boolean)
-          .join('. ')}
-      >
-        {organization && <span className="font-mono">{organization} · </span>}
-        by {nameOf(ticket.user_id)}
-      </span>
-      <CardCue ticket={ticket} onDecide={onDecide} />
-    </div>
-  );
-}
-
-/**
- * The card's content. The board wraps it in a sortable element that opens the ticket; with
- * `onDecide`, its "needs a person" opens the gate's decision.
- */
-export function TicketCard({ ticket, onDecide }: CardProps) {
-  return (
     <>
       <CardTop ticket={ticket} />
-      <h3 className="mt-2 flex items-start gap-2 text-subtitle leading-snug font-semibold [overflow-wrap:anywhere]">
-        <span className="mt-[3px] flex">
-          <StatusIcon status={ticket.status} />
-        </span>
-        <span className={cx(ticket.status === 'done' && 'text-muted')}>{ticket.title}</span>
+      <h3
+        title={ticket.title}
+        className="line-clamp-2 text-subtitle leading-[1.35] font-medium [overflow-wrap:anywhere]"
+      >
+        {ticket.title}
       </h3>
-      {ticket.description !== ticket.title && (
-        <p className="text-muted mt-0.5 line-clamp-2 pl-[22px] text-body leading-normal [overflow-wrap:anywhere]">
-          <InlineMarkdown>{ticket.description}</InlineMarkdown>
+      {about && (
+        <p className="text-muted line-clamp-2 flex-none text-[12.5px] leading-[16.5px] [overflow-wrap:anywhere] [&_code]:border-0 [&_code]:bg-transparent [&_code]:p-0">
+          <InlineMarkdown>{about}</InlineMarkdown>
         </p>
       )}
-      {!!ticket.pull_requests?.length && (
-        <div className="mt-2 flex flex-wrap gap-1.5 pl-[22px]">
-          {ticket.pull_requests.slice(0, 3).map((pr) => (
-            <PrChip key={pr.url} pr={pr} />
-          ))}
-        </div>
-      )}
-      <CardFoot ticket={ticket} onDecide={onDecide} />
+      <span
+        title={`${organization ? `In ${organization}. ` : ''}Created by ${ticket.user_id} on ${dateTime(ticket.created)}`}
+        className="text-muted mt-auto flex h-[18px] min-w-0 items-center gap-[7px] text-[12.5px] whitespace-nowrap"
+      >
+        <Avatar name={ticket.user_id} label={nameOf(ticket.user_id)} size={18} initials />
+        <span className="sr-only">by {nameOf(ticket.user_id)},</span>
+        <time dateTime={ticket.created}>{shortDay(ticket.created)}</time>
+        {organization && (
+          <span className="ml-auto truncate font-mono text-[11.5px]">{organization}</span>
+        )}
+      </span>
+      <CardFoot ticket={ticket} />
     </>
   );
 }

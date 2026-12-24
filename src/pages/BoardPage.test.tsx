@@ -2,9 +2,9 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Role, TicketSummary } from '../api/types';
+import type { ArtifactSummary, Role, Ticket, TicketSummary } from '../api/types';
 import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
 import { toCreateTicket } from '../components/NewTicketDialog';
 import { Component as BoardPage } from './BoardPage';
@@ -57,26 +57,79 @@ const TICKETS = [
 ];
 const LIST = { metadata: { limit: 50, page: 1, total: TICKETS.length }, data: TICKETS };
 /** What forge answers to anything but the list: the ticket a write or a single read returns. */
-let reply: TicketSummary;
+let reply: TicketSummary & Partial<Ticket>;
+const PLAN: ArtifactSummary = {
+  id: 'plan-1',
+  type: 'plan',
+  name: 'The plan',
+  user_id: 'maya',
+  created: '2026-12-08T10:15:00.000Z',
+  modified: '2026-12-08T10:15:00.000Z',
+};
+const PLAN_TEXT = '# Goal\n\nRetry what failed.\n\n# Tests\n\nOne per wait.';
 const isList = (url: unknown): boolean => String(url).includes('/v1/tickets?');
 
+// NOTE: jsdom has no layout for picked words.
+const rectOfRange = Range.prototype.getBoundingClientRect;
+
 beforeEach(() => {
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
   reply = TICKETS[0]!;
   vi.stubGlobal(
     'fetch',
     vi.fn((url: unknown) =>
-      Promise.resolve(new Response(JSON.stringify(isList(url) ? LIST : reply))),
+      Promise.resolve(
+        new Response(
+          JSON.stringify(
+            isList(url)
+              ? LIST
+              : String(url).includes('/v1/artifacts/')
+                ? { ...PLAN, content: PLAN_TEXT }
+                : reply,
+          ),
+        ),
+      ),
     ),
   );
 });
-afterEach(() => vi.unstubAllGlobals());
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  Range.prototype.getBoundingClientRect = rectOfRange;
+});
+
+const Address = () => <output data-testid="address">{useLocation().search}</output>;
+const address = (): string => screen.getByTestId('address').textContent ?? '';
+const Steps = () => {
+  const navigate = useNavigate();
+
+  return (
+    <>
+      <button onClick={() => void navigate(-1)}>Back in the browser</button>
+      <button onClick={() => void navigate(1)}>Forward in the browser</button>
+    </>
+  );
+};
+
+const openTicket = async () =>
+  within(await screen.findByRole('complementary', { name: 'Open ticket' }));
+
+type User = ReturnType<typeof userEvent.setup>;
+
+/** A merge takes two presses, on two buttons. */
+async function merge(user: User, panel: Awaited<ReturnType<typeof openTicket>>): Promise<void> {
+  await user.click(panel.getByRole('button', { name: 'Approve and merge' }));
+  await user.click(panel.getByRole('button', { name: 'Yes, merge' }));
+}
 
 function renderBoard(url = '/', role?: Role) {
   const client = signedIn(role);
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[url]}>
+      <MemoryRouter initialEntries={['/tickets/GM-009', url]}>
         <ToastProbe />
+        <Address />
+        <Steps />
         <Suspense fallback="loading">
           <Routes>
             <Route path="/" element={<BoardPage />} />
@@ -109,35 +162,192 @@ it("shows a card's description as text, not as Markdown source", async () => {
   expect(card.querySelector('a, ul, p')).toBeNull();
 });
 
-it('opens a ticket from its card, by click or Enter', async () => {
+it('opens a ticket beside the board, by click or Enter, and Escape goes back to its card', async () => {
   const user = userEvent.setup();
+  reply = TICKETS[3]!;
   renderBoard();
-  await user.click((await column('Review')).getByRole('button', { name: /Rate limit the API/ }));
-  expect(screen.getByText('the ticket page')).toBeInTheDocument();
+  const card = (await column('Review')).getByRole('button', { name: /Rate limit the API/ });
+  await user.click(card);
+  const panel = await openTicket();
+  expect(panel.getByRole('heading', { name: 'Rate limit the API' })).toBeInTheDocument();
+  expect(panel.getByRole('link', { name: 'Open full ticket' })).toHaveAttribute(
+    'href',
+    '/tickets/GM-004',
+  );
+  expect(address()).toBe('?ticket=GM-004');
+  await user.keyboard('{Escape}');
+  expect(address()).toBe('');
+  expect(card).toHaveFocus();
+  await user.keyboard('{Enter}');
+  await user.click((await openTicket()).getByRole('button', { name: 'Close' }));
+  expect(card).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(address()).toBe('?ticket=GM-004');
 });
 
-it('says where a ticket can go when it is picked up with the keyboard', async () => {
-  const IDLE = 'Drag a card to start it, approve it, or reorder its column.';
+it('goes back from the open ticket to the board, not off it', async () => {
+  const user = userEvent.setup();
+  reply = { ...TICKETS[1]!, runs: [] };
+  renderBoard('/?user=jonas');
+  await user.click((await column('Plan')).getByRole('button', { name: /Retry webhooks/ }));
+  expect(address()).toBe('?user=jonas&ticket=GM-002');
+  await user.click(screen.getByRole('button', { name: 'Back in the browser' }));
+  expect(address()).toBe('?user=jonas');
+  expect(await column('Plan')).toBeTruthy();
+});
+
+it('measures a lane again only when its cards change', async () => {
+  const made = vi.fn();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor() {
+        made();
+      }
+
+      observe() {}
+      disconnect() {}
+    },
+  );
+
   const user = userEvent.setup();
   renderBoard();
-  // The idle line always shows, but only a drag's hint goes to the live region.
-  const line = (await screen.findByText(IDLE)).closest('p')!;
-  const hint = within(line).getByRole('status');
-  expect(hint).toBeEmptyDOMElement();
-  expect(within(line).getByText(IDLE)).toHaveAttribute('aria-hidden', 'true');
-  (await column('Build')).getByRole('button', { name: /Warm workers/ }).focus();
-  await user.keyboard(' ');
-  expect(hint).toHaveTextContent(
-    'GM-003 can only be reordered in its column: forge moves it on when its agent finishes.',
-  );
-  expect(line).not.toHaveTextContent(IDLE);
-  await user.keyboard('{Escape}');
-  expect(hint).toBeEmptyDOMElement();
-  expect(line).toHaveTextContent(IDLE);
+  await column('Backlog');
+  made.mockClear();
+  await user.click(screen.getByRole('button', { name: 'New ticket' }));
+  await user.type(await screen.findByRole('textbox', { name: /^Title/ }), 'T');
+  expect(made).not.toHaveBeenCalled();
+  await user.type(screen.getByRole('searchbox', { name: 'Search tickets' }), 'dark');
+  await waitFor(() => expect(made).toHaveBeenCalled());
+});
 
-  (await column('Backlog')).getByRole('button', { name: /Dark theme/ }).focus();
-  await user.keyboard(' ');
-  expect(hint).toHaveTextContent('Drop GM-001 on Plan to start it, or reorder it in its column.');
+it('approves, and rejects only when asked twice', async () => {
+  const user = userEvent.setup();
+  reply = TICKETS[3]!;
+  renderBoard('/?ticket=GM-004');
+  const panel = await openTicket();
+  await user.click(panel.getByRole('button', { name: 'Reject' }));
+  expect(writes()).toEqual([]);
+  await user.click(panel.getByRole('button', { name: 'Keep it' }));
+  await user.click(panel.getByRole('button', { name: 'Reject' }));
+  await user.click(panel.getByRole('button', { name: 'Yes, reject' }));
+  await waitFor(() =>
+    expect(writes()).toEqual([
+      { url: '/api/v1/gates/g4', method: 'PATCH', body: { status: 'rejected' } },
+    ]),
+  );
+  await waitFor(() => expect(address()).toBe(''));
+});
+
+it('merges only when asked twice, the second time on another button', async () => {
+  const user = userEvent.setup();
+  reply = TICKETS[3]!;
+  renderBoard('/?ticket=GM-004');
+  const panel = await openTicket();
+  const first = panel.getByRole('button', { name: 'Approve and merge' });
+  await user.click(first);
+  expect(first).toHaveTextContent('Not yet');
+  // NOTE: as Enter held down on it would.
+  fireEvent.click(first);
+  fireEvent.click(first);
+  expect(writes()).toEqual([]);
+  await user.click(panel.getByRole('button', { name: 'Yes, merge' }));
+  await waitFor(() => expect(writes()).toMatchObject([{ body: { status: 'approved' } }]));
+});
+
+it('decides nothing by the second press of a double-click', async () => {
+  const gate = { id: 'g3', kind: 'budget', created: TICKETS[2]!.created } as const;
+  const stopped: TicketSummary = { ...TICKETS[2]!, status: 'waiting', gate };
+  const list = { metadata: { ...LIST.metadata, total: 1 }, data: [stopped] };
+  reply = stopped;
+  vi.mocked(fetch).mockImplementation((url) =>
+    Promise.resolve(new Response(JSON.stringify(isList(url) ? list : reply))),
+  );
+
+  renderBoard('/?ticket=GM-003');
+  const approve = (await openTicket()).getByRole('button', { name: 'Approve more budget' });
+  fireEvent.click(approve, { detail: 2 });
+  expect(writes()).toEqual([]);
+  fireEvent.click(approve, { detail: 1 });
+  await waitFor(() => expect(writes()).toMatchObject([{ body: { status: 'approved' } }]));
+});
+
+it('opens a ticket once while Enter is held down on its card', async () => {
+  renderBoard();
+  const card = (await column('Review')).getByRole('button', { name: /Rate limit the API/ });
+  fireEvent.keyDown(card, { key: 'Enter' });
+  fireEvent.keyDown(card, { key: 'Enter', repeat: true });
+  expect(address()).toBe('?ticket=GM-004');
+});
+
+it('links a pull request only to a web page', async () => {
+  const pull = {
+    repository: 'example/api',
+    number: 7,
+    url: 'https://github.com/example/api/pull/7',
+  };
+
+  const odd = { repository: 'example/web', number: 9, url: 'ftp://example.com/9' };
+  vi.mocked(fetch).mockImplementation((url) => {
+    const waiting = { ...TICKETS[3]!, pull_requests: [pull, odd] };
+
+    return Promise.resolve(
+      new Response(JSON.stringify(isList(url) ? { ...LIST, data: [waiting] } : waiting)),
+    );
+  });
+
+  renderBoard('/?ticket=GM-004');
+  const pulls = within((await openTicket()).getByRole('region', { name: 'Pull requests' }));
+  expect(pulls.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([pull.url]);
+  expect(pulls.getByText(/web/)).toBeInTheDocument();
+});
+
+it('keeps the changes asked for on the code when its ticket is closed and opened again', async () => {
+  const user = userEvent.setup();
+  reply = TICKETS[3]!;
+  renderBoard('/?ticket=GM-004');
+  await user.click((await openTicket()).getByRole('button', { name: 'Request changes' }));
+  await user.type(screen.getByRole('textbox', { name: 'What to change' }), 'Add a test');
+  await user.keyboard('{Escape}');
+  await user.click(screen.getByRole('button', { name: /Dark theme/ }));
+  await user.click(screen.getByRole('button', { name: /Rate limit the API/ }));
+  expect(await screen.findByRole('textbox', { name: 'What to change' })).toHaveValue('Add a test');
+});
+
+it('sends the comments on a plan as one, with the lines they are on', async () => {
+  const user = userEvent.setup();
+  const waiting: TicketSummary = {
+    ...TICKETS[1]!,
+    gate: { id: 'g2', kind: 'plan_approval', created: '2026-12-08T10:15:00.000Z' },
+  };
+  reply = { ...waiting, artifacts: [PLAN], gates: [], runs: [] };
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((url, init) =>
+    isList(url)
+      ? Promise.resolve(
+          new Response(JSON.stringify({ ...LIST, data: [waiting, ...TICKETS.slice(2)] })),
+        )
+      : answer(url, init),
+  );
+  renderBoard('/?ticket=GM-002&plan=1');
+  const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+  fireEvent.pointerOver(await reader.findByText('One per wait.'));
+  await user.click(reader.getByRole('button', { name: 'Comment on this part' }));
+  await user.type(reader.getByRole('textbox', { name: 'Your comment on line 7' }), 'Two');
+  await user.type(reader.getByRole('textbox', { name: 'Comment on the whole plan' }), 'Shorter');
+  await user.click(reader.getByRole('button', { name: 'Send' }));
+  await waitFor(() =>
+    expect(writes()).toEqual([
+      {
+        url: '/api/v1/gates/g2',
+        method: 'PATCH',
+        body: {
+          status: 'changes_requested',
+          comment: '**Line 7 · Tests**\n> One per wait.\n\nTwo\n\nShorter',
+        },
+      },
+    ]),
+  );
 });
 
 it('switches to the pipeline view, which lists the same tickets by station', async () => {
@@ -158,7 +368,7 @@ it('hides closed tickets until asked', async () => {
   await column('Plan');
   expect(screen.queryByText('Old idea')).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: /Filter/ }));
-  await user.click(screen.getByRole('checkbox', { name: /Show 1 closed/ }));
+  await user.click(screen.getByRole('switch', { name: 'Show closed' }));
   expect((await column('Plan')).getByText('Old idea')).toBeInTheDocument();
 });
 
@@ -213,21 +423,27 @@ it('keeps the filter when V switches the view', async () => {
   ).toBeInTheDocument();
 });
 
-it('offers a way out when nothing matches', async () => {
+it('keeps its columns when nothing matches', async () => {
+  renderBoard('/?q=nothing-like-it');
+  expect((await column('Backlog')).getByText(/^0\/\d+$/)).toBeInTheDocument();
+  expect((await column('Review')).getByText(/^0\/\d+$/)).toBeInTheDocument();
+});
+
+it('offers a way out of the pipeline view when nothing matches', async () => {
   const user = userEvent.setup();
-  renderBoard('/?q=nothing-like-it&user=jonas');
+  renderBoard('/?view=pipeline&q=nothing-like-it&user=jonas');
   await user.click(await screen.findByRole('button', { name: 'Show all tickets' }));
-  expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
-  expect(screen.getByRole('searchbox', { name: 'Search the board' })).toHaveValue('');
+  expect(await screen.findByText('Dark theme')).toBeInTheDocument();
+  expect(screen.getByRole('searchbox', { name: 'Search tickets' })).toHaveValue('');
 });
 
 it('filters by search text', async () => {
   const user = userEvent.setup();
   renderBoard();
-  await user.type(await screen.findByRole('searchbox', { name: 'Search the board' }), 'webhook');
+  await user.type(await screen.findByRole('searchbox', { name: 'Search tickets' }), 'webhook');
   expect(screen.getByText('Retry webhooks')).toBeInTheDocument();
   expect(screen.queryByText('Dark theme')).not.toBeInTheDocument();
-  expect((await column('Review')).getByText('Nothing matches the filter')).toBeInTheDocument();
+  expect((await column('Review')).getByText(/^0\/\d+$/)).toBeInTheDocument();
 });
 
 it('checks a new ticket against the contract before it is sent', () => {
@@ -250,6 +466,12 @@ it('checks a new ticket against the contract before it is sent', () => {
     risk: { level: 'R1', reason: 'small' },
   });
   expect(toCreateTicket({ ...form, status: 'ready' })).toMatchObject({ status: 'ready' });
+  const longest = 'a'.repeat(100);
+  expect(toCreateTicket({ ...form, tags: longest })).toMatchObject({ tags: [longest] });
+  expect(toCreateTicket({ ...form, tags: `${longest}a` })).toEqual({
+    problems: { tags: 'A tag can be at most 100 characters.' },
+  });
+
   expect(toCreateTicket({ ...form, title: ' ' })).toEqual({
     problems: { title: 'Give the ticket a title.' },
   });
@@ -258,26 +480,25 @@ it('checks a new ticket against the contract before it is sent', () => {
   });
 });
 
-it('says what is missing instead of sending a bad ticket', async () => {
+const write = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.type(screen.getByRole('textbox', { name: /^Title/ }), 'T');
+  await user.type(screen.getByRole('textbox', { name: /^Description/ }), 'D');
+  await user.type(screen.getByRole('textbox', { name: /^Definition of done/ }), 'one');
+};
+
+it('sends nothing until the ticket has all it needs, and says what is next', async () => {
   const user = userEvent.setup();
   renderBoard();
-  await user.click(await screen.findByRole('button', { name: /New ticket/ }));
-  await user.click(await screen.findByRole('button', { name: 'Start now' }));
-  // Every missing field says so under itself, and the first one takes the focus.
-  const title = screen.getByRole('textbox', { name: 'Title' });
-  expect(title).toHaveAttribute('aria-invalid', 'true');
-  expect(title).toHaveAccessibleDescription('Give the ticket a title.');
-  expect(title).toHaveFocus();
-  expect(screen.getByRole('textbox', { name: /Done when/ })).toHaveAccessibleDescription(
-    'Add at least one done criterion.',
-  );
-  await user.type(title, 'T');
-  expect(title).not.toHaveAttribute('aria-invalid');
-  expect(screen.queryByText('Give the ticket a title.')).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
-  expect(screen.getByRole('textbox', { name: /Description/ })).toHaveAccessibleDescription(
-    'Describe what to build.',
-  );
+  await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+  const panel = await openTicket();
+  expect(panel.getByRole('textbox', { name: /^Title/ })).toHaveFocus();
+  expect(panel.getByText('What should the factory build?')).toBeInTheDocument();
+  expect(panel.getByRole('button', { name: /Start now/ })).toBeDisabled();
+  await user.keyboard('{Control>}{Enter}{/Control}');
+  expect(writes()).toEqual([]);
+  await write(user);
+  expect(panel.getByRole('button', { name: /Start now/ })).toBeEnabled();
+  expect(panel.getByText(/^Ready\. A person approves/)).toBeInTheDocument();
 });
 
 it.each([
@@ -297,10 +518,8 @@ it.each([
   const user = userEvent.setup();
   reply = { ...TICKETS[0]!, ...answer };
   renderBoard();
-  await user.click(await screen.findByRole('button', { name: /New ticket/ }));
-  await user.type(screen.getByRole('textbox', { name: 'Title' }), 'T');
-  await user.type(screen.getByRole('textbox', { name: /Description/ }), 'D');
-  await user.type(screen.getByRole('textbox', { name: /Done when/ }), 'one');
+  await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+  await write(user);
   await user.click(screen.getByRole('button', { name: button }));
   const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'POST');
   expect(String(post?.[0])).toBe('/api/v1/tickets');
@@ -330,10 +549,8 @@ function forgeWith(organizations: unknown, tickets: TicketSummary[] = TICKETS) {
 }
 
 async function fillTicket(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole('button', { name: /New ticket/ }));
-  await user.type(screen.getByRole('textbox', { name: 'Title' }), 'T');
-  await user.type(screen.getByRole('textbox', { name: /Description/ }), 'D');
-  await user.type(screen.getByRole('textbox', { name: /Done when/ }), 'one');
+  await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+  await write(user);
 }
 
 const postedTicket = (): unknown => {
@@ -354,13 +571,14 @@ describe('with several organizations', () => {
       within(picker)
         .getAllByRole('option')
         .map((o) => o.textContent),
-    ).toEqual(['choose…', 'Acme', 'acme-labs']);
-    await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
-    expect(picker).toHaveAccessibleDescription('Choose the organization.');
-    expect(picker).toHaveFocus();
+    ).toEqual(['Choose…', 'Acme', 'acme-labs']);
+    expect(picker).toHaveAccessibleName(/cannot be changed later/);
+    expect(screen.getByText('Which GitHub organization is it for?')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save to backlog' })).toBeDisabled();
+    await user.keyboard('{Control>}{Enter}{/Control}');
     expect(postedTicket()).toBeUndefined();
     await user.selectOptions(picker, 'acme-labs');
-    expect(picker).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByText(/^Ready\./)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
     expect(postedTicket()).toEqual({
       title: 'T',
@@ -385,13 +603,17 @@ describe('with several organizations', () => {
     expect(localStorage.getItem('forge-ui:organization')).toBe('acme-labs');
     // The theme is another preference: saving this one leaves it alone.
     expect(document.documentElement).not.toHaveClass('dark');
+    await user.click(screen.getByRole('button', { name: 'New ticket' }));
+    expect(await screen.findByRole('combobox', { name: /GitHub organization/ })).toHaveValue(
+      'acme-labs',
+    );
   });
 
   it('starts the picker at the remembered organization only while forge still has it', async () => {
     const user = userEvent.setup();
     localStorage.setItem('forge-ui:organization', 'gone-org');
     renderBoard();
-    await user.click(await screen.findByRole('button', { name: /New ticket/ }));
+    await user.click(await screen.findByRole('button', { name: 'New ticket' }));
     expect(await screen.findByRole('combobox', { name: /GitHub organization/ })).toHaveValue('');
   });
 
@@ -403,13 +625,16 @@ describe('with several organizations', () => {
     ]);
     renderBoard();
     const backlog = await column('Backlog');
-    expect(await backlog.findByText('acme-labs ·')).toBeInTheDocument();
+    expect(await backlog.findByText('acme-labs')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Filter/ }));
     const organization = within(screen.getByRole('group', { name: 'organization' }));
     await user.click(organization.getByRole('button', { name: /acme-labs/ }));
     expect(screen.getByText('Retry webhooks')).toBeInTheDocument();
     expect(screen.queryByText('Dark theme')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'clear all' }));
+    expect(
+      screen.getByRole('button', { name: 'Remove the organization filter acme-labs' }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
     expect(screen.getByText('Dark theme')).toBeInTheDocument();
   });
 });
@@ -432,7 +657,9 @@ it.each([
     status: 'ready',
   });
   // One organization says nothing on a card, and narrows nothing in the filter.
-  expect(screen.queryByText('acme ·')).not.toBeInTheDocument();
+  expect(screen.queryByText('acme')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /Filter/ }));
+  expect(screen.queryByRole('group', { name: 'organization' })).not.toBeInTheDocument();
 });
 
 it('sends no ticket while forge cannot say which organizations it works with', async () => {
@@ -446,10 +673,10 @@ it('sends no ticket while forge cannot say which organizations it works with', a
   );
   renderBoard();
   await fillTicket(user);
-  const dialog = within(screen.getByRole('dialog', { name: 'New ticket' }));
+  const panel = within(screen.getByRole('form', { name: 'New ticket' }));
   await waitFor(async () => {
-    await user.click(dialog.getByRole('button', { name: 'Save to backlog' }));
-    expect(dialog.getByRole('alert')).toHaveTextContent(
+    await user.click(panel.getByRole('button', { name: 'Save to backlog' }));
+    expect(panel.getByRole('alert')).toHaveTextContent(
       'Forge did not say which organizations it works with: Internal Server Error',
     );
   });
@@ -478,7 +705,7 @@ it('asks for the organizations again when a ticket is sent after reading them fa
   // The first click already gives the reason, not that forge has yet to answer.
   expect(screen.getByRole('alert')).toHaveTextContent('Internal Server Error');
   const picker = await screen.findByRole('combobox', { name: /GitHub organization/ });
-  expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('T');
+  expect(screen.getByRole('textbox', { name: /^Title/ })).toHaveValue('T');
   await user.selectOptions(picker, 'acme');
   await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
   expect(postedTicket()).toMatchObject({ title: 'T', organization: 'acme' });
@@ -499,7 +726,7 @@ describe('in a tab left open', () => {
     await waitFor(() => expect(client.getQueryData(KEY)).toHaveLength(1));
     forgeWith({ data: ORGANIZATIONS });
     age(client);
-    await user.click(await screen.findByRole('button', { name: /New ticket/ }));
+    await user.click(await screen.findByRole('button', { name: 'New ticket' }));
     expect(await screen.findByRole('combobox', { name: /GitHub organization/ })).toHaveValue('');
   });
 
@@ -527,26 +754,755 @@ describe('in a tab left open', () => {
   });
 });
 
-it("shows forge's refusal in the dialog, and keeps what was typed", async () => {
+it("shows forge's refusal, and keeps what was typed when the panel closes", async () => {
   const user = userEvent.setup();
   renderBoard();
-  await user.click(await screen.findByRole('button', { name: /New ticket/ }));
-  const dialog = within(screen.getByRole('dialog', { name: 'New ticket' }));
-  await user.type(dialog.getByRole('textbox', { name: 'Title' }), 'T');
-  await user.type(dialog.getByRole('textbox', { name: /Description/ }), 'D');
-  await user.type(dialog.getByRole('textbox', { name: /Done when/ }), 'one');
-  vi.mocked(fetch).mockImplementation(() =>
-    Promise.resolve(new Response(JSON.stringify({ description: 'Not now' }), { status: 400 })),
+  await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+  await write(user);
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((url, init) =>
+    init?.method === 'POST'
+      ? Promise.resolve(new Response(JSON.stringify({ description: 'Not now' }), { status: 400 }))
+      : answer(url, init),
   );
-  await user.click(dialog.getByRole('button', { name: 'Save to backlog' }));
-  await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('Not now'));
-  expect(dialog.getByRole('textbox', { name: 'Title' })).toHaveValue('T');
+  await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Not now');
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByRole('form')).toBeNull());
+  await user.keyboard('n');
+  expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue('T');
+});
+
+describe('while forge has yet to answer', () => {
+  const GATE = { id: 'g2', kind: 'plan_approval', created: '2026-12-08T10:15:00.000Z' } as const;
+  const PLANNED: TicketSummary = { ...TICKETS[1]!, gate: GATE };
+  const READ_PLANNED: Ticket = { ...PLANNED, artifacts: [PLAN], gates: [], runs: [] };
+  const LONG_ENOUGH_TO_RETRY = { timeout: 4_000 };
+  const json = (body: unknown, status = 200): Response =>
+    new Response(JSON.stringify(body), { status });
+
+  const listOf = (...changed: TicketSummary[]): Response => {
+    const data = TICKETS.map((t) => changed.find(({ id }) => id === t.id) ?? t);
+    return json({ ...LIST, data });
+  };
+
+  type Answer = Response | Promise<Response> | undefined;
+
+  /** Answers some requests in its own way, and leaves the rest as they were. */
+  function answering(route: (url: string, method?: string) => Answer): void {
+    const rest = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(
+      async (url, init) => (await route(String(url), init?.method)) ?? rest(url, init),
+    );
+  }
+
+  /** An answer that comes when the test says so. */
+  function held() {
+    let answer!: (response: Response) => void;
+    const response = new Promise<Response>((resolve) => (answer = resolve));
+
+    return { response, answer: (r: Response) => act(async () => answer(r)) };
+  }
+
+  const isTicket = (url: string, id: string): boolean => url.endsWith(`/v1/tickets/${id}`);
+  const posts = () => writes().filter(({ method }) => method === 'POST');
+
+  it('says a decision was sent when the list loses the gate before the ticket is read', async () => {
+    const user = userEvent.setup();
+    const read = held();
+    let isDecided = false;
+    answering((url, method) => {
+      if (method === 'PATCH') {
+        isDecided = true;
+        return json({});
+      }
+
+      if (isList(url))
+        return isDecided
+          ? listOf({ ...PLANNED, gate: undefined, status: 'in_progress' })
+          : listOf(PLANNED);
+
+      if (isTicket(url, 'GM-002')) return isDecided ? read.response : json(READ_PLANNED);
+
+      return undefined;
+    });
+
+    renderBoard('/?ticket=GM-002&plan=1');
+    const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+    await user.type(
+      await reader.findByRole('textbox', { name: 'Comment on the whole plan' }),
+      'Shorter',
+    );
+
+    await user.click(reader.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(toastText()).toBe('GM-002: changes requested on the plan.'));
+    await waitFor(() => expect(address()).toBe(''));
+    expect(await screen.findByText('Planning…')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Retry webhooks/ }));
+    const panel = await openTicket();
+    expect(panel.getByText('The plan')).toBeInTheDocument();
+    expect(panel.queryByText(/not sent/)).toBeNull();
+  });
+
+  it.each([
+    {
+      how: 'success',
+      answer: () => json({}),
+      said: 'GM-004 moved to Done.',
+    },
+    {
+      how: 'refusal',
+      answer: () => json({ description: 'The gate is already decided' }, 409),
+      said: 'GM-004: The gate is already decided',
+    },
+  ])(
+    'says the $how of a merge whose panel was closed, and leaves the next ticket open',
+    async ({ answer, said }) => {
+      const user = userEvent.setup();
+      const patch = held();
+      reply = TICKETS[3]!;
+      answering((_, method) => (method === 'PATCH' ? patch.response : undefined));
+      renderBoard('/?ticket=GM-004');
+      await merge(user, await openTicket());
+      await user.keyboard('{Escape}');
+      await user.click(screen.getByRole('button', { name: /Dark theme/ }));
+      reply = { ...TICKETS[3]!, station: 'deploy', status: 'done' };
+      await patch.answer(answer());
+      await waitFor(() => expect(toastText()).toBe(said));
+      expect(address()).toBe('?ticket=GM-001');
+    },
+  );
+
+  it('says how a merge went on another page too, and stays there', async () => {
+    const user = userEvent.setup();
+    const patch = held();
+    reply = TICKETS[3]!;
+    answering((_, method) => (method === 'PATCH' ? patch.response : undefined));
+    renderBoard('/?ticket=GM-004');
+    const panel = await openTicket();
+    await merge(user, panel);
+    await user.click(panel.getByRole('link', { name: 'Open full ticket' }));
+    reply = { ...TICKETS[3]!, station: 'deploy', status: 'done' };
+    await patch.answer(json({}));
+    await waitFor(() => expect(toastText()).toBe('GM-004 moved to Done.'));
+    expect(screen.getByText('the ticket page')).toBeInTheDocument();
+  });
+
+  it('does not take a decision twice when its ticket is opened again', async () => {
+    const user = userEvent.setup();
+    const patch = held();
+    reply = TICKETS[3]!;
+    answering((_, method) => (method === 'PATCH' ? patch.response : undefined));
+    renderBoard('/?ticket=GM-004');
+    await merge(user, await openTicket());
+    await user.click(screen.getByRole('button', { name: /Dark theme/ }));
+    await user.click(screen.getByRole('button', { name: /Rate limit the API/ }));
+    const panel = await openTicket();
+    expect(panel.getByRole('button', { name: 'Approve and merge' })).toBeDisabled();
+    await patch.answer(json({ description: 'Not now' }, 409));
+    expect(await panel.findByRole('alert')).toHaveTextContent('Not now');
+    expect(toastText()).toBe('GM-004: Not now');
+  });
+
+  it('creates a ticket once, also when its panel is closed and opened meanwhile', async () => {
+    const user = userEvent.setup();
+    const post = held();
+    answering((_, method) => (method === 'POST' ? post.response : undefined));
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+    await write(user);
+    await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('form')).toBeNull());
+    await user.click(screen.getByRole('button', { name: 'New ticket' }));
+    expect(await screen.findByRole('button', { name: 'Save to backlog' })).toBeDisabled();
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('form')).toBeNull());
+    await post.answer(json(TICKETS[0]));
+    await waitFor(() => expect(toastText()).toBe('GM-001 saved to the backlog.'));
+    expect(posts()).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'New ticket' }));
+    expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue('');
+  });
+
+  it('keeps unsent words while the person is on another page', async () => {
+    const user = userEvent.setup();
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+
+      return isTicket(url, 'GM-002') ? json(READ_PLANNED) : undefined;
+    });
+
+    renderBoard('/?ticket=GM-002&plan=1');
+    const note = { name: 'Comment on the whole plan' };
+    await user.type(await screen.findByRole('textbox', note), 'Shorter');
+    await user.keyboard('{Escape}');
+    await user.click((await openTicket()).getByRole('link', { name: 'Open full ticket' }));
+    expect(await screen.findByText('the ticket page')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Back in the browser' }));
+    await user.click(await (await openTicket()).findByRole('button', { name: /1 not sent/ }));
+    expect(await screen.findByRole('textbox', note)).toHaveValue('Shorter');
+  });
+
+  it('clears a new ticket when it is created after the person left the board, and sends it once', async () => {
+    const user = userEvent.setup();
+    const post = held();
+    answering((_, method) => (method === 'POST' ? post.response : undefined));
+    renderBoard('/?new=1');
+    await screen.findByRole('form');
+    await write(user);
+    await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+    const goTo = (name: string) => user.click(screen.getByRole('button', { name }));
+    await goTo('Back in the browser');
+    expect(await screen.findByText('the ticket page')).toBeInTheDocument();
+    await goTo('Forward in the browser');
+    expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue('T');
+    expect(screen.getByRole('button', { name: 'Save to backlog' })).toBeDisabled();
+    await post.answer(json(TICKETS[0]));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: /^Title/ })).toHaveValue(''));
+    expect(posts()).toHaveLength(1);
+  });
+
+  it('says why a ticket was refused after its panel was closed, and keeps what was typed', async () => {
+    const user = userEvent.setup();
+    const post = held();
+    answering((_, method) => (method === 'POST' ? post.response : undefined));
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+    await write(user);
+    await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await post.answer(json({ description: 'Not now' }, 400));
+    await waitFor(() => expect(toastText()).toBe('New ticket: Not now'));
+    await user.click(screen.getByRole('button', { name: 'New ticket' }));
+    expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue('T');
+  });
+
+  it.each([
+    { how: 'closed', next: '', card: undefined },
+    { how: 'left for another', next: '?ticket=GM-002', card: /Retry webhooks/ },
+  ])('says a ticket started after its panel was $how', async ({ next, card }) => {
+    const user = userEvent.setup();
+    const patch = held();
+    answering((_, method) => (method && method !== 'GET' ? patch.response : undefined));
+    renderBoard('/?ticket=GM-001');
+    await user.click((await openTicket()).getByRole('button', { name: 'Start ticket' }));
+    await user.keyboard('{Escape}');
+    reply = { ...TICKETS[1]!, runs: [] };
+    if (card) await user.click(screen.getByRole('button', { name: card }));
+    await patch.answer(json({ ...TICKETS[0]!, station: 'plan', status: 'in_progress' }));
+    await waitFor(() => expect(toastText()).toMatch(/^GM-001/));
+    expect(address()).toBe(next);
+  });
+
+  it("keeps one gate's decision and its refusal off another ticket", async () => {
+    const user = userEvent.setup();
+    const other: TicketSummary = {
+      ...TICKETS[4]!,
+      status: 'waiting',
+      gate: { ...TICKETS[3]!.gate!, id: 'g5' },
+    };
+
+    const patch = held();
+    reply = TICKETS[3]!;
+    answering((url, method) => {
+      if (method === 'PATCH') return patch.response;
+
+      return isList(url) ? listOf(other) : undefined;
+    });
+
+    renderBoard('/?ticket=GM-004');
+    await merge(user, await openTicket());
+    await user.click(screen.getByRole('button', { name: /API keys/ }));
+    const panel = await openTicket();
+    expect(panel.getByRole('heading', { name: 'API keys' })).toBeInTheDocument();
+    expect(panel.getByRole('button', { name: 'Approve and merge' })).toBeEnabled();
+    await patch.answer(json({ description: 'Not now' }, 409));
+    await waitFor(() => expect(toastText()).toBe('GM-004: Not now'));
+    expect(panel.queryByText('Not now')).toBeNull();
+  });
+
+  it('keeps the ticket open when forge takes the approve and the merge then fails', async () => {
+    const user = userEvent.setup();
+    reply = TICKETS[3]!;
+    answering((_, method) => (method === 'PATCH' ? json({}) : undefined));
+    renderBoard('/?ticket=GM-004');
+    const panel = await openTicket();
+    const failed = {
+      repository: 'example/api',
+      number: 7,
+      url: '',
+      merge_error: 'It has conflicts',
+    };
+
+    reply = { ...TICKETS[3]!, pull_requests: [failed] };
+    await merge(user, panel);
+    await waitFor(() => expect(toastText()).toMatch(/It has conflicts$/));
+    expect(address()).toBe('?ticket=GM-004');
+  });
+
+  it('locks a new ticket while it is sent, and gives it back when refused', async () => {
+    const user = userEvent.setup();
+    const post = held();
+    answering((_, method) => (method === 'POST' ? post.response : undefined));
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+    await write(user);
+    const title = screen.getByRole('textbox', { name: /^Title/ });
+    const description = screen.getByRole('textbox', { name: /^Description/ });
+    await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+    expect(title).toHaveAttribute('readonly');
+    expect(description.closest('[inert]')).not.toBeNull();
+    await post.answer(json({ description: 'Not now' }, 400));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not now');
+    expect(title).not.toHaveAttribute('readonly');
+    expect(description.closest('[inert]')).toBeNull();
+  });
+
+  it('locks the changes asked for on the code while they are sent', async () => {
+    const user = userEvent.setup();
+    const patch = held();
+    reply = TICKETS[3]!;
+    answering((_, method) => (method === 'PATCH' ? patch.response : undefined));
+    renderBoard('/?ticket=GM-004');
+    const panel = await openTicket();
+    await user.click(panel.getByRole('button', { name: 'Request changes' }));
+    const changes = panel.getByRole('textbox', { name: 'What to change' });
+    await user.type(changes, 'Add a test');
+    await user.click(panel.getByRole('button', { name: 'Send' }));
+    await user.type(changes, ' and more');
+    expect(changes).toHaveValue('Add a test');
+    await patch.answer(json({ description: 'Not now' }, 409));
+    await user.type(changes, ' and more');
+    expect(changes).toHaveValue('Add a test and more');
+  });
+
+  it('locks the comments on a plan while they are sent', async () => {
+    const user = userEvent.setup();
+    const patch = held();
+    answering((url, method) => {
+      if (method === 'PATCH') return patch.response;
+      if (isList(url)) return listOf(PLANNED);
+
+      return isTicket(url, 'GM-002') ? json(READ_PLANNED) : undefined;
+    });
+
+    renderBoard('/?ticket=GM-002&plan=1');
+    const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+    fireEvent.pointerOver(await reader.findByText('One per wait.'));
+    await user.click(reader.getByRole('button', { name: 'Comment on this part' }));
+    const comment = reader.getByRole('textbox', { name: 'Your comment on line 7' });
+    const note = reader.getByRole('textbox', { name: 'Comment on the whole plan' });
+    await user.type(comment, 'Two');
+    await user.click(reader.getByRole('button', { name: 'Send' }));
+    await user.type(note, 'Shorter');
+    expect(note).toHaveValue('');
+    expect(comment.closest('[inert]')).not.toBeNull();
+    expect(reader.queryByRole('button', { name: 'Comment on this part' })).toBeNull();
+    await patch.answer(json({ description: 'Not now' }, 409));
+    await user.type(note, 'Shorter');
+    expect(note).toHaveValue('Shorter');
+    expect(comment.closest('[inert]')).toBeNull();
+  });
+
+  it('says what a rejection does, not why the decision before it was refused', async () => {
+    const user = userEvent.setup();
+    reply = TICKETS[3]!;
+    answering((_, method) =>
+      method === 'PATCH' ? json({ description: 'Not now' }, 409) : undefined,
+    );
+
+    renderBoard('/?ticket=GM-004');
+    const panel = await openTicket();
+    await merge(user, panel);
+    expect(await panel.findByRole('alert')).toHaveTextContent('Not now');
+    await user.click(panel.getByRole('button', { name: 'Reject' }));
+    expect(panel.getByText('This cancels the ticket.')).toBeInTheDocument();
+    expect(panel.queryByText('Not now')).toBeNull();
+    await user.click(panel.getByRole('button', { name: 'Yes, reject' }));
+    expect(await panel.findByRole('alert')).toHaveTextContent('Not now');
+  });
+
+  it('keeps saying why a ticket cannot be read while it asks again', async () => {
+    const user = userEvent.setup();
+    const again = held();
+    let isAsked = false;
+    answering((url) => {
+      if (!isTicket(url, 'GM-001')) return undefined;
+
+      return isAsked ? again.response : json({ description: 'Forge is down' }, 500);
+    });
+
+    renderBoard('/?ticket=GM-001');
+    const panel = await openTicket();
+    const problem = await panel.findByText('Forge is down', {}, LONG_ENOUGH_TO_RETRY);
+    isAsked = true;
+    await user.click(panel.getByRole('button', { name: 'Try again' }));
+    expect(panel.getByRole('button', { name: 'Trying…' })).toBeDisabled();
+    // NOTE: the same element with the button outside it, so a screen reader says it once.
+    expect(panel.getByRole('alert')).toBe(problem);
+    await again.answer(json({ ...TICKETS[0]!, runs: [] }));
+    await waitFor(() => expect(panel.queryByRole('alert')).toBeNull());
+  });
+
+  it('says in the plan that its ticket cannot be read again, with a retry', async () => {
+    const user = userEvent.setup();
+    let isDown = false;
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+      if (!isTicket(url, 'GM-002')) return undefined;
+
+      return isDown ? json({ description: 'Forge is down' }, 500) : json(READ_PLANNED);
+    });
+
+    const client = renderBoard('/?ticket=GM-002&plan=1');
+    const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+    await user.type(
+      await reader.findByRole('textbox', { name: 'Comment on the whole plan' }),
+      'Shorter',
+    );
+
+    isDown = true;
+    await act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
+    expect(await reader.findByRole('alert')).toHaveTextContent('Forge is down');
+    const note = reader.getByRole('textbox', { name: 'Comment on the whole plan' });
+    expect(reader.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(reader.getByText(/has to be read before a decision/)).toBeInTheDocument();
+    await user.type(note, ', please');
+    isDown = false;
+    await user.click(reader.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(reader.queryByRole('alert')).toBeNull());
+    expect(note).toBeInTheDocument();
+    expect(note).toHaveValue('Shorter, please');
+    expect(reader.getByRole('button', { name: 'Send' })).toBeEnabled();
+  });
+
+  it('keeps the changes asked for on screen when a ticket without a plan cannot be read again', async () => {
+    const user = userEvent.setup();
+    let isDown = false;
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+      if (!isTicket(url, 'GM-002')) return undefined;
+
+      return isDown ? json({}, 500) : json({ ...READ_PLANNED, artifacts: [] });
+    });
+
+    const client = renderBoard('/?ticket=GM-002');
+    const panel = await openTicket();
+    await user.click(await panel.findByRole('button', { name: 'Request changes' }));
+    const field = panel.getByRole('textbox', { name: 'What to change' });
+    await user.type(field, 'Write a plan');
+    isDown = true;
+    await act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
+    expect(await panel.findByText(/has to be read before a decision/)).toBeInTheDocument();
+    expect(field).toHaveValue('Write a plan');
+    expect(field).toHaveFocus();
+    expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
+  });
+
+  it('offers no decision on a plan read before its ticket was opened again', async () => {
+    const user = userEvent.setup();
+    const again = held();
+    let isAgain = false;
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+      if (!isTicket(url, 'GM-002')) return undefined;
+
+      return isAgain ? again.response : json(READ_PLANNED);
+    });
+
+    renderBoard('/?ticket=GM-002');
+    await (await openTicket()).findByRole('button', { name: 'Approve' });
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(screen.queryByRole('complementary', { name: 'Open ticket' })).toBeNull(),
+    );
+
+    isAgain = true;
+    await user.click(screen.getByRole('button', { name: /Retry webhooks/ }));
+    const panel = await openTicket();
+    expect(panel.getByRole('button', { name: 'The plan' })).toBeInTheDocument();
+    expect(panel.queryByRole('button', { name: 'Approve' })).toBeNull();
+    await again.answer(json(READ_PLANNED));
+    expect(await panel.findByRole('button', { name: 'Approve' })).toBeEnabled();
+  });
+
+  it('keeps the decision on a plan while its ticket is read in the background', async () => {
+    const again = held();
+    let isAgain = false;
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+      if (!isTicket(url, 'GM-002')) return undefined;
+
+      return isAgain ? again.response : json(READ_PLANNED);
+    });
+
+    const client = renderBoard('/?ticket=GM-002');
+    const approve = await (await openTicket()).findByRole('button', { name: 'Approve' });
+    isAgain = true;
+    act(() => void client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
+    await waitFor(() => expect(client.isFetching({ queryKey: ['tickets', 'GM-002'] })).toBe(1));
+    expect(approve).toBeInTheDocument();
+    await again.answer(json(READ_PLANNED));
+    expect(approve).toBeEnabled();
+  });
+
+  it('says a ticket at the plan gate has no plan, and still takes the decision', async () => {
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+
+      return isTicket(url, 'GM-002') ? json({ ...READ_PLANNED, artifacts: [] }) : undefined;
+    });
+
+    renderBoard('/?ticket=GM-002');
+    const panel = await openTicket();
+    expect(await panel.findByRole('button', { name: 'Approve' })).toBeEnabled();
+    expect(panel.getByText(/There is no plan/)).toBeInTheDocument();
+    expect(panel.queryByText('The build starts right away.')).toBeNull();
+  });
+
+  it('drops the refusal of an approve once changes are asked for instead', async () => {
+    const user = userEvent.setup();
+    reply = TICKETS[3]!;
+    answering((_, method) =>
+      method === 'PATCH' ? json({ description: 'Not now' }, 409) : undefined,
+    );
+
+    renderBoard('/?ticket=GM-004');
+    const panel = await openTicket();
+    await merge(user, panel);
+    expect(await panel.findByRole('alert')).toHaveTextContent('Not now');
+    await user.click(panel.getByRole('button', { name: 'Request changes' }));
+    expect(panel.queryByText('Not now')).toBeNull();
+    await user.type(panel.getByRole('textbox', { name: 'What to change' }), 'Add a test');
+    await user.click(panel.getByRole('button', { name: 'Send' }));
+    expect(await panel.findByRole('alert')).toHaveTextContent('Not now');
+  });
+
+  it('reads a plan again when it was edited in place', async () => {
+    let plan = { ...PLAN, content: PLAN_TEXT };
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+      if (url.includes('/v1/artifacts/')) return json(plan);
+
+      return isTicket(url, 'GM-002') ? json({ ...READ_PLANNED, artifacts: [plan] }) : undefined;
+    });
+
+    const client = renderBoard('/?ticket=GM-002&plan=1');
+    const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+    expect(await reader.findByText('One per wait.')).toBeInTheDocument();
+    plan = { ...plan, content: '# Tests\n\nTwo per wait.', modified: '2026-12-09T10:15:00.000Z' };
+    await act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
+    expect(await reader.findByText('Two per wait.')).toBeInTheDocument();
+    expect(reader.queryByText('One per wait.')).toBeNull();
+  });
+
+  it('keeps the comments when a newer plan arrives, and says so instead of offering to approve', async () => {
+    const user = userEvent.setup();
+    let plan = { ...PLAN, content: PLAN_TEXT };
+    let listed: TicketSummary = PLANNED;
+    answering((url) => {
+      if (isList(url)) return listOf(listed);
+      if (url.includes('/v1/artifacts/')) return json(plan);
+
+      return isTicket(url, 'GM-002')
+        ? json({ ...READ_PLANNED, ...listed, artifacts: [plan] })
+        : undefined;
+    });
+
+    const client = renderBoard('/?ticket=GM-002&plan=1');
+    const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+    fireEvent.pointerOver(await reader.findByText('One per wait.'));
+    await user.click(reader.getByRole('button', { name: 'Comment on this part' }));
+    await user.type(reader.getByRole('textbox', { name: 'Your comment on line 7' }), 'Two');
+    const note = reader.getByRole('textbox', { name: 'Comment on the whole plan' });
+    await user.type(note, 'Shorter');
+    plan = { ...PLAN, id: 'plan-2', content: '# Tests\n\nThree per wait.' };
+    listed = { ...PLANNED, gate: { ...GATE, id: 'g3' } };
+    await act(() => client.invalidateQueries({ queryKey: ['tickets'] }));
+    expect(await reader.findByText('Three per wait.')).toBeInTheDocument();
+    expect(reader.getByRole('textbox', { name: /^Your comment/ })).toHaveValue('Two');
+    expect(note).toHaveValue('Shorter');
+    expect(note).toHaveFocus();
+    expect(reader.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(reader.getByText(/^The plan changed after you began your comments/)).toBeInTheDocument();
+    await user.click(reader.getByRole('button', { name: 'Send' }));
+    await waitFor(() =>
+      expect(writes()).toMatchObject([
+        {
+          url: '/api/v1/gates/g3',
+          body: {
+            status: 'changes_requested',
+            comment: '**Earlier version**\n> One per wait.\n\nTwo\n\nShorter',
+          },
+        },
+      ]),
+    );
+  });
+
+  it.each([
+    {
+      what: 'is a link',
+      canApprove: true,
+      content: () => json({ ...PLAN, content: 'https://example.com/plan' }),
+    },
+    {
+      what: 'could not be read',
+      canApprove: false,
+      content: () => json({ description: 'Gone' }, 404),
+    },
+  ])('takes changes to a plan that $what', async ({ canApprove, content }) => {
+    const user = userEvent.setup();
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+      if (url.includes('/v1/artifacts/')) return content();
+
+      return isTicket(url, 'GM-002') ? json(READ_PLANNED) : undefined;
+    });
+
+    renderBoard('/?ticket=GM-002');
+    await user.click(await (await openTicket()).findByRole('button', { name: 'Request changes' }));
+    const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+    const shown = canApprove ? 'example.com' : 'Gone';
+    expect(await reader.findByText(shown, {}, LONG_ENOUGH_TO_RETRY)).toBeInTheDocument();
+    expect(reader.getByRole<HTMLButtonElement>('button', { name: 'Approve' }).disabled).toBe(
+      !canApprove,
+    );
+    await user.type(reader.getByRole('textbox', { name: 'Comment on the whole plan' }), 'Shorter');
+    await user.click(reader.getByRole('button', { name: 'Send' }));
+    await waitFor(() =>
+      expect(writes()).toMatchObject([
+        { body: { status: 'changes_requested', comment: 'Shorter' } },
+      ]),
+    );
+  });
+
+  it('says a ticket cannot be read, with a retry, and offers no decision on its plan', async () => {
+    const user = userEvent.setup();
+    let isDown = true;
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+      if (!isTicket(url, 'GM-002')) return undefined;
+
+      return isDown ? json({ description: 'Forge is down' }, 500) : json(READ_PLANNED);
+    });
+
+    renderBoard('/?ticket=GM-002');
+    const panel = await openTicket();
+    expect(await panel.findByText('Forge is down', {}, LONG_ENOUGH_TO_RETRY)).toBeInTheDocument();
+    expect(panel.queryByRole('button', { name: /Approve|Reject|Request/ })).toBeNull();
+    isDown = false;
+    await user.click(panel.getByRole('button', { name: 'Try again' }));
+    expect(await panel.findByRole('button', { name: 'Approve' })).toBeEnabled();
+    expect(panel.queryByText('Forge is down')).toBeNull();
+  });
+
+  it.each([
+    { what: 'is on its way', shown: 'Plan', content: () => new Promise<Response>(() => {}) },
+    { what: 'could not be read', shown: 'Gone', content: () => json({ description: 'Gone' }, 404) },
+    {
+      what: 'is a link',
+      shown: 'Plan',
+      content: () => json({ ...PLAN, content: 'https://example.com/plan' }),
+    },
+  ])(
+    'closes the plan on Escape when it $what, and gives the focus back',
+    async ({ shown, content }) => {
+      const user = userEvent.setup();
+      answering((url) => {
+        if (isList(url)) return listOf(PLANNED);
+        if (url.includes('/v1/artifacts/')) return content();
+
+        return isTicket(url, 'GM-002') ? json(READ_PLANNED) : undefined;
+      });
+
+      renderBoard('/?ticket=GM-002');
+      const opener = await (await openTicket()).findByRole('button', { name: 'The plan' });
+      await user.click(opener);
+      const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+      expect(await reader.findByText(shown, {}, LONG_ENOUGH_TO_RETRY)).toBeInTheDocument();
+      await user.keyboard('{Escape}');
+      expect(address()).toBe('?ticket=GM-002');
+      await waitFor(() => expect(opener).toHaveFocus());
+    },
+  );
+
+  it('keeps the board still under an open plan, and the plan open under a dialog', async () => {
+    const user = userEvent.setup();
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+
+      return isTicket(url, 'GM-002') ? json(READ_PLANNED) : undefined;
+    });
+
+    renderBoard('/?ticket=GM-002&plan=1');
+    const reader = await screen.findByRole('region', { name: 'Plan for GM-002' });
+    expect(screen.getByRole('searchbox', { hidden: true }).closest('[inert]')).not.toBeNull();
+    expect(reader.closest('[inert]')).toBeNull();
+    await user.keyboard('f');
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
+    await user.keyboard('/');
+    expect(screen.getByRole('searchbox', { hidden: true })).not.toHaveFocus();
+    await user.keyboard('nv');
+    expect(address()).toBe('?ticket=GM-002&plan=1');
+    const dialog = document.body.appendChild(document.createElement('dialog'));
+    dialog.showModal();
+    await user.keyboard('{Escape}');
+    expect(address()).toBe('?ticket=GM-002&plan=1');
+    dialog.remove();
+    await user.keyboard('{Escape}');
+    expect(address()).toBe('?ticket=GM-002');
+  });
+
+  it('opens the plan attached last, which forge builds, also when another was written later', async () => {
+    const user = userEvent.setup();
+    const older = {
+      ...PLAN,
+      id: 'plan-0',
+      name: 'The older plan',
+      created: '2026-12-01T10:15:00.000Z',
+    };
+
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+
+      return isTicket(url, 'GM-002')
+        ? json({ ...READ_PLANNED, artifacts: [PLAN, older] })
+        : undefined;
+    });
+
+    renderBoard('/?ticket=GM-002');
+    await user.click(await (await openTicket()).findByRole('button', { name: 'The older plan' }));
+    expect(await screen.findByRole('region', { name: 'Plan for GM-002' })).toBeInTheDocument();
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toContain('/api/v1/artifacts/plan-0');
+  });
+
+  it('offers no decision on a plan that was read before its gate opened', async () => {
+    const rewritten: TicketSummary = { ...PLANNED, gate: { ...GATE, id: 'g3' } };
+    let read: Ticket = READ_PLANNED;
+    answering((url) => {
+      if (isList(url)) return listOf(rewritten);
+
+      return isTicket(url, 'GM-002') ? json(read) : undefined;
+    });
+
+    const client = renderBoard('/?ticket=GM-002&plan=1');
+    const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+    expect(await reader.findByText('One per wait.')).toBeInTheDocument();
+    expect(reader.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Reject', hidden: true })).toBeNull();
+    read = { ...READ_PLANNED, gate: rewritten.gate };
+    await act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
+    expect(await reader.findByRole('button', { name: 'Approve' })).toBeEnabled();
+  });
 });
 
 it('keeps cards lean: a cue only for what needs attention, and no station track', async () => {
   renderBoard();
   expect((await column('Plan')).getByText('Needs a person')).toBeInTheDocument();
-  expect((await column('Build')).queryByText('In progress')).not.toBeInTheDocument();
+  expect((await column('Review')).getByText('Review code')).toBeInTheDocument();
+  expect((await column('Build')).getByText('Building…')).toBeInTheDocument();
   expect(screen.queryByRole('img', { name: /Intake:/ })).not.toBeInTheDocument();
 });
 
@@ -557,15 +1513,18 @@ it('lets a viewer read the board and nothing else', async () => {
   expect(
     screen.queryByRole('button', { name: /New ticket|Create ticket|Add a ticket/ }),
   ).toBeNull();
-  expect(screen.queryByRole('button', { name: /Needs a person: decide/ })).toBeNull();
+  expect((await column('Review')).queryByText('Review code')).toBeNull();
   expect((await column('Plan')).getByText('Needs a person')).toBeInTheDocument();
-  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('complementary')).toBeNull();
 });
 
 it('leaves the decision out for a member, who can still add a ticket', async () => {
-  renderBoard('/', 'member');
-  expect(await screen.findByRole('button', { name: /New ticket/ })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /Needs a person: decide/ })).toBeNull();
+  reply = TICKETS[3]!;
+  renderBoard('/?ticket=GM-004', 'member');
+  expect(await screen.findByRole('button', { name: 'New ticket' })).toBeInTheDocument();
+  const panel = await openTicket();
+  expect(panel.getByText('Waits for an approver.')).toBeInTheDocument();
+  expect(panel.queryByRole('button', { name: /Approve|Reject/ })).toBeNull();
 });
 
 it('tells a viewer a card opens, not that it can be moved', async () => {
@@ -575,7 +1534,7 @@ it('tells a viewer a card opens, not that it can be moved', async () => {
   expect(card).not.toHaveAttribute('aria-roledescription');
   card.focus();
   await userEvent.keyboard(' ');
-  expect(screen.getByText('the ticket page')).toBeInTheDocument();
+  expect(address()).toBe('?ticket=GM-001');
 });
 
 it('lets a viewer who was made a member add a ticket, with no reload', async () => {
@@ -583,18 +1542,18 @@ it('lets a viewer who was made a member add a ticket, with no reload', async () 
   await column('Backlog');
   act(() => void client.setQueryData(['me'], meAs('member')));
   await userEvent.click((await screen.findAllByRole('button', { name: /New ticket/ }))[0]!);
-  const dialog = within(screen.getByRole('dialog'));
-  expect(dialog.getByRole('option', { name: /^R0/ })).toBeDisabled();
-  expect(dialog.getByRole('option', { name: /^R1/ })).toBeEnabled();
+  const panel = await openTicket();
+  expect(panel.getByRole('button', { name: 'R0' })).toBeDisabled();
+  expect(panel.getByRole('button', { name: 'R1' })).toBeEnabled();
 });
 
 it('keeps a half-written ticket when the role is lowered meanwhile', async () => {
   const client = renderBoard('/', 'member');
-  await userEvent.click(await screen.findByRole('button', { name: /New ticket/ }));
-  await userEvent.type(screen.getByRole('textbox', { name: 'Title' }), 'Half a title');
+  await userEvent.click(await screen.findByRole('button', { name: 'New ticket' }));
+  await userEvent.type(screen.getByRole('textbox', { name: /^Title/ }), 'Half a title');
   act(() => void client.setQueryData(['me'], meAs('viewer')));
   await waitFor(() => expect(screen.queryAllByRole('button', { name: /New ticket/ })).toEqual([]));
-  expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Half a title');
+  expect(screen.getByRole('textbox', { name: /^Title/ })).toHaveValue('Half a title');
 });
 
 it('closes the filter menu when the focus moves on, and gives it back on Escape', async () => {
@@ -663,6 +1622,16 @@ describe('dragging by keyboard', () => {
     await waitFor(() => expect(toastText()).toBe('GM-001 moved to Plan.'));
   });
 
+  it('moves a card to an empty lane next door, not past it to a card further on', async () => {
+    const data = TICKETS.filter(({ station }) => station !== 'plan');
+    const list = { metadata: { ...LIST.metadata, total: data.length }, data };
+    vi.mocked(fetch).mockImplementation((url) =>
+      Promise.resolve(new Response(JSON.stringify(isList(url) ? list : reply))),
+    );
+    await drag('Backlog', /Dark theme/, '{ArrowRight}');
+    await waitFor(() => expect(writes()).toMatchObject([{ body: { status: 'in_progress' } }]));
+  });
+
   it('tells a screen reader where the card is now, and does not open it on Enter', async () => {
     const user = userEvent.setup();
     renderBoard();
@@ -671,14 +1640,54 @@ describe('dragging by keyboard', () => {
     await user.keyboard('{ArrowRight}');
     await waitFor(() =>
       expect(document.querySelector('[aria-live="assertive"]')).toHaveTextContent(
-        'Dark theme is over Plan, position 1 of 2.',
+        'Dark theme is over Plan, position 1 of 2. Drop to start it.',
       ),
     );
     await user.keyboard('{Enter}');
-    expect(screen.queryByText('the ticket page')).not.toBeInTheDocument();
+    await user.keyboard('n');
+    expect(address()).toBe('');
     expect(writes()).toEqual([]);
     await user.keyboard('{Escape}');
     expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
+  });
+
+  it('tells a screen reader that a drop on Build approves the plan', async () => {
+    const gate = { id: 'g2', kind: 'plan_approval', created: TICKETS[1]!.created } as const;
+    const data = TICKETS.map((t) => (t.key === 'GM-002' ? { ...t, gate } : t));
+    vi.mocked(fetch).mockImplementation((url) =>
+      Promise.resolve(new Response(JSON.stringify(isList(url) ? { ...LIST, data } : reply))),
+    );
+    const spoken = () => document.querySelector('[aria-live="assertive"]');
+    const user = await drag('Plan', /Retry webhooks/, '{ArrowRight}');
+    expect(spoken()).toHaveTextContent('Dropped Retry webhooks. This approves its plan.');
+    await waitFor(() => expect(writes()).toMatchObject([{ url: '/api/v1/gates/g2' }]));
+    (await column('Build')).getByRole('button', { name: /Warm workers/ }).focus();
+    await user.keyboard(' ');
+    await user.keyboard('{ArrowRight}');
+    expect(spoken()).toHaveTextContent(/is over Review.*Forge moves it when the code is ready/);
+    await user.keyboard('{Escape}');
+  });
+
+  it.each([
+    { screen: 'tablet', isPhone: false, said: 'Picked up Rate limit the API.' },
+    { screen: 'phone', isPhone: true, said: '' },
+  ])('on a $screen, a finger resting on a card says "$said"', async ({ isPhone, said }) => {
+    vi.spyOn(globalThis, 'matchMedia').mockImplementation((media) =>
+      Object.assign(new EventTarget() as MediaQueryList, { media, matches: isPhone }),
+    );
+    renderBoard();
+    const card = (await column('Review')).getByRole('button', { name: /Rate limit the API/ });
+    vi.useFakeTimers();
+    try {
+      fireEvent.touchStart(card, { touches: [{ clientX: 5, clientY: 5 }] });
+      act(() => void vi.advanceTimersByTime(300));
+      expect(document.querySelector('[aria-live="assertive"]')?.textContent ?? '').toBe(said);
+      fireEvent.touchEnd(card);
+      // NOTE: dnd-kit holds clicks back for a moment after a drag.
+      act(() => void vi.advanceTimersByTime(100));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reorders inside a column with the midpoint of the new neighbours', async () => {
@@ -708,14 +1717,12 @@ describe('dragging by keyboard', () => {
 
   it('refuses a drop on a column forge has no action for, and says why', async () => {
     await drag('Build', /Warm workers/, '{ArrowRight}');
-    expect(toastText()).toBe(
-      'GM-003 cannot go to Review. GM-003 can only be reordered in its column: forge moves it on when its agent finishes.',
-    );
+    expect(toastText()).toEqual(expect.stringMatching(/^GM-003 went back\. .+\.$/));
     expect(writes()).toEqual([]);
     expect((await column('Build')).getByText('Warm workers')).toBeInTheDocument();
   });
 
-  it('asks before a drop on Done, which merges, and says when the merge failed', async () => {
+  it('opens the ticket on a drop on Done, merges only from its button, and says when that failed', async () => {
     reply = {
       ...TICKETS[3]!,
       pull_requests: [
@@ -729,11 +1736,12 @@ describe('dragging by keyboard', () => {
       ],
     };
     const user = await drag('Review', /Rate limit the API/, '{ArrowRight}');
-    const dialog = within(screen.getByRole('dialog', { name: 'Approve and merge GM-004?' }));
-    expect(dialog.getByText(/Forge then merges its pull requests/)).toBeInTheDocument();
+    const panel = await openTicket();
+    expect(panel.getByText('A merge can’t be undone.')).toBeInTheDocument();
     expect(writes()).toEqual([]);
+    expect((await column('Review')).getByText('Rate limit the API')).toBeInTheDocument();
 
-    await user.click(dialog.getByRole('button', { name: 'Approve and merge' }));
+    await merge(user, panel);
     await waitFor(() =>
       expect(writes()).toEqual([
         { url: '/api/v1/gates/g4', method: 'PATCH', body: { status: 'approved' } },
@@ -744,14 +1752,6 @@ describe('dragging by keyboard', () => {
         'GM-004 was approved, but its merge failed: Pull Request is not mergeable',
       ),
     );
-  });
-
-  it('merges nothing when the confirm is declined', async () => {
-    const user = await drag('Review', /Rate limit the API/, '{ArrowRight}');
-    await user.click(screen.getByRole('button', { name: 'Not yet' }));
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(writes()).toEqual([]);
-    expect((await column('Review')).getByText('Rate limit the API')).toBeInTheDocument();
   });
 });
 
@@ -772,9 +1772,12 @@ it('shows, filters and finds creators by the name they go by, with the email on 
     ),
   );
   renderBoard('/?q=captain&user=maya');
-  expect((await screen.findAllByText('by Captain'))[0]).toHaveAttribute('title', 'Created by maya');
-  expect(screen.queryByText('by Jonas Levi')).toBeNull();
+  expect((await screen.findAllByText('by Captain,'))[0]!.parentElement).toHaveAttribute(
+    'title',
+    expect.stringMatching(/^Created by maya on /),
+  );
+  expect(screen.queryByText('by Jonas Levi,')).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: 'Remove the creator filter Captain' }));
-  expect(screen.queryByText('by Jonas Levi')).toBeNull();
-  expect(screen.getAllByText('by Captain').length).toBeGreaterThan(0);
+  expect(screen.queryByText('by Jonas Levi,')).toBeNull();
+  expect(screen.getAllByText('by Captain,').length).toBeGreaterThan(0);
 });

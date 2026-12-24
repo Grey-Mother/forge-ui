@@ -45,6 +45,7 @@ import { COLUMNS, columnOf } from '../lib/board';
 import { ago, cx, dateTime, plural } from '../lib/format';
 import { useShortcut } from '../lib/shortcut';
 import { toast } from '../lib/toast';
+import { rem } from '../lib/scale';
 
 /** How many rows the list starts with, and how many more "Show older" brings. */
 const PAGE = 25;
@@ -79,7 +80,13 @@ const TYPE_LOOK: Record<ArtifactType, { many: string; color: string; icon: strin
 /** An outline drawn from one path. */
 function Glyph({ d, size = 14 }: { d: string; size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden className="block shrink-0">
+    <svg
+      width={rem(size)}
+      height={rem(size)}
+      viewBox="0 0 16 16"
+      aria-hidden
+      className="block shrink-0"
+    >
       <path
         d={d}
         fill="none"
@@ -172,7 +179,7 @@ function Row({
 }
 
 const bar = (width: number, height: number, round = 'rounded-md') => (
-  <span className={cx('orbit-sk', round)} style={{ width, height }} />
+  <span className={cx('orbit-sk', round)} style={{ width: rem(width), height: rem(height) }} />
 );
 
 /** A darker shimmer, for one that stands on a grey box: its own grey would not show there. */
@@ -391,8 +398,9 @@ function Tickets({
       </div>
       <div className="relative max-h-37 overflow-y-auto">
         <svg
-          width="26"
-          height={on.length * TICKET_ROW_PX}
+          width={rem(26)}
+          height={rem(on.length * TICKET_ROW_PX)}
+          viewBox={`0 0 26 ${on.length * TICKET_ROW_PX}`}
           aria-hidden
           className="pointer-events-none absolute top-0 left-0 overflow-visible"
         >
@@ -979,9 +987,9 @@ export function Component() {
 
   const noun: string = type ? TYPE_LOOK[type].many.toLowerCase() : 'artifacts';
   const vars: Record<`--${string}`, string> = {
-    '--side': open ? '420px' : '0px',
-    '--gap': open ? '32px' : '0px',
-    '--card': '420px',
+    '--side': open ? rem(420) : '0px',
+    '--gap': open ? rem(32) : '0px',
+    '--card': rem(420),
   };
   return (
     <div

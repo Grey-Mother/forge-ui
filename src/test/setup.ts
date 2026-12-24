@@ -1,12 +1,14 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach } from 'vitest';
+import { dropDrafts } from '../lib/drafts';
 import { toast } from '../lib/toast';
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
   toast('');
+  dropDrafts();
 });
 
 // jsdom has no layout, so nothing ever scrolls into view.

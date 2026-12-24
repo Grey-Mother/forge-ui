@@ -2,6 +2,7 @@ import { memo, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cx } from '../lib/format';
+import { rehypeLines } from '../lib/planComments';
 
 const plugins = [remarkGfm];
 
@@ -25,12 +26,25 @@ const MAX_CHARS = 100_000;
 const TOO_DEEP = /^[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*){50}/m;
 const hangs = (text: string): boolean => text.length > MAX_CHARS || TOO_DEEP.test(text);
 
-export function Markdown({ children, className }: { children: string; className?: string }) {
+export function Markdown({
+  children,
+  className,
+  numbered = false,
+}: {
+  children: string;
+  className?: string;
+  /** Marks each part with its line in the source, for comments on it. */
+  numbered?: boolean;
+}) {
   if (hangs(children)) return <p className={cx('whitespace-pre-wrap', className)}>{children}</p>;
 
   return (
     <div className={cx('md', className)}>
-      <ReactMarkdown remarkPlugins={plugins} components={{ a: MdLink, img: MdImage }}>
+      <ReactMarkdown
+        remarkPlugins={plugins}
+        rehypePlugins={numbered ? [rehypeLines] : []}
+        components={{ a: MdLink, img: MdImage }}
+      >
         {children}
       </ReactMarkdown>
     </div>

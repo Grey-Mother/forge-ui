@@ -38,19 +38,31 @@ export function duration(ms: number): string {
   return h % 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${h / 24}d`;
 }
 
+/** The text with its first letter as a capital. */
+export const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export const cx = (...parts: (string | false | null | undefined)[]) =>
   parts.filter(Boolean).join(' ');
 
 const AVATAR_COLORS = ['#5b8def', '#3fb58f', '#d08748', '#a07be0', '#c9a227', '#d9619a', '#2aa198'];
-/** A stable colour per name. */
-export function nameColor(name: string) {
+/** The circle and the letters on it. */
+const INITIALS_COLORS = [
+  { background: '#faefc6', color: '#7a5d10' },
+  { background: '#e3ecfb', color: '#2c4f8a' },
+  { background: '#e1f0e3', color: '#2b6132' },
+  { background: '#eee6f8', color: '#5f3f8f' },
+];
+function pickBy<T>(name: string, from: T[]): T {
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return AVATAR_COLORS[h % AVATAR_COLORS.length]!;
+  return from[h % from.length]!;
 }
+/** A stable colour per name. */
+export const nameColor = (name: string) => pickBy(name, AVATAR_COLORS);
+export const initialsColors = (name: string) => pickBy(name, INITIALS_COLORS);
 
-/** One view-transition name per ticket, shared by its board card and its pipeline row. */
-export const ticketTransition = (id: string): string =>
-  `ticket-${id.replace(/[^a-zA-Z0-9-]/g, '')}`;
+/** A day of this year or the last, without its year: `Dec 17`. */
+export const shortDay = (when: string): string =>
+  new Date(when).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });

@@ -14,6 +14,7 @@ import {
   GATE_AFTER,
 } from '../lib/passes';
 import { GATE_LABEL, STATION_LABEL, STATUS_LABEL } from '../lib/pipeline';
+import { rem } from '../lib/scale';
 import { CostSummary, StationCosts } from './Costs';
 import { GATE_STATUS, GateDetail } from './GateDetail';
 import { PASS_COLOR, runTime, StopDetail } from './RunDetail';
@@ -85,7 +86,10 @@ function GateMark({
   const filled: boolean = state === 'open' || on;
   const Tag = gate ? 'button' : 'span';
   return (
-    <span className="absolute top-1/2 left-full z-10 grid -translate-y-1/2" style={{ width: GAP }}>
+    <span
+      className="absolute top-1/2 left-full z-10 grid -translate-y-1/2"
+      style={{ width: rem(GAP) }}
+    >
       <Tag
         {...(gate
           ? { type: 'button' as const, 'aria-pressed': on, onClick: () => onSelect(gate) }
@@ -128,7 +132,10 @@ function Connector({ to, i }: { to: PassNode; i: number }) {
   const ahead: boolean = to.state === 'pending' || to.state === 'skipped';
   const color: string = active ? 'var(--color-claude)' : 'var(--color-dim)';
   return (
-    <span className="absolute top-1/2 right-full h-0.5 -translate-y-1/2" style={{ width: GAP }}>
+    <span
+      className="absolute top-1/2 right-full h-0.5 -translate-y-1/2"
+      style={{ width: rem(GAP) }}
+    >
       <span
         className={cx('flow-fill absolute inset-0', active && 'flow-dash')}
         style={{
@@ -148,7 +155,7 @@ function LoopBack({ from, to, error }: { from: PassNode; to: PassNode; error?: s
   const reason: string = loopReason(from, to, error);
   const span: number = col(from.station) - col(to.station) + 1;
   // NOTE: the middle of the first and of the last station it spans.
-  const half = `calc((100% - ${(span - 1) * GAP}px) / ${span * 2})`;
+  const half = `calc((100% - ${rem((span - 1) * GAP)}) / ${span * 2})`;
   const line = 'border-human absolute border-dashed';
   return (
     <li
