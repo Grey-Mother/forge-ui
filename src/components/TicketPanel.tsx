@@ -15,10 +15,12 @@ import type {
   GateDecision,
   GateKind,
   OpenGate,
+  PullRequest,
   RunSummary,
   Ticket,
   TicketSummary,
 } from '../api/types';
+import { openable } from '../lib/artifacts';
 import * as Board from '../lib/board';
 import { ago, cx, dateTime, money, shortDay } from '../lib/format';
 import { RISK_MEANS, doingOf } from '../lib/pipeline';
@@ -124,18 +126,34 @@ function Comments({ gates }: { gates: Gate[] }) {
   );
 }
 
+/** The row of a pull request: a link, unless its url from an agent is no http(s) one. */
+function PullRow({ pr, children }: { pr: PullRequest; children: ReactNode }) {
+  if (!openable(pr.url))
+    return (
+      <div title={pr.merge_error} className="tk-row">
+        {children}
+      </div>
+    );
+
+  return (
+    <a
+      href={pr.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={pr.merge_error ?? 'Open on GitHub'}
+      className="tk-row"
+    >
+      {children}
+      <Icon name="arrow" size={11} className="text-muted" />
+    </a>
+  );
+}
+
 function Pulls({ ticket }: { ticket: TicketSummary }) {
   return (
     <Cut title="Pull requests">
       {ticket.pull_requests?.map((pr) => (
-        <a
-          key={pr.url}
-          href={pr.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={pr.merge_error ?? 'Open on GitHub'}
-          className="tk-row"
-        >
+        <PullRow key={pr.url} pr={pr}>
           <Icon
             name={pr.merged ? 'merged' : 'pr'}
             className={pr.merged ? 'text-ok' : pr.merge_error ? 'text-bad' : 'text-muted'}
@@ -147,8 +165,7 @@ function Pulls({ ticket }: { ticket: TicketSummary }) {
           <span className={cx('ml-auto text-[12.5px]', pr.merge_error ? 'text-bad' : 'text-muted')}>
             {pr.merged ? 'Merged' : pr.merge_error ? 'Couldn’t merge' : ''}
           </span>
-          <Icon name="arrow" size={11} className="text-muted" />
-        </a>
+        </PullRow>
       ))}
     </Cut>
   );

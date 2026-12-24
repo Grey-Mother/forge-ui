@@ -172,6 +172,26 @@ it('approves, and rejects only when asked twice', async () => {
   await waitFor(() => expect(address()).toBe(''));
 });
 
+it('links a pull request only to a web page', async () => {
+  const pull = {
+    repository: 'example/api',
+    number: 7,
+    url: 'https://github.com/example/api/pull/7',
+  };
+  const odd = { repository: 'example/web', number: 9, url: 'ftp://example.com/9' };
+  vi.mocked(fetch).mockImplementation((url) => {
+    const waiting = { ...TICKETS[3]!, pull_requests: [pull, odd] };
+
+    return Promise.resolve(
+      new Response(JSON.stringify(isList(url) ? { ...LIST, data: [waiting] } : waiting)),
+    );
+  });
+  renderBoard('/?ticket=GM-004');
+  const pulls = within((await openTicket()).getByRole('region', { name: 'Pull requests' }));
+  expect(pulls.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([pull.url]);
+  expect(pulls.getByText(/web/)).toBeInTheDocument();
+});
+
 it('keeps the changes asked for on the code when its ticket is closed and opened again', async () => {
   const user = userEvent.setup();
   reply = TICKETS[3]!;
