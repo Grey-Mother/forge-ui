@@ -3,6 +3,9 @@
 @import '@fontsource-variable/geist-mono';
 @import '@fontsource/instrument-serif/400-italic.css';
 
+/* `dark:` follows the app's own theme, not the computer's. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* Hairline, as the Grey Mother board: white canvas, near-black ink, 1px lines, soft layered
    shadows, nothing loud. Colour means something: orange is a person's checkpoint, coral is an
    agent at work, green is done. Dark mode keeps the layout and swaps the tokens. */

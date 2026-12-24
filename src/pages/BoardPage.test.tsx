@@ -906,6 +906,24 @@ describe('while forge has yet to answer', () => {
     expect(approve).toBeEnabled();
   });
 
+  it('drops the refusal of an approve once changes are asked for instead', async () => {
+    const user = userEvent.setup();
+    reply = TICKETS[3]!;
+    answering((_, method) =>
+      method === 'PATCH' ? json({ description: 'Not now' }, 409) : undefined,
+    );
+
+    renderBoard('/?ticket=GM-004');
+    const panel = await openTicket();
+    await user.click(panel.getByRole('button', { name: 'Approve and merge' }));
+    expect(await panel.findByRole('alert')).toHaveTextContent('Not now');
+    await user.click(panel.getByRole('button', { name: 'Request changes' }));
+    expect(panel.queryByText('Not now')).toBeNull();
+    await user.type(panel.getByRole('textbox', { name: 'What to change' }), 'Add a test');
+    await user.click(panel.getByRole('button', { name: 'Send' }));
+    expect(await panel.findByRole('alert')).toHaveTextContent('Not now');
+  });
+
   it('reads a plan again when it was edited in place', async () => {
     let plan = { ...PLAN, content: PLAN_TEXT };
     answering((url) => {

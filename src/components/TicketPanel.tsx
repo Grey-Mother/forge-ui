@@ -379,6 +379,12 @@ function Decision({
     setArmed(!armed);
     setRefusalOld(true);
   };
+
+  const ask = () => {
+    setAsking(!asking);
+    setRefusalOld(true);
+  };
+
   const decide = () => {
     setRefusalOld(false);
     send(status, status === 'changes_requested' ? changes.trim() : undefined);
@@ -416,11 +422,7 @@ function Decision({
           {sendLabels(gate.kind)[status]}
         </button>
         {!armed && canAskChanges(gate) && (
-          <button
-            type="button"
-            className="tk-btn tk-line"
-            onClick={canAskHere ? () => setAsking(!asking) : onPlan}
-          >
+          <button type="button" className="tk-btn tk-line" onClick={canAskHere ? ask : onPlan}>
             {asking ? 'Back' : 'Request changes'}
           </button>
         )}
