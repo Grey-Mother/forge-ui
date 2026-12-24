@@ -34,7 +34,7 @@ export function signedIn(role: Role = 'admin'): QueryClient {
 export interface Write {
   url: string;
   method?: string;
-  body: unknown;
+  body?: unknown;
 }
 
 /** Every request with a method that went to the stubbed `fetch`: the writes sent to forge. */
@@ -45,7 +45,7 @@ export function writes(): Write[] {
     .map(([url, init]) => ({
       url: String(url),
       method: init?.method,
-      body: JSON.parse(String(init?.body)) as unknown,
+      ...(init?.body && { body: JSON.parse(String(init.body)) as unknown }),
     }));
 
   return sent;

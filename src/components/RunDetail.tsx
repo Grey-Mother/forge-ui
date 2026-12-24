@@ -6,11 +6,13 @@ import type {
   ReviewVerdict,
   Run,
   RunUsage,
+  RunSummary,
   Ticket,
 } from '../api/types';
 import { openable } from '../lib/artifacts';
-import { ago, cx, dateTime, duration, money } from '../lib/format';
-import { isAgentOn, PASS_LABEL, type PassNode, type PassState } from '../lib/passes';
+import { ago, cx, dateTime, duration } from '../lib/format';
+import { TOKEN_FIELDS, PASS_LABEL, paymentOf, isAgentOn, isOnPlan, spentOn } from '../lib/passes';
+import type { PassState, PassNode, Payment } from '../lib/passes';
 import { ArtifactLink } from './ArtifactLink';
 import { FoldedMarkdown, Markdown } from './Markdown';
 import { STEP_COLOR } from './StationTrack';
@@ -47,14 +49,6 @@ const VERDICT: Record<ReviewVerdict, { label: string; className: string }> = {
   comment: { label: 'comments', className: 'text-muted' },
 };
 
-const TOKENS: [keyof RunUsage, string][] = [
-  ['input_tokens', 'input'],
-  ['output_tokens', 'output'],
-  ['reasoning_tokens', 'reasoning'],
-  ['cache_read_tokens', 'cache read'],
-  ['cache_write_tokens', 'cache write'],
-];
-
 const textOf = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value : undefined;
 
@@ -86,6 +80,21 @@ function Meta({ label, children }: { label: string; children: ReactNode }) {
       <dt className="label">{label}</dt>
       <dd className="text-title font-semibold tabular-nums">{children}</dd>
     </div>
+  );
+}
+
+/** Who paid, and why not the plan. Nothing for a run from before forge took AI plans. */
+function PaidBy({ run }: { run: RunSummary }): ReactNode {
+  const payment: Payment | undefined = paymentOf(run);
+  if (!payment) return null;
+
+  return (
+    <Meta label="payment">
+      {payment.payer}
+      {payment.reason && (
+        <span className="text-muted block text-caption font-normal">{payment.reason}</span>
+      )}
+    </Meta>
   );
 }
 
@@ -201,7 +210,7 @@ function Usage({ run }: { run: Run }) {
     ['requested', dateTime(run.created)],
     ['started', run.started && dateTime(run.started)],
     ['finished', run.finished && dateTime(run.finished)],
-    ...TOKENS.map(([field, label]): [string, string | undefined] => [
+    ...TOKEN_FIELDS.map(([field, label]): [string, string | undefined] => [
       `${label} tokens`,
       run.usage?.[field]?.toLocaleString('en-US'),
     ]),
@@ -355,6 +364,39 @@ export function Detail({
   );
 }
 
+function RunFacts({
+  record,
+  run,
+  state,
+}: {
+  record: RunSummary;
+  run?: Run;
+  state: PassState;
+}): ReactNode {
+  const usage: RunUsage | undefined = run?.usage;
+
+  return (
+    <dl className="flex flex-wrap gap-x-8 gap-y-2">
+      <Meta label="time">{runTime(run, state) ?? '–'}</Meta>
+      <Meta label={isOnPlan(record) ? 'used' : 'cost'}>{spentOn(record, usage) ?? '–'}</Meta>
+      <PaidBy run={record} />
+      <Meta label="model">{usage?.model ?? '–'}</Meta>
+    </dl>
+  );
+}
+
+const isRunning = (state: PassState): boolean => state === 'running';
+
+function AtWork({ state }: { state: PassState }): ReactNode {
+  return (
+    <p className="text-muted text-body">
+      {isRunning(state)
+        ? 'The agent is at work. What it made shows here once it is done.'
+        : 'Waiting for an agent to pick it up.'}
+    </p>
+  );
+}
+
 /** The picked stop: its run in full, as GET /v1/tickets/{id}/runs/{run_id} has it. */
 export function StopDetail({
   ticket,
@@ -378,18 +420,8 @@ export function StopDetail({
     >
       {node.run ? (
         <>
-          <dl className="flex flex-wrap gap-x-8 gap-y-2">
-            <Meta label="time">{runTime(run, node.state) ?? '–'}</Meta>
-            <Meta label="cost">{money(node.run.cost_usd)}</Meta>
-            <Meta label="model">{run?.usage?.model ?? '–'}</Meta>
-          </dl>
-          {isAgentOn(node.state) && (
-            <p className="text-muted text-body">
-              {node.state === 'running'
-                ? 'The agent is at work. What it made shows here once it is done.'
-                : 'Waiting for an agent to pick it up.'}
-            </p>
-          )}
+          <RunFacts record={node.run} run={run} state={node.state} />
+          {isAgentOn(node.state) && <AtWork state={node.state} />}
           {run ? (
             <RunBody run={run} ticket={ticket} isLatest={isLatest} />
           ) : (

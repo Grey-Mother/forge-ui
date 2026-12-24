@@ -65,6 +65,12 @@ export interface Risk {
   reason?: string;
 }
 
+/** What pays for a run: the AI plan of the ticket's creator, or `gateway`, LiteLLM. */
+export type Payer = 'plan' | 'gateway';
+
+/** Why the plan could not pay for this run, or for the one before it when this one is on LiteLLM. */
+export type FallbackReason = 'no_token' | AiProblem;
+
 /** One run: an attempt of a station on the ticket. Its id is the run_id. */
 export interface RunSummary {
   id: string;
@@ -73,6 +79,9 @@ export interface RunSummary {
   attempt: number;
   /** In US dollars; left out until the run's report sent one, and by a forge up to 1.3.0. */
   cost_usd?: number;
+  /** Left out by a forge without AI plans, and on its older runs. */
+  paid_by?: Payer;
+  fallback_reason?: FallbackReason;
 }
 
 /** What a run used. Forge keeps only the fields that fit, so any may be missing. */
@@ -265,6 +274,8 @@ export interface User {
   invited_by?: string;
   created: string;
   modified: string;
+  /** Their AI plans, which forge shows admins only; left out when they have none. */
+  ai_credentials?: AiCredential[];
 }
 
 /** Who is signed in, and what their role lets them do besides reading. */
@@ -303,6 +314,28 @@ export interface CreateToken extends Pick<Token, 'name' | 'access'> {
 
 /** The only answer that has the token itself. */
 export interface CreatedToken extends Token {
+  token: string;
+}
+
+/** The AI providers whose plans can pay for runs. */
+export type AiProvider = 'claude';
+
+/** Why a plan did not pay: its provider refused the token, or the plan ran out for now. */
+export type AiProblem = 'refused' | 'limit';
+
+/** A person's own AI plan. Forge never shows its token again. */
+export interface AiCredential {
+  user_id: string;
+  provider: AiProvider;
+  problem?: AiProblem;
+  /** When a run last had the problem. */
+  last_failed?: string;
+  /** When this token was saved. */
+  created: string;
+}
+
+/** The body of PUT /v1/users/me/ai-credentials/{provider}. */
+export interface SaveAiCredential {
   token: string;
 }
 

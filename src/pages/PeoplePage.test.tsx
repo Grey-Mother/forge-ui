@@ -1,8 +1,8 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { InviteUser, Role, UpdateUser, User } from '../api/types';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AiCredential, InviteUser, Role, UpdateUser, User } from '../api/types';
 import { ChangeRoleDialog } from '../components/ChangeRoleDialog';
 import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
 import { Component as PeoplePage } from './PeoplePage';
@@ -39,13 +39,21 @@ function renderPeople({
   role = 'admin',
   people = PEOPLE,
   refusal,
-}: { role?: Role; people?: User[]; refusal?: () => Response } = {}) {
+  removePlan = () => new Response(null, { status: 204 }),
+}: {
+  role?: Role;
+  people?: User[];
+  refusal?: () => Response;
+  /** What forge answers when an admin removes someone's AI plan. */
+  removePlan?: () => Response;
+} = {}) {
   const fetchMock = vi.fn<typeof fetch>((input, init) => {
     const url = String(input);
     const body = init?.body
       ? (JSON.parse(String(init.body)) as InviteUser & UpdateUser)
       : undefined;
     if (url.endsWith('/users/me')) return Promise.resolve(json(meAs(role)));
+    if (url.includes('/ai-credentials')) return Promise.resolve(removePlan());
     if (body && refusal) return Promise.resolve(refusal());
     if (init?.method === 'POST')
       return Promise.resolve(
@@ -310,5 +318,49 @@ describe('Changing access', () => {
       expect(toastText()).toBe('Jonas Levi (jonas@example.com) is invited again.'),
     );
     expect(screen.getByRole('dialog', { name: 'Invite people' })).toBeInTheDocument();
+  });
+});
+
+describe('AI plans', () => {
+  const NOAS: AiCredential = {
+    user_id: 'u-noa',
+    provider: 'claude',
+    created: '2026-12-22T10:15:00.000Z',
+  };
+  const REMOVE: string = 'Remove plan of Noa Levi';
+  const CONFIRM: string = 'Click again to remove plan of Noa Levi';
+  let people: User[];
+
+  beforeEach(() => {
+    people = PEOPLE.map((user) =>
+      user.id === NOAS.user_id ? { ...user, ai_credentials: [NOAS] } : { ...user },
+    );
+  });
+
+  it('shows an admin who has one, and removes it on the second click', async () => {
+    const removePlan = () => {
+      for (const user of people) delete user.ai_credentials;
+      return new Response(null, { status: 204 });
+    };
+    renderPeople({ people, removePlan });
+    expect(await screen.findAllByText('Claude plan')).toHaveLength(1);
+    const noa = await row('Noa Levi');
+    expect(noa.getByText('Claude plan')).toBeInTheDocument();
+    await press(REMOVE);
+    expect(writes()).toEqual([]);
+    await press(CONFIRM);
+    await waitFor(() => expect(screen.queryByText('Claude plan')).not.toBeInTheDocument());
+    expect(toastText()).toBe('The Claude plan of Noa Levi was removed.');
+    expect(writes()).toEqual([
+      { url: '/api/v1/users/u-noa/ai-credentials/claude', method: 'DELETE' },
+    ]);
+  });
+
+  it('says why forge did not remove one', async () => {
+    renderPeople({ people, removePlan: () => json({ description: 'Not now' }, 500) });
+    await press(REMOVE);
+    await press(CONFIRM);
+    await waitFor(() => expect(toastText()).toBe('Not now'));
+    expect(screen.getByText('Claude plan')).toBeInTheDocument();
   });
 });

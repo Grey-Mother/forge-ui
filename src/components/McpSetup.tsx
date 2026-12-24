@@ -7,6 +7,7 @@ import { toast } from '../lib/toast';
 import { ACCESS_NAME, accessFor } from '../lib/tokens';
 import { CopyButton } from './CopyButton';
 import { NewTokenDialog } from './NewTokenDialog';
+import { TwoClickButton } from './TwoClickButton';
 
 const TOKEN_PLACEHOLDER: string = '<your token>';
 
@@ -120,13 +121,11 @@ function Step({ title, children }: { title: string; children: ReactNode }) {
 
 function TokenRow({ me, token, onRevoked }: { me: Me; token: Token; onRevoked: () => void }) {
   const revoke = useRevokeToken();
-  const [armed, setArmed] = useState(false);
   const { id, name, access, expires, last_used } = token;
   // NOTE: made before their role changed: forge holds it to what the role allows now.
   const allowed: TokenAccess[] = accessFor(me);
   const isHeld: boolean = !allowed.includes(access);
-  const press = () => {
-    if (!armed) return setArmed(true);
+  const confirm = (): void => {
     revoke.mutate(id, {
       onSuccess: () => {
         toast(`“${name}” no longer works.`);
@@ -154,17 +153,7 @@ function TokenRow({ me, token, onRevoked }: { me: Me; token: Token; onRevoked: (
           · {last_used ? `last used ${ago(last_used)}` : 'never used'}
         </p>
       </div>
-      <button
-        type="button"
-        className="btn btn-sm btn-danger"
-        data-armed={armed}
-        disabled={revoke.isPending}
-        aria-label={armed ? `Click again to revoke ${name}` : `Revoke ${name}`}
-        onClick={press}
-        onBlur={() => setArmed(false)}
-      >
-        {armed ? 'Revoke?' : 'Revoke'}
-      </button>
+      <TwoClickButton verb="Revoke" what={name} busy={revoke.isPending} onConfirm={confirm} />
     </li>
   );
 }
