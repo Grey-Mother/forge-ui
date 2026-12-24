@@ -448,16 +448,16 @@ function DropHint({ hint, takes }: { hint: string; takes: boolean }) {
   );
 }
 
-/** The cards of a lane that are under its fold, kept current as it scrolls. */
-function useBelow(lane: RefObject<HTMLDivElement | null>) {
+/** The cards of a lane that are under its fold, kept current as it scrolls and as `cards` change. */
+function useBelow(lane: RefObject<HTMLDivElement | null>, cards: string) {
   const [below, setBelow] = useState<string[]>([]);
   const measure = () => {
     const box: HTMLDivElement | null = lane.current;
     if (!box) return;
     const end: number = box.scrollTop + box.clientHeight;
-    const cards: HTMLElement[] =
+    const inLane: HTMLElement[] =
       box.scrollHeight - end < 30 ? [] : [...box.querySelectorAll<HTMLElement>('[data-card]')];
-    const ids: string[] = cards
+    const ids: string[] = inLane
       .filter((card) => card.offsetTop + card.offsetHeight * 0.6 > end - 30)
       .map((card) => card.dataset.card ?? '');
     setBelow((was) => (was.join() === ids.join() ? was : ids));
@@ -470,7 +470,7 @@ function useBelow(lane: RefObject<HTMLDivElement | null>) {
     sizes.observe(lane.current);
     for (const card of lane.current.children) sizes.observe(card);
     return () => sizes.disconnect();
-  });
+  }, [lane, cards]);
 
   return { below, measure };
 }
@@ -534,11 +534,11 @@ function LaneCards({
   hint,
 }: LanesView & { column: Column; hint?: ReactNode }) {
   const lane = useRef<HTMLDivElement>(null);
-  const { below, measure } = useBelow(lane);
   const [limit, setLimit] = useState(DONE_SHOWN);
   const all: string[] = columns[column.id];
   const ids: string[] = column.id === 'done' ? all.slice(0, limit) : all;
   const older: number = all.length - ids.length;
+  const { below, measure } = useBelow(lane, `${ids.join()} ${older > 0}`);
   const total: number = Object.values(counts).reduce((sum, n) => sum + n, 0);
   const onMore = () => {
     const top: number = (lane.current?.clientHeight ?? 0) - 110;
@@ -783,6 +783,9 @@ function Lanes({ openColumn, ...view }: LanesView & { openColumn?: Board.ColumnI
   );
 }
 
+/** What can be open beside the board or over it. */
+const BESIDE = ['ticket', 'plan', 'new'] as const;
+
 /** What the board shows, kept in the URL: a view can be shared, and Back brings it back. */
 function useBoardView() {
   const [params, setParams] = useSearchParams();
@@ -792,18 +795,20 @@ function useBoardView() {
     latest.current = params;
   }, [params]);
 
-  const change = (next: URLSearchParams) => {
+  const change = (next: URLSearchParams, replace: boolean = true) => {
     latest.current = next;
-    setParams(next, { replace: true });
+    setParams(next, { replace });
   };
   const setFilter: EditFilter = (edit) =>
     change(Board.writeFilter(latest.current, edit(Board.readFilter(latest.current))));
   /** Writes what is given and takes the rest of `ticket`, `plan` and `new` away. */
-  const show = (beside: Partial<Record<'ticket' | 'plan' | 'new', string>> = {}) => {
+  const show = (beside: Partial<Record<(typeof BESIDE)[number], string>> = {}) => {
     const next: URLSearchParams = new URLSearchParams(latest.current);
-    for (const key of ['ticket', 'plan', 'new']) next.delete(key);
+    const was: number = BESIDE.filter((key) => next.has(key)).length;
+    for (const key of BESIDE) next.delete(key);
     for (const [key, value] of Object.entries(beside)) next.set(key, value);
-    change(next);
+    // NOTE: what opens is a step of its own, so Back closes it; from ticket to ticket is none.
+    change(next, Object.keys(beside).length <= was);
   };
   const setPipeline = (on: boolean) => {
     const next: URLSearchParams = new URLSearchParams(latest.current);

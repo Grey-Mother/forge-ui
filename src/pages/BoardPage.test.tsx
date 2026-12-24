@@ -2,7 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArtifactSummary, Role, Ticket, TicketSummary } from '../api/types';
 import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
@@ -92,6 +92,11 @@ afterEach(() => vi.unstubAllGlobals());
 
 const Address = () => <output data-testid="address">{useLocation().search}</output>;
 const address = (): string => screen.getByTestId('address').textContent ?? '';
+const Back = () => {
+  const navigate = useNavigate();
+
+  return <button onClick={() => void navigate(-1)}>Back in the browser</button>;
+};
 const openTicket = async () =>
   within(await screen.findByRole('complementary', { name: 'Open ticket' }));
 
@@ -99,9 +104,10 @@ function renderBoard(url = '/', role?: Role) {
   const client = signedIn(role);
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[url]}>
+      <MemoryRouter initialEntries={['/tickets/GM-009', url]}>
         <ToastProbe />
         <Address />
+        <Back />
         <Suspense fallback="loading">
           <Routes>
             <Route path="/" element={<BoardPage />} />
@@ -152,6 +158,40 @@ it('opens a ticket beside the board, by click or Enter, and Escape goes back to 
   expect(card).toHaveFocus();
   await user.keyboard('{Enter}');
   expect(address()).toBe('?ticket=GM-004');
+});
+
+it('goes back from the open ticket to the board, not off it', async () => {
+  const user = userEvent.setup();
+  reply = { ...TICKETS[1]!, runs: [] };
+  renderBoard('/?user=jonas');
+  await user.click((await column('Plan')).getByRole('button', { name: /Retry webhooks/ }));
+  expect(address()).toBe('?user=jonas&ticket=GM-002');
+  await user.click(screen.getByRole('button', { name: 'Back in the browser' }));
+  expect(address()).toBe('?user=jonas');
+  expect(await column('Plan')).toBeTruthy();
+});
+
+it('measures a lane again only when its cards change', async () => {
+  const made = vi.fn();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor() {
+        made();
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const user = userEvent.setup();
+  renderBoard();
+  await column('Backlog');
+  made.mockClear();
+  await user.click(screen.getByRole('button', { name: 'New ticket' }));
+  await user.type(await screen.findByRole('textbox', { name: /^Title/ }), 'T');
+  expect(made).not.toHaveBeenCalled();
+  await user.type(screen.getByRole('searchbox', { name: 'Search tickets' }), 'dark');
+  await waitFor(() => expect(made).toHaveBeenCalled());
 });
 
 it('approves, and rejects only when asked twice', async () => {
