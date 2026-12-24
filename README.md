@@ -126,8 +126,8 @@ pnpm integration-tests                # against that image
 pnpm devstack down                    # stop it and delete its data
 ```
 
-- It looks up forge's latest release each time it starts, in CI too. `FORGE_VERSION=1.4.0 pnpm devstack` picks one instead; a forge from before sign-in does not work with this UI.
-- `FORGE_BRANCH=my-branch pnpm devstack` builds forge from that branch, for a change that needs an unreleased forge. CI does this when forge has a branch with the same name as the UI's. Such a check says nothing about the released forge, so release forge before you merge the UI. `FORGE_PORT` and `UI_PORT` pick the ports.
+- It looks up forge's latest release each time it starts, and so does CI on `main`. `FORGE_VERSION=1.4.0 pnpm devstack` picks one instead; a forge from before sign-in does not work with this UI.
+- `FORGE_BRANCH=my-branch pnpm devstack` builds forge from that branch, for a change that needs an unreleased forge. CI does this for every branch but `main`, with forge's branch of the same name, or else forge's `main`. Such a check says nothing about the released forge, so release forge before you merge the UI. `FORGE_PORT` and `UI_PORT` pick the ports.
 - The UI container runs as a locked-down pod would: read-only root, no capabilities, not root.
 - No agent runs and GitHub is fake, so a started ticket waits for a run that never reports, and an approved merge fails.
 - `UI_URL=http://... pnpm integration-tests` tests a UI that runs somewhere else, in front of a forge with `AUTH_DISABLED=true`, since the tests do not sign in. It creates a ticket and deletes it.
