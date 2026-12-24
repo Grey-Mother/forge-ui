@@ -4,6 +4,7 @@ import { useCan, useCreateTicket } from '../api/queries';
 import type { CreateTicket, Priority, RiskLevel, Ticket, TicketType } from '../api/types';
 import { PRIORITIES, RISK_LEVELS, TICKET_TYPES } from '../api/types';
 import { nudge } from '../lib/nudge';
+import { TAG_MAX } from '../lib/ticketDraft';
 import { toast } from '../lib/toast';
 import { Field, invalidIf, isInvalid, useProblems, type Invalid, type Problems } from './Field';
 import { Dialog } from './Dialog';
@@ -15,7 +16,6 @@ const isTicketType = (value?: string): value is TicketType => TICKET_TYPES.some(
 const isPriority = (value?: string): value is Priority => PRIORITIES.some((p) => p === value);
 const isRiskLevel = (value?: string): value is RiskLevel => RISK_LEVELS.some((r) => r === value);
 export const TITLE_MAX: number = 300;
-const TAG_MAX: number = 100;
 /** In forge's own pipeline this level has no gates: it merges with nobody's approval. */
 export const isUngated = (level: RiskLevel): boolean => level === 'R0';
 const isTagTooLong = (tag: string): boolean => tag.length > TAG_MAX;

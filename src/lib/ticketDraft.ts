@@ -26,12 +26,13 @@ export const BLANK_DRAFT: TicketDraft = {
   tagProblem: '',
 };
 
-const MAX_TAG: number = 24;
+/** The longest tag forge's contract takes. */
+export const TAG_MAX: number = 100;
 const TAG = /^[\p{L}\p{M}\p{N}]+(-[\p{L}\p{M}\p{N}]+)*$/u;
 
 function tagProblem(tag: string): string {
   if (!TAG.test(tag)) return 'Use letters, numbers and dashes';
-  return tag.length > MAX_TAG ? `Keep a tag to ${MAX_TAG} characters` : '';
+  return tag.length > TAG_MAX ? `Keep a tag to ${TAG_MAX} characters` : '';
 }
 
 /**

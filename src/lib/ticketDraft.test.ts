@@ -15,6 +15,15 @@ it('makes tags of what a comma ends, and keeps a wrong one to fix', () => {
   });
 });
 
+it('takes a tag as long as forge does', () => {
+  const longest = 'a'.repeat(100);
+  expect(withTags(BLANK_DRAFT, `${longest},`)).toMatchObject({ tags: [longest], tagProblem: '' });
+  expect(withTags(BLANK_DRAFT, `${longest}a,`)).toMatchObject({
+    tags: [],
+    tagProblem: 'Keep a tag to 100 characters',
+  });
+});
+
 it('asks for the title, the description, then the criteria', () => {
   const titled = { ...BLANK_DRAFT, title: 'T' };
   expect(nextStep(BLANK_DRAFT)).toMatch(/build/);
