@@ -187,6 +187,20 @@ export interface TicketRead {
   retry: () => void;
 }
 
+/** Why the last read of `id` failed, until one succeeds: a query with no data drops it on asking again. */
+function useLastError(
+  id: string | undefined,
+  error: Error | null,
+  hasData: boolean,
+): Error | undefined {
+  const [last, setLast] = useState<{ id?: string; error: Error }>();
+  if (hasData && last) setLast(undefined);
+  if (!hasData && error && error !== last?.error) setLast({ id, error });
+  const lastError: Error | undefined = last?.id === id ? last?.error : undefined;
+
+  return lastError;
+}
+
 /** The same, beside the board: no suspense, and no ticket until forge has answered. */
 export function useTicketQuietly(id?: string): TicketRead {
   const refetching: Refetching = useRefetching();
@@ -196,11 +210,7 @@ export function useTicketQuietly(id?: string): TicketRead {
     ...refetching,
   });
 
-  const [last, setLast] = useState<{ id?: string; error: Error }>();
-  // NOTE: a query that never had data drops its error each time it asks again, so it is kept here.
-  if (!data && error && error !== last?.error) setLast({ id, error });
-  if (data && last) setLast(undefined);
-  const lastError: Error | undefined = last?.id === id ? last?.error : undefined;
+  const lastError: Error | undefined = useLastError(id, error, !!data);
 
   return {
     ticket: data,
@@ -278,7 +288,7 @@ export function useCreateTicket({ onSuccess, onError }: OnAnswer<Ticket> = {}) {
 
       return qc.invalidateQueries({ queryKey: LIST_KEY });
     },
-    onError: (refusal) => onError?.(refusal),
+    onError,
   });
 }
 
@@ -461,8 +471,8 @@ export function useDecideGate({
 
       return ticketId ? readDecided(ticketId) : undefined;
     },
-    onSuccess: (now, sent) => onSuccess?.(now, sent),
-    onError: (refusal) => onError?.(refusal),
+    onSuccess,
+    onError,
     onSettled: () => refreshAfterLast(qc),
   });
 }
