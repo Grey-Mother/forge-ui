@@ -20,6 +20,7 @@ const FACET_LABEL: Record<Board.Facet, string> = {
   tag: 'tag',
   priority: 'priority',
   risk: 'risk',
+  org: 'organization',
 };
 
 /** Changes the filter, given as it is at that moment. */
@@ -229,7 +230,7 @@ function FilterChips({ filter, onFilter, shown }: Filtering & { shown: number })
       <button
         type="button"
         className="label hover:text-ink ml-1 underline-offset-2 hover:underline"
-        onClick={() => onFilter((f) => ({ ...f, user: [], tag: [], priority: [], risk: [] }))}
+        onClick={() => onFilter(Board.clearFacets)}
       >
         clear all
       </button>
@@ -264,7 +265,7 @@ function Progress({ counts }: { counts: Record<Board.ColumnId, number> }) {
   );
 }
 
-/** One Filter button, also on F: creator, tag, priority, risk and closed tickets in a popover. */
+/** One Filter button, also on F: creator, tag, priority, risk, organization and closed tickets in a popover. */
 function FilterMenu({ tickets, filter, onFilter }: Filtering & { tickets: TicketSummary[] }) {
   const [open, setOpen] = useState(false);
   const [close] = useState(() => () => setOpen(false));
@@ -350,7 +351,9 @@ function FacetGroup({
   const counted: [string, number][] = Board.countBy(tickets, Board.FACET_VALUES[facet]);
   const counts: Map<string, number> = new Map(counted);
   const options: readonly string[] = FACET_OPTIONS[facet] ?? counted.map(([value]) => value);
-  if (!options.length) return null;
+  // NOTE: one organization narrows nothing, so it is offered only once the tickets have two.
+  const isPointless: boolean = facet === 'org' && options.length < 2 && !filter.org.length;
+  if (!options.length || isPointless) return null;
   return (
     <fieldset>
       <legend className="label mb-1.5">{FACET_LABEL[facet]}</legend>

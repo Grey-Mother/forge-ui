@@ -1,4 +1,4 @@
-import { useNameOf } from '../api/queries';
+import { useNameOf, useSeveralOrganizations } from '../api/queries';
 import type { TicketSummary } from '../api/types';
 import { isClosed, isWaiting, isWaitingForChecks } from '../lib/board';
 import { ago, cx } from '../lib/format';
@@ -52,10 +52,19 @@ function CardCue({ ticket, onDecide }: CardProps) {
 
 function CardFoot({ ticket, onDecide }: CardProps) {
   const nameOf = useNameOf();
+  // NOTE: with one organization every card would say the same, so it shows only once forge has several.
+  const several: boolean = useSeveralOrganizations();
+  const organization: string | undefined = several ? ticket.organization : undefined;
   return (
     <div className="border-line mt-2.5 flex items-center justify-between gap-2 border-t pt-2">
       {/* NOTE: no avatar, which on a card reads as the person assigned to it. */}
-      <span className="text-muted truncate text-caption" title={`Created by ${ticket.user_id}`}>
+      <span
+        className="text-muted truncate text-caption"
+        title={[organization && `In ${organization}`, `Created by ${ticket.user_id}`]
+          .filter(Boolean)
+          .join('. ')}
+      >
+        {organization && <span className="font-mono">{organization} · </span>}
         by {nameOf(ticket.user_id)}
       </span>
       <CardCue ticket={ticket} onDecide={onDecide} />

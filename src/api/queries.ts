@@ -41,6 +41,8 @@ const USERS_KEY = ['users'] as const;
 const TOKENS_KEY = ['tokens'] as const;
 /** How old what we know of the signed-in person may get before a page asks again. */
 const ME_STALE_MS: number = 60_000;
+/** How old the list of organizations may get before a new ticket or a return to the tab asks again. */
+const ORGANIZATIONS_STALE_MS: number = 60_000;
 const MAX_RETRIES: number = 1;
 
 const isSessionError = (error: unknown): boolean =>
@@ -158,6 +160,20 @@ const PIPELINE = { queryKey: ['pipeline'], queryFn: api.getPipeline, staleTime: 
 export const usePipeline = () => useSuspenseQuery(PIPELINE).data;
 /** Whether forge has answered, with the pipeline or an error: until then the page shows its skeleton. */
 export const usePipelineSettled = (): boolean => !useQuery(PIPELINE).isPending;
+
+// NOTE: they change only with a rollout of forge, but a tab open since before it must not miss a
+// second one: its new tickets would go to the default organization for good.
+const ORGANIZATIONS = {
+  queryKey: ['organizations'],
+  queryFn: api.listOrganizations,
+  staleTime: ORGANIZATIONS_STALE_MS,
+};
+
+/** The GitHub organizations forge works with; `data` is undefined until forge has answered. */
+export const useOrganizations = () => useQuery(ORGANIZATIONS);
+
+/** Whether forge works with more than one organization, so a ticket's own is worth showing. */
+export const useSeveralOrganizations = (): boolean => (useOrganizations().data?.length ?? 0) > 1;
 
 export function useTicket(id: string) {
   const refetching: Refetching = useRefetching();

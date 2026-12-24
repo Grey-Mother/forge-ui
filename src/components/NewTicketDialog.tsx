@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
-import { useCan, useCreateTicket } from '../api/queries';
+import { useCan, useCreateTicket, useOrganizations } from '../api/queries';
 import type { CreateTicket, Priority, RiskLevel, Ticket, TicketType } from '../api/types';
+import type { Organization } from '../api/types';
 import { PRIORITIES, RISK_LEVELS, TICKET_TYPES } from '../api/types';
 import { nudge } from '../lib/nudge';
+import { getPref, setPref } from '../lib/prefs';
 import { toast } from '../lib/toast';
 import { Field, invalidIf, isInvalid, useProblems, type Invalid, type Problems } from './Field';
 import { Dialog } from './Dialog';
@@ -70,7 +72,7 @@ function listsProblems({ dod, tags }: TicketText): Problems {
   return problems;
 }
 
-type Choices = Pick<CreateTicket, 'type' | 'priority' | 'risk' | 'status'>;
+type Choices = Pick<CreateTicket, 'type' | 'priority' | 'risk' | 'status' | 'organization'>;
 
 /** The form's choices that hold one of forge's values; an empty one is left to forge. */
 function choicesOf(form: Record<string, string>): Choices {
@@ -80,10 +82,19 @@ function choicesOf(form: Record<string, string>): Choices {
     ...(isPriority(form.priority) && { priority: form.priority }),
     ...(isRiskLevel(form.risk) && { risk: { level: form.risk, ...(reason && { reason }) } }),
     ...(isStatus(form.status) && { status: form.status }),
+    ...(form.organization && { organization: form.organization }),
   };
 
   return choices;
 }
+
+/**
+ * The form has the organization field only when forge works with several. It is then never left
+ * to forge: a ticket cannot change its organization later, so a person picks it.
+ */
+const organizationProblems = (form: Record<string, string>): Problems => ({
+  ...(form.organization === '' && { organization: 'Choose the organization.' }),
+});
 
 /** The form's text as the body of POST /v1/tickets, or what is wrong with it. */
 export function toCreateTicket(form: Record<string, string>): CreateTicket | Invalid {
@@ -91,6 +102,7 @@ export function toCreateTicket(form: Record<string, string>): CreateTicket | Inv
   const invalid: Invalid | undefined = invalidIf({
     ...wordsProblems(text),
     ...listsProblems(text),
+    ...organizationProblems(form),
     ...(isTooLong(form.reason) && {
       reason: `The risk reason can be at most ${REASON_MAX} characters.`,
     }),
@@ -306,14 +318,77 @@ function createdText(ticket: Ticket): string {
   return said;
 }
 
+/**
+ * Which organization the ticket is for, shown only when forge works with several. It starts at
+ * the one the last new ticket was given in this browser, and at none the first time.
+ */
+function OrganizationField({
+  organizations,
+  problems,
+}: {
+  organizations: Organization[];
+  problems: Problems;
+}) {
+  const last: string = getPref('organization') ?? '';
+  const start: string = organizations.some((o) => o.login === last) ? last : '';
+  return (
+    <Field
+      name="organization"
+      label="GitHub organization (cannot be changed later)"
+      problems={problems}
+    >
+      {(props) => (
+        <select {...props} defaultValue={start} required className="field w-full">
+          <option value="">choose…</option>
+          {organizations.map(({ login, name }) => (
+            <option key={login} value={login}>
+              {name}
+            </option>
+          ))}
+        </select>
+      )}
+    </Field>
+  );
+}
+
+/**
+ * Why a ticket cannot be sent yet for what forge said of its organizations, or undefined. A
+ * ticket sent without one lands in forge's default organization for good, so nothing is sent
+ * until the dialog knows whether there is a choice to make.
+ */
+function organizationsProblem({
+  isPending,
+  error,
+}: Pick<ReturnType<typeof useOrganizations>, 'isPending' | 'error'>): string | undefined {
+  if (isPending) return 'Forge has not said yet which organizations it works with. Try again.';
+  if (error) return `Forge did not say which organizations it works with: ${error.message}`;
+
+  return undefined;
+}
+
 /** Creating a ticket: what is wrong with each field, or forge's refusal as the form's problem. */
 function useCreateSubmit(onClose: () => void, onCreated?: (ticket: Ticket) => void) {
   const create = useCreateTicket();
   const navigate = useNavigate();
+  // NOTE: read here, not in submit: React Query renders again only for what a render has read.
+  const { data: choices = [], isPending, error, refetch } = useOrganizations();
+  // NOTE: one organization is no choice: forge gives the ticket its only one.
+  const offered: Organization[] = choices.length > 1 ? choices : [];
   const { problems, setProblems, onInput } = useProblems();
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    // NOTE: with a picker up the person chooses, even when reading the list again has failed since.
+    const unknown: string | undefined = offered.length
+      ? undefined
+      : organizationsProblem({ isPending, error });
+    if (unknown) {
+      setProblems({ form: unknown });
+      // Asks again, so the next try can go through without losing what was typed.
+      if (error) void refetch();
+      return;
+    }
+
     const fields: Record<string, string> = textFieldsOf(e.currentTarget);
     const form: Record<string, string> = { ...fields, status: statusOf(e.nativeEvent) };
     const body: CreateTicket | Invalid = toCreateTicket(form);
@@ -327,6 +402,7 @@ function useCreateSubmit(onClose: () => void, onCreated?: (ticket: Ticket) => vo
     create.mutate(body, {
       onSuccess: (ticket) => {
         const said: string = createdText(ticket);
+        if (body.organization) setPref('organization', body.organization);
         toast(said);
         onCreated?.(ticket);
         onClose();
@@ -336,7 +412,7 @@ function useCreateSubmit(onClose: () => void, onCreated?: (ticket: Ticket) => vo
     });
   };
 
-  return { problems, onInput, submit, pending: create.isPending };
+  return { problems, onInput, submit, pending: create.isPending, organizations: offered };
 }
 
 function NewTicketButtons({
@@ -384,7 +460,7 @@ export function NewTicketDialog({
   defaults?: Record<string, string>;
   onCreated?: (ticket: Ticket) => void;
 }) {
-  const { problems, onInput, submit, pending } = useCreateSubmit(onClose, onCreated);
+  const { problems, onInput, submit, pending, organizations } = useCreateSubmit(onClose, onCreated);
   return (
     <Dialog title={title} onClose={onClose}>
       <form onSubmit={submit} onInput={onInput} noValidate className="flex min-h-0 flex-col">
@@ -394,6 +470,9 @@ export function NewTicketDialog({
             picks the repositories to change. Save to backlog keeps the ticket at intake until
             someone moves it to Plan. An R0 ticket is merged without asking anyone.
           </p>
+          {organizations.length > 0 && (
+            <OrganizationField organizations={organizations} problems={problems} />
+          )}
           <TicketFields defaults={defaults} problems={problems} editing={false} />
         </div>
         <NewTicketButtons error={problems.form} pending={pending} onClose={onClose} />

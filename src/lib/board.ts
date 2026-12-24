@@ -405,7 +405,7 @@ export type Scope = (typeof SCOPES)[number];
 const isScope = (value: string | null): value is Scope => SCOPES.some((s) => s === value);
 
 /** What a filter can narrow. Values of one facet add up; different facets narrow each other. */
-export const FACETS = ['user', 'tag', 'priority', 'risk'] as const;
+export const FACETS = ['user', 'tag', 'priority', 'risk', 'org'] as const;
 export type Facet = (typeof FACETS)[number];
 
 export interface TicketFilter extends Record<Facet, string[]> {
@@ -421,6 +421,8 @@ export const FACET_VALUES: Record<Facet, (t: TicketSummary) => string[]> = {
   tag: (t) => t.tags,
   priority: (t) => (t.priority ? [t.priority] : []),
   risk: (t) => [t.risk?.level ?? 'R3'],
+  // NOTE: a forge that works with one organization names none, and then there is nothing to pick.
+  org: (t) => (t.organization ? [t.organization] : []),
 };
 
 /** The board's filter as the URL has it, so a filtered board can be shared and survives Back. */
@@ -434,6 +436,7 @@ export function readFilter(params: URLSearchParams): TicketFilter {
     tag: params.getAll('tag'),
     priority: params.getAll('priority'),
     risk: params.getAll('risk'),
+    org: params.getAll('org'),
   };
 
   return filter;
@@ -470,6 +473,13 @@ export function inScope(t: TicketSummary, scope: Scope, me: string): boolean {
   if (scope === 'waiting') return isWaiting(t);
   if (scope === 'mine') return t.user_id === me;
   return true;
+}
+
+/** `filter` with no facet picked; search, scope and closed stay. */
+export function clearFacets(filter: TicketFilter): TicketFilter {
+  const none: Record<Facet, string[]> = { user: [], tag: [], priority: [], risk: [], org: [] };
+
+  return { ...filter, ...none };
 }
 
 /** How many values the filter's facets hold: search, scope and closed left out. */
