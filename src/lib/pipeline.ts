@@ -103,6 +103,12 @@ const WORKING: Record<Station, string> = {
   deploy: 'Merging…',
 };
 
+const NEEDS: Record<GateKind, string> = {
+  plan_approval: 'Needs approval',
+  code_review: 'Needs approval',
+  budget: 'Needs budget',
+};
+
 /** What happens to the ticket now, in a word or two. */
 export function doingOf(
   t: Pick<TicketSummary, 'station' | 'status' | 'gate'> & Pick<Partial<Ticket>, 'gates'>,
@@ -112,8 +118,7 @@ export function doingOf(
   );
   if (t.status === 'in_progress')
     return t.station === 'plan' && wasSentBack ? 'Updating plan…' : WORKING[t.station];
-  if (t.status === 'waiting' && t.gate)
-    return t.gate.kind === 'budget' ? 'Needs budget' : 'Needs approval';
+  if (t.status === 'waiting' && t.gate) return NEEDS[t.gate.kind];
 
   return STATUS_LABEL[t.status];
 }
