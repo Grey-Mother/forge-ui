@@ -92,6 +92,7 @@ beforeEach(() => {
     ),
   );
 });
+
 afterEach(() => {
   vi.unstubAllGlobals();
   Range.prototype.getBoundingClientRect = rectOfRange;
@@ -104,6 +105,7 @@ const Back = () => {
 
   return <button onClick={() => void navigate(-1)}>Back in the browser</button>;
 };
+
 const openTicket = async () =>
   within(await screen.findByRole('complementary', { name: 'Open ticket' }));
 

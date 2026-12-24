@@ -29,6 +29,20 @@ const IN: number = 2850;
 const BACK: number = 1500;
 const HOME: number = 4650;
 const END: number = 5600;
+/** The agent's little hop as he is poked, while he holds his breath. */
+const HOP_MS: number = 260;
+/** When he draws his arm, and how long that and putting it away take. */
+const DRAW_AT: number = 250;
+const DRAW_MS: number = 400;
+const SHEATHE_MS: number = 320;
+/** When the others pop up, how far apart, and how long each takes. */
+const CREW_AT: number = 230;
+const CREW_EVERY: number = 70;
+const CREW_MS: number = 320;
+/** Home again he bounces once, then breathes on. */
+const BOUNCE_AT: number = HOME + 250;
+const BREATHE_AT: number = HOME + 500;
+const SETTLE_MS: number = 450;
 
 interface Runner {
   /** How far in front of the agent he lines up. */
@@ -91,14 +105,17 @@ interface Puff {
   drift: number;
 }
 
+/** The part of its life in which a puff thickens; it thins out over the rest. */
+const PUFF_IN: number = 0.18;
+
 function drawPuff(puff: HTMLElement, { born, life, thick, up, drift }: Puff, now: number): void {
   const r: number = (now - born) / life;
   const isOn: boolean = r > 0 && r < 1;
   puff.style.display = isOn ? 'block' : 'none';
   if (!isOn) return;
   const u: number = 1 - (1 - r) * (1 - r);
-  const a: number = Math.min(1, u / 0.18);
-  const z: number = Math.max(0, (u - 0.18) / 0.82);
+  const a: number = Math.min(1, u / PUFF_IN);
+  const z: number = Math.max(0, (u - PUFF_IN) / (1 - PUFF_IN));
   const x: string = (-drift * (0.25 * a + 0.75 * z)).toFixed(2);
   const y: string = (-up * (0.3 * a + 0.7 * z)).toFixed(2);
   const scale: string = (0.35 + 0.5 * a + 0.95 * z).toFixed(3);
@@ -250,7 +267,7 @@ function takeShape(body: HTMLElement, live: HTMLElement): void {
 function armScale(t: number, i: number): number {
   if (!isAgent(i)) return 1;
 
-  return Math.max(0, pop(at(t, 250, 400))) * (1 - soft(at(t, HOME, 320)));
+  return Math.max(0, pop(at(t, DRAW_AT, DRAW_MS))) * (1 - soft(at(t, HOME, SHEATHE_MS)));
 }
 
 /** Everyone sways theirs a little while running, and a flag and a fire move on their own. */
@@ -289,14 +306,14 @@ const breathOf = (live: HTMLElement): number =>
 /** The agent holds his breath, and takes it back at the end, so the real one returns at this size. */
 function agentScale(t: number, live: HTMLElement): number {
   const breath: number =
-    (breathOf(live) - 1) * (1 - soft(at(t, 0, 260)) + soft(at(t, HOME + 500, 450)));
+    (breathOf(live) - 1) * (1 - soft(at(t, 0, HOP_MS)) + soft(at(t, BREATHE_AT, SETTLE_MS)));
 
-  return 1 + breath + Math.sin(at(t, HOME + 250, 450) * Math.PI) * 0.12;
+  return 1 + breath + Math.sin(at(t, BOUNCE_AT, SETTLE_MS) * Math.PI) * 0.12;
 }
 
 /** The others pop up in their own places, one after the other, once the words are gone. */
 const crewScale = (t: number, i: number, home: number): number =>
-  Math.max(0, Math.max(0, pop(at(t, 230 + i * 70, 320))) * (1 - home));
+  Math.max(0, Math.max(0, pop(at(t, CREW_AT + i * CREW_EVERY, CREW_MS))) * (1 - home));
 
 function runnerOf(stage: Stage, { ahead, size, lag }: Runner, i: number): Draw {
   const body: HTMLElement = bodyOf(stage, size, i);
@@ -306,7 +323,7 @@ function runnerOf(stage: Stage, { ahead, size, lag }: Runner, i: number): Draw {
 
   return (t) => {
     const home: number = isAgent(i) ? 0 : soft(at(t, HOME, 400));
-    const hop: number = isAgent(i) ? Math.sin(at(t, 0, 260) * Math.PI) * 7 : 0;
+    const hop: number = isAgent(i) ? Math.sin(at(t, 0, HOP_MS) * Math.PI) * 7 : 0;
     const x: string = (ahead * (1 - home) + dash(stage, t, lag)).toFixed(2);
     const y: string = (-stepOf(t, i, lag) - hop).toFixed(2);
     const scale: number = isAgent(i) ? agentScale(t, stage.live) : crewScale(t, i, home);

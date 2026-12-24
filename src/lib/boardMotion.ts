@@ -196,7 +196,7 @@ function dropHalf(
   const half: HTMLElement | undefined = copyTo(sky, receipt, style);
   if (!half) return;
   const fall: Animation = half.animate(falls, { duration: FALL_MS, fill: 'forwards' });
-  const land = () => {
+  const land = (): void => {
     half.remove();
     delete receipt.dataset.torn;
   };

@@ -85,6 +85,7 @@ function roomFor(commentsEnd: number, plan: HTMLElement, rail: HTMLElement): num
 function placeCard(card: HTMLElement, words: Range, box: HTMLElement, least: number): number {
   const at: number =
     words.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - CARD_PAD;
+
   const top: number = Math.max(least, at);
   card.style.top = `${top}px`;
 
@@ -101,7 +102,10 @@ function useLevel(
   /** Places every comment, and answers where the last one ends. */
   const placeAll = (box: HTMLElement, list: HTMLElement): number =>
     comments.reduce((next, comment) => {
-      const card = list.querySelector<HTMLElement>(`[data-comment="${comment.id}"]`);
+      const card: HTMLElement | null = list.querySelector<HTMLElement>(
+        `[data-comment="${comment.id}"]`,
+      );
+
       const words: Range | undefined = Plan.rangeOf(box, comment);
       if (card && words && beside) return placeCard(card, words, box, next);
       card?.style.removeProperty('top');
@@ -365,6 +369,7 @@ function useComments(draft: Plan.PlanDraft, onDraft: EditDraft) {
       ...d,
       comments: [...d.comments.filter((c) => c.text.trim()), { ...words, id, text: '' }],
     }));
+
     setOpen(id);
   };
 
@@ -397,6 +402,27 @@ const commentAt = (
     [...(Plan.rangeOf(box, c)?.getClientRects() ?? [])].some((rect) => isIn(rect, point)),
   );
 
+/** The comments to show: the ones with words, and the one being written. */
+const shownOf = (comments: Plan.PlanComment[], open?: number): Plan.PlanComment[] =>
+  Plan.inPlanOrder(comments).filter((c) => c.text.trim() || c.id === open);
+
+/** Marks the comments in the plan and keeps them beside it, with the open one in view. */
+function useCommentsBeside(
+  plan: RefObject<HTMLElement | null>,
+  rail: RefObject<HTMLElement | null>,
+  comments: Plan.PlanComment[],
+  open?: number,
+): () => void {
+  const isBeside: boolean = !useMedia('(max-width: 899px)');
+  useMarks(plan, comments, open);
+  const level = useLevel(plan, rail, comments, isBeside);
+  useEffect(() => {
+    if (isBeside) showComment(plan.current, rail.current, open);
+  }, [plan, rail, isBeside, open]);
+
+  return level;
+}
+
 /** The plan and, while it waits for this person, the comments on it. */
 function Reading({
   ticket,
@@ -419,21 +445,13 @@ function Reading({
   const plan = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLDivElement>(null);
   const [beside, setBeside] = useState<PartBeside>();
-  const isBeside: boolean = !useMedia('(max-width: 899px)');
   const { pending } = useSentDecision(gate?.id);
   // NOTE: the plan closes once forge has the decision, so no comment is added meanwhile.
   const canComment: boolean = !!gate && !pending;
   const { spot, drop } = usePicked(plan, canComment);
   const { open, setOpen, add, remove, write } = useComments(draft, onDraft);
-  const comments: Plan.PlanComment[] = gate
-    ? Plan.inPlanOrder(draft.comments).filter((c) => c.text.trim() || c.id === open)
-    : [];
-  useMarks(plan, comments, open);
-  const level = useLevel(plan, rail, comments, isBeside);
-  useEffect(() => {
-    if (isBeside) showComment(plan.current, rail.current, open);
-  }, [isBeside, open]);
-
+  const comments: Plan.PlanComment[] = gate ? shownOf(draft.comments, open) : [];
+  const level = useCommentsBeside(plan, rail, comments, open);
   useEscape((e) => {
     e.preventDefault();
     if (spot) drop();

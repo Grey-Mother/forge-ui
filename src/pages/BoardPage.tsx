@@ -297,23 +297,10 @@ function isMergeDrop(map: Board.ColumnMap, ticket: TicketSummary, overId: string
   return !!target && Board.mergesOnMove({ to: target }) && Board.dropsOn(ticket, target);
 }
 
-/** Drag and drop on the board: the preview while dragging, and what a drop asks forge. */
-function useBoardDrag(
-  tickets: TicketSummary[],
-  shown: TicketSummary[],
-  onMerge: (id: string) => void,
-) {
+/** Asks forge for what a drop on `overId` means, or says why it is refused. */
+function useDrop(settle: (map: Board.ColumnMap) => void, onMerge: (id: string) => void) {
   const act = useTicketAction();
-  const sensors: Dnd.SensorDescriptor<Dnd.SensorOptions>[] = useDragSensors();
-  const byId: ById = new Map(tickets.map((t) => [t.id, t]));
-  const base: Board.ColumnMap = Board.toColumns(shown);
-  const { ticketOf, endDrag, settle, ...drag } = useDragPreview(tickets, byId, base);
-  const onDragEnd = ({ active: dragged, over }: Dnd.DragEndEvent) => {
-    const ticket: TicketSummary | undefined = ticketOf(dragged.id);
-    endDrag();
-    if (!over || !ticket) return;
-    const board: DragBoard = { tickets, base, map: drag.columns };
-    const overId: string = String(over.id);
+  const drop = (board: DragBoard, ticket: TicketSummary, overId: string): void => {
     // NOTE: a merge cannot be undone, so a drop only opens the ticket, with the button for it.
     if (isMergeDrop(board.map, ticket, overId)) return onMerge(ticket.id);
     const settled: Board.ColumnMap = settleOn(board.map, ticket.id, overId);
@@ -324,6 +311,27 @@ function useBoardDrag(
     const moves: boolean = !!change.to || change.patch?.rank !== ticket.rank;
     if (moves) settle(settled);
     act.mutate(change);
+  };
+
+  return drop;
+}
+
+/** Drag and drop on the board: the preview while dragging, and what a drop asks forge. */
+function useBoardDrag(
+  tickets: TicketSummary[],
+  shown: TicketSummary[],
+  onMerge: (id: string) => void,
+) {
+  const sensors: Dnd.SensorDescriptor<Dnd.SensorOptions>[] = useDragSensors();
+  const byId: ById = new Map(tickets.map((t) => [t.id, t]));
+  const base: Board.ColumnMap = Board.toColumns(shown);
+  const { ticketOf, endDrag, settle, ...drag } = useDragPreview(tickets, byId, base);
+  const drop = useDrop(settle, onMerge);
+  const onDragEnd = ({ active: dragged, over }: Dnd.DragEndEvent) => {
+    const ticket: TicketSummary | undefined = ticketOf(dragged.id);
+    endDrag();
+    if (!over || !ticket) return;
+    drop({ tickets, base, map: drag.columns }, ticket, String(over.id));
   };
 
   const dnd: DndHandlers = {
@@ -800,7 +808,7 @@ function Lanes({ openColumn, ...view }: LanesView & { openColumn?: Board.ColumnI
 /** What can be open beside the board or over it. */
 const BESIDE = ['ticket', 'plan', 'new'] as const;
 /** What stands for a new ticket where another would be named by its id. */
-const NEW = 'new';
+const NEW = 'new' as const;
 
 type Opened = Partial<Record<(typeof BESIDE)[number], string>>;
 
@@ -829,6 +837,14 @@ const depthOf = (params: URLSearchParams): number => BESIDE.filter((key) => para
 const hasBeside = (params: URLSearchParams, beside: string): boolean =>
   beside === NEW ? params.has(NEW) : params.get('ticket') === beside;
 
+const viewIn = (params: URLSearchParams) => ({
+  filter: Board.readFilter(params),
+  pipeline: params.get('view') === 'pipeline',
+  ticketId: params.get('ticket') ?? undefined,
+  isReading: params.has('plan'),
+  isNew: params.has(NEW),
+});
+
 /** What the board shows, kept in the URL: a view can be shared, and Back brings it back. */
 function useBoardView() {
   const [params, setParams] = useSearchParams();
@@ -845,6 +861,7 @@ function useBoardView() {
 
   const setFilter: EditFilter = (edit) =>
     change(Board.writeFilter(latest.current, edit(Board.readFilter(latest.current))));
+
   const show = (beside: Opened = {}) => {
     const next: URLSearchParams = withBeside(latest.current, beside);
     // NOTE: what opens is a step of its own, so Back closes it; from ticket to ticket is none.
@@ -855,17 +872,7 @@ function useBoardView() {
   /** Right also long after a render, as it asks what is open now. */
   const isOpen = (beside: string): boolean => hasBeside(latest.current, beside);
 
-  return {
-    filter: Board.readFilter(params),
-    pipeline: params.get('view') === 'pipeline',
-    ticketId: params.get('ticket') ?? undefined,
-    isReading: params.has('plan'),
-    isNew: params.has('new'),
-    setFilter,
-    setPipeline,
-    show,
-    isOpen,
-  };
+  return { ...viewIn(params), setFilter, setPipeline, show, isOpen };
 }
 
 /** Nothing in the pipeline matches: say so, with the way out. The board's lanes just stay empty. */
