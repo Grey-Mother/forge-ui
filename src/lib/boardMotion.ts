@@ -107,6 +107,7 @@ function fly(sky: HTMLElement, from: Place, to: Place): void {
     top: `${to.y}px`,
     width: `${to.width}px`,
   });
+
   if (!copy) return;
   castShadow(copy);
   card.style.visibility = 'hidden';
@@ -114,6 +115,7 @@ function fly(sky: HTMLElement, from: Place, to: Place): void {
     duration: FLIGHT_MS,
     easing: 'cubic-bezier(.45,0,.2,1)',
   });
+
   const land = () => {
     copy.remove();
     card.style.visibility = '';
@@ -177,6 +179,7 @@ const TOP_FALLS: Keyframe[] = [
   { ...DROP, transform: 'translateY(-6px) rotate(1.5deg)' },
   { transform: 'translate(70px,150px) rotate(9deg)', opacity: 0 },
 ];
+
 const BOTTOM_FALLS: Keyframe[] = [
   FLAT,
   { ...DROP, transform: 'translateY(6px) rotate(-5deg)' },
@@ -197,9 +200,13 @@ function dropHalf(
     half.remove();
     delete receipt.dataset.torn;
   };
+
   fall.onfinish = land;
   fall.oncancel = land;
 }
+
+/** How far down the receipt tears. */
+const TEAR_AT: number = 0.46;
 
 /** Tears the open ticket's receipt in two, for a ticket that was rejected. */
 export function tear(board: HTMLElement | null, sky: HTMLElement | null): void {
@@ -207,7 +214,7 @@ export function tear(board: HTMLElement | null, sky: HTMLElement | null): void {
   if (!receipt || !sky || typeof receipt.animate !== 'function' || isStill()) return;
   const at: DOMRect = receipt.getBoundingClientRect();
   const origin: DOMRect = sky.getBoundingClientRect();
-  const middle: number = Math.round(at.height * 0.46);
+  const middle: number = Math.round(at.height * TEAR_AT);
   const rag: string[] = ragOf(at.width, middle);
   const styleOf = (clip: string[]): Partial<CSSStyleDeclaration> => ({
     left: `${at.left - origin.left}px`,

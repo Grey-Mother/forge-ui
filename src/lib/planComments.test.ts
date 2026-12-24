@@ -28,6 +28,7 @@ it('reads a heading without the marks that close it, however long the line is', 
     { line: 1, text: 'Goal' },
     { line: 2, text: `C#${spaces}x` },
   ]);
+
   // NOTE: a regex that goes back over the spaces takes a minute here, and this a few ms.
   expect(performance.now() - started).toBeLessThan(1_000);
 });

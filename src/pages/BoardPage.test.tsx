@@ -179,10 +179,12 @@ it('measures a lane again only when its cards change', async () => {
       constructor() {
         made();
       }
+
       observe() {}
       disconnect() {}
     },
   );
+
   const user = userEvent.setup();
   renderBoard();
   await column('Backlog');
@@ -218,6 +220,7 @@ it('links a pull request only to a web page', async () => {
     number: 7,
     url: 'https://github.com/example/api/pull/7',
   };
+
   const odd = { repository: 'example/web', number: 9, url: 'ftp://example.com/9' };
   vi.mocked(fetch).mockImplementation((url) => {
     const waiting = { ...TICKETS[3]!, pull_requests: [pull, odd] };
@@ -226,6 +229,7 @@ it('links a pull request only to a web page', async () => {
       new Response(JSON.stringify(isList(url) ? { ...LIST, data: [waiting] } : waiting)),
     );
   });
+
   renderBoard('/?ticket=GM-004');
   const pulls = within((await openTicket()).getByRole('region', { name: 'Pull requests' }));
   expect(pulls.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([pull.url]);
@@ -485,6 +489,7 @@ describe('while forge has yet to answer', () => {
   const LONG_ENOUGH_TO_RETRY = { timeout: 4_000 };
   const json = (body: unknown, status = 200): Response =>
     new Response(JSON.stringify(body), { status });
+
   const listOf = (...changed: TicketSummary[]): Response => {
     const data = TICKETS.map((t) => changed.find(({ id }) => id === t.id) ?? t);
     return json({ ...LIST, data });
@@ -521,20 +526,24 @@ describe('while forge has yet to answer', () => {
         isDecided = true;
         return json({});
       }
+
       if (isList(url))
         return isDecided
           ? listOf({ ...PLANNED, gate: undefined, status: 'in_progress' })
           : listOf(PLANNED);
+
       if (isTicket(url, 'GM-002')) return isDecided ? read.response : json(READ_PLANNED);
 
       return undefined;
     });
+
     renderBoard('/?ticket=GM-002&plan=1');
     const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
     await user.type(
       await reader.findByRole('textbox', { name: 'Comment on the whole plan' }),
       'Shorter',
     );
+
     await user.click(reader.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(toastText()).toBe('GM-002: changes requested on the plan.'));
     await waitFor(() => expect(address()).toBe(''));
@@ -651,6 +660,7 @@ describe('while forge has yet to answer', () => {
 
       return isDown ? json({ description: 'Forge is down' }, 500) : json(READ_PLANNED);
     });
+
     renderBoard('/?ticket=GM-002');
     const panel = await openTicket();
     expect(await panel.findByText('Forge is down', {}, LONG_ENOUGH_TO_RETRY)).toBeInTheDocument();
@@ -679,6 +689,7 @@ describe('while forge has yet to answer', () => {
 
         return isTicket(url, 'GM-002') ? json(READ_PLANNED) : undefined;
       });
+
       renderBoard('/?ticket=GM-002');
       const opener = await (await openTicket()).findByRole('button', { name: 'The plan' });
       await user.click(opener);
@@ -697,6 +708,7 @@ describe('while forge has yet to answer', () => {
 
       return isTicket(url, 'GM-002') ? json(READ_PLANNED) : undefined;
     });
+
     renderBoard('/?ticket=GM-002&plan=1');
     const reader = await screen.findByRole('region', { name: 'Plan for GM-002' });
     expect(screen.getByRole('searchbox', { hidden: true }).closest('[inert]')).not.toBeNull();
@@ -722,6 +734,7 @@ describe('while forge has yet to answer', () => {
 
       return isTicket(url, 'GM-002') ? json(read) : undefined;
     });
+
     const client = renderBoard('/?ticket=GM-002&plan=1');
     const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
     expect(await reader.findByText('One per wait.')).toBeInTheDocument();

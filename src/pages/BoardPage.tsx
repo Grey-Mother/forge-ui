@@ -469,9 +469,11 @@ function useBelow(lane: RefObject<HTMLDivElement | null>, cards: string) {
     const end: number = box.scrollTop + box.clientHeight;
     const inLane: HTMLElement[] =
       box.scrollHeight - end < FOLD_PX ? [] : [...box.querySelectorAll<HTMLElement>('[data-card]')];
+
     const ids: string[] = inLane
       .filter((card) => card.offsetTop + card.offsetHeight * CARD_SHOWN > end - FOLD_PX)
       .map((card) => card.dataset.card ?? '');
+
     setBelow((was) => (was.join() === ids.join() ? was : ids));
   };
   const onResize = useEffectEvent(measure);
@@ -813,6 +815,7 @@ function useBoardView() {
     latest.current = next;
     setParams(next, { replace });
   };
+
   const setFilter: EditFilter = (edit) =>
     change(Board.writeFilter(latest.current, edit(Board.readFilter(latest.current))));
   /** Writes what is given and takes the rest of `ticket`, `plan` and `new` away. */
@@ -824,6 +827,7 @@ function useBoardView() {
     // NOTE: what opens is a step of its own, so Back closes it; from ticket to ticket is none.
     change(next, Object.keys(beside).length <= was);
   };
+
   const setPipeline = (on: boolean) => {
     const next: URLSearchParams = new URLSearchParams(latest.current);
     if (on) next.set('view', 'pipeline');
@@ -920,8 +924,7 @@ function Trouble() {
   );
 }
 
-// NOTE: clipped, not hidden: a new ticket's title takes the focus while its panel is still coming in from
-// outside, and a hidden overflow would scroll the whole board to it.
+// NOTE: clipped, not hidden: the focus going to a panel still coming in would scroll the board.
 const FRAME =
   'relative -mb-6 flex h-dvh min-h-[480px] flex-col gap-4 overflow-clip px-7 pt-[22px] max-[699px]:h-[calc(100dvh-3.5rem)] max-[699px]:px-4 max-[699px]:pt-4';
 
@@ -1020,6 +1023,7 @@ function useDrafts() {
 
   return { ticket, setTicket, planOf, editPlan, changesOf, writeChanges };
 }
+
 type Drafts = ReturnType<typeof useDrafts>;
 
 /** What the filter leaves of the tickets, and how many each column holds without it. */
@@ -1029,6 +1033,7 @@ function useShown(tickets: TicketSummary[], filter: Board.TicketFilter) {
   const isOnBoard = (t: TicketSummary): boolean => filter.closed || !Board.isClosed(t);
   const isShown = (t: TicketSummary): boolean =>
     isOnBoard(t) && Board.inScope(t, filter.scope, me) && Board.matchesFilter(t, filter, nameOf);
+
   const onBoard: TicketSummary[] = tickets.filter(isOnBoard);
   const shown: TicketSummary[] = onBoard.filter(isShown);
   const columns: Board.ColumnMap = Board.toColumns(onBoard);
@@ -1099,6 +1104,7 @@ function useAnswers(
     if (rejected) tear(page.current, sky.current);
     view.show();
   };
+
   const creating = useCreate({ draft: drafts.ticket, onDraft: drafts.setTicket }, () => {
     drafts.setTicket(BLANK_DRAFT);
     if (isStillOpen(NEW)) view.show();
@@ -1159,6 +1165,7 @@ function TicketBoard() {
     () => (canDecide ? tickets : tickets.map(Board.withoutGate)),
     [tickets, canDecide],
   );
+
   const view: BoardView = useBoardView();
   const { filter, pipeline, setFilter, show } = view;
   const drafts: Drafts = useDrafts();
@@ -1169,7 +1176,6 @@ function TicketBoard() {
   const beside: Beside = useBeside(tickets, view);
   const { open, plan, isReaderOpen } = beside;
   const answers: Answers = useAnswers(page, sky, view, drafts);
-
   const toggle = (id: string) => (id === view.ticketId ? show() : show({ ticket: id }));
   const drag = useBoardDrag(movable, movable.filter(isShown), (id) => show({ ticket: id }));
   // NOTE: the drag works on tickets without the gates this person cannot decide; the cards show all.

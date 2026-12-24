@@ -105,10 +105,12 @@ function useLevel(
         box.getBoundingClientRect().top +
         box.scrollTop -
         CARD_PAD;
+
       const top: number = Math.max(next, at);
       card.style.top = `${top}px`;
       next = top + card.offsetHeight + GAP;
     }
+
     const room: number = beside ? roomFor(next, box, list) : 0;
     box.style.paddingBottom = room > 0 ? `max(${rem(PLAN_END)}, ${room}px)` : '';
     list.style.transform = beside ? `translateY(${-box.scrollTop}px)` : '';
@@ -311,12 +313,12 @@ function Decide({
 }
 
 /** The button beside the part of the plan under the pointer, to comment on all of it. */
-interface Beside {
+interface PartBeside {
   part: HTMLElement;
   top: number;
 }
 
-function besideOf(e: ReactPointerEvent<HTMLElement>): Beside | undefined {
+function besideOf(e: ReactPointerEvent<HTMLElement>): PartBeside | undefined {
   const part = e.target instanceof Element && e.target.closest<HTMLElement>('[data-line]');
   if (!part || /^H\d$/.test(part.tagName)) return undefined;
   const box: HTMLElement = e.currentTarget;
@@ -334,12 +336,13 @@ function scrollToLine(box: HTMLElement | null, line: number): void {
   if (!box || !part) return;
   const top: number =
     part.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - LINE_ROOM;
+
   box.scrollTo({ top, behavior: isStill() ? 'auto' : 'smooth' });
 }
 
 /** Scrolls the plan until the open comment is above the form under the rail. */
 function showComment(plan: HTMLElement | null, rail: HTMLElement | null, id?: number): void {
-  const card = rail?.querySelector(`[data-comment="${id}"]`);
+  const card: Element | null | undefined = rail?.querySelector(`[data-comment="${id}"]`);
   const view: HTMLElement | null | undefined = rail?.parentElement;
   if (!plan || !card || !view) return;
   const hidden: number = card.getBoundingClientRect().bottom - view.getBoundingClientRect().bottom;
@@ -360,10 +363,12 @@ function useComments(draft: Plan.PlanDraft, onDraft: EditDraft) {
     }));
     setOpen(id);
   };
+
   const remove = (id: number) => {
     onDraft((d) => ({ ...d, comments: d.comments.filter((c) => c.id !== id) }));
     setOpen(undefined);
   };
+
   const write = (id: number, text: string) =>
     onDraft((d) => ({ ...d, comments: d.comments.map((c) => (c.id === id ? { ...c, text } : c)) }));
 
@@ -409,7 +414,7 @@ function Reading({
 }) {
   const plan = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLDivElement>(null);
-  const [beside, setBeside] = useState<Beside>();
+  const [beside, setBeside] = useState<PartBeside>();
   const isBeside: boolean = !useMedia('(max-width: 899px)');
   const { spot, drop } = usePicked(plan, !!gate);
   const { open, setOpen, add, remove, write } = useComments(draft, onDraft);
@@ -450,7 +455,7 @@ function Reading({
         className="relative min-h-0 min-w-0 flex-1 overflow-y-auto px-6 pt-[22px] pb-20"
         onScroll={level}
         onPointerOver={(e) => {
-          const over: Beside | undefined = gate && besideOf(e);
+          const over: PartBeside | undefined = gate && besideOf(e);
           if (over) setBeside(over);
         }}
         onClick={(e) => gate && onPress({ x: e.clientX, y: e.clientY })}
@@ -561,6 +566,7 @@ function Content({
     e.preventDefault();
     reading.onClose();
   });
+
   if (error && !data) return <p className="text-bad p-7">{error.message}</p>;
   if (data && isText) return <Reading content={data.content} {...reading} />;
 

@@ -22,8 +22,7 @@ interface Stage {
 /** The width the agent is drawn at here; on the card it is as much bigger as the whole UI. */
 const AGENT_PX: number = 14;
 
-/* In ms: they line up and stand still until GO, take OUT to leave on the right, come back in at IN
-   for BACK, go home at HOME, and it is over at END. */
+// NOTE: in ms. They run out from GO for OUT, back in from IN for BACK, go home at HOME; END is the end.
 const GO: number = 1000;
 const OUT: number = 1700;
 const IN: number = 2850;
@@ -48,6 +47,7 @@ const CREW: Runner[] = [
   { ahead: 79, size: 12, lag: 10 },
   { ahead: 97, size: 12, lag: 0 },
 ];
+
 const isAgent = (i: number): boolean => i === 0;
 
 /** How much of `d` ms from `a` on has passed at `t`, 0 to 1. */
@@ -110,6 +110,8 @@ function drawPuff(puff: HTMLElement, { born, life, thick, up, drift }: Puff, now
 const SMOKERS: number[] = [0, 1, 4];
 const SMOKE_FROM: number = 600;
 const SMOKE_EVERY: number = 30;
+/** How long a puff lasts, give or take its wobble. */
+const PUFF_MS: number = 1150;
 const SMOKE_END: number = IN + BACK - 150;
 
 /** The nth puff, hung where its runner passes at `born`; none while he stands or is off the card. */
@@ -134,9 +136,10 @@ function puffOf(stage: Stage, haze: HTMLElement, n: number, born: number): Draw 
     opacity: '0',
     display: 'none',
   });
+
   haze.append(puff);
   const look: Pick<Puff, 'up' | 'thick'> = isDust ? { up: 3, thick: 0.5 } : { up: 2, thick: 0.6 };
-  const smoke: Puff = { ...look, born, life: 1150 + wobble * 100, drift: 9 + wobble * 4 };
+  const smoke: Puff = { ...look, born, life: PUFF_MS + wobble * 100, drift: 9 + wobble * 4 };
 
   return (now) => drawPuff(puff, smoke, now);
 }
@@ -153,14 +156,15 @@ function smokeOf(stage: Stage): Draw[] {
   return puffs.filter((puff) => puff !== undefined);
 }
 
-/* What they carry, drawn around a body of radius 5 in the middle of a 24 box, facing right: tall, fat
-   silhouettes in one ink, with a cut or two in the ticket's own colour. */
+// NOTE: the gear fits a body of radius 5 in the middle of a 24 box, facing right.
 const INK: string = 'var(--color-ink)';
 const GLOW: string = 'var(--tk-card)';
 const line = (d: string, color: string, width: number): string =>
   `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"></path>`;
+
 const solid = (d: string): string =>
   `<path d="${d}" fill="${INK}" stroke="${INK}" stroke-width=".7" stroke-linejoin="round"></path>`;
+
 const cut = (d: string, width: number = 1): string => line(d, GLOW, width);
 const pole = (d: string): string => line(d, INK, 1.6);
 
@@ -174,6 +178,7 @@ const BANNER: string = [
   '<path d="M20.300 2.700C21.500 4.600 22.900 5.500 22.900 7.300A2.800 2.800 0 0 1 17.300 7.300C17.300 5.700 19.500 4.900 20.300 2.700Z" fill="var(--color-claude)"></path>',
   '</g></g>',
 ].join('');
+
 const TORCH: string = [
   pole('M18.600 18.500 18.600 7'),
   solid('M16.300 5.200H20.900L19.900 8H17.300Z'),
@@ -181,16 +186,19 @@ const TORCH: string = [
   `<path d="M18.600 -1.200C20 1 21.400 2 21.400 3.500A2.800 2.300 0 0 1 15.800 3.500C15.800 2.200 17.600 1.200 18.600 -1.200Z" fill="var(--color-human)" stroke="${INK}" stroke-width=".9" stroke-linejoin="round"></path>`,
   '</g>',
 ].join('');
+
 const SPEAR: string = [
   pole('M18.600 20 18.600 6'),
   solid('M18.600 -1.400C21.600 1.600 21.600 4 18.600 7.200 15.600 4 15.600 1.600 18.600 -1.400Z'),
   cut('M18.600 1.600V4.600'),
 ].join('');
+
 const HAMMER: string = [
   pole('M18.600 19.500 18.600 5'),
   solid('M14.400 0 23.200 .8 22.800 6.600 14 5.800Z'),
   cut('M16.400 1.700 16.100 4.500M21.200 2.100 20.900 4.900'),
 ].join('');
+
 const AXE: string = [
   pole('M18.600 20 18.600 -.6'),
   solid(
@@ -199,11 +207,13 @@ const AXE: string = [
   solid('M18.400 2.400 14.800 4 18.400 5.700Z'),
   cut('M22 2.900C22.500 4 22.400 5.200 21.900 6.200'),
 ].join('');
+
 const SHIELD: string = [
   solid('M20.300 9.500C20.300 5.600 21.400 2.400 23.800 -.2 25.200 3.200 24.600 6.800 22.800 10Z'),
   `<path d="M19.400 6.200 24.200 8.200C24.400 13.200 23 17.200 19.400 19.600 15.800 17.200 14.400 13.200 14.600 8.200Z" fill="${INK}" stroke="${GLOW}" stroke-width=".9" stroke-linejoin="round"></path>`,
   cut('M17 10.600 19.400 12.800 21.800 10.600M17.400 14 19.400 15.900 21.400 14', 1.2),
 ].join('');
+
 /** What each of the crew carries, in their order. */
 const GEAR: string[] = [BANNER, AXE, TORCH, HAMMER, SPEAR, SHIELD];
 
@@ -220,6 +230,7 @@ function bodyOf({ x, y }: Stage, size: number, i: number): HTMLElement {
     animation: 'orbit-morph 2.8s ease-in-out infinite',
     zIndex: String(CREW.length - i),
   });
+
   const box: number = size * 2.4;
   const corner: number = (size - box) / 2;
   body.innerHTML = `<svg viewBox="0 0 24 24" width="${box}" height="${box}" style="position:absolute;left:${corner}px;top:${corner}px;overflow:visible"><g data-arm="" style="transform-origin:12px 12px">${GEAR[i]}</g></svg>`;
@@ -306,11 +317,12 @@ function runnerOf(stage: Stage, { ahead, size, lag }: Runner, i: number): Draw {
 
 /** The parts of the card the show needs, or nothing when it is no card with an agent at work. */
 function stageOf(agent: HTMLElement): Stage | undefined {
-  const card = agent.closest<HTMLElement>('[data-card]');
-  const sky = card?.querySelector<HTMLElement>('[data-swarm]');
+  const card: HTMLElement | null = agent.closest<HTMLElement>('[data-card]');
+  const sky: HTMLElement | null | undefined = card?.querySelector<HTMLElement>('[data-swarm]');
   const [live, word] = [agent.firstElementChild, agent.nextElementSibling];
   if (!card || !sky || !(live instanceof HTMLElement) || !(word instanceof HTMLElement))
     return undefined;
+
   const [from, home] = [card.getBoundingClientRect(), agent.getBoundingClientRect()];
   const zoom: number = home.width / AGENT_PX || 1;
   const x: number = (home.left - from.left) / zoom + AGENT_PX / 2;

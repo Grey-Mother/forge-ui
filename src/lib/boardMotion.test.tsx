@@ -20,6 +20,7 @@ it('hides a torn receipt only while its panel leaves, so the ticket can be opene
       <div data-testid="sky" />
     </>,
   );
+
   const receipt = container.querySelector<HTMLElement>('.tk-receipt')!;
   const sky = container.querySelector<HTMLElement>('[data-testid="sky"]')!;
   tear(container, sky);

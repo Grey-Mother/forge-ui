@@ -464,6 +464,7 @@ function Footer({
   // NOTE: the plan comes from another read than the gate, and may still be the one before it.
   if (gate && canDecide && isPlanGate(gate) && !Board.isAtSameGate(ticket, read.ticket))
     return <p className={cx(FOOTER, 'text-muted')}>The plan has to be read before a decision.</p>;
+
   // NOTE: by gate, so what was armed for one never decides the next.
   if (gate && canDecide)
     return <Decision key={gate.id} ticket={ticket} gate={gate} {...deciding} />;

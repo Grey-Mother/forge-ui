@@ -27,7 +27,7 @@ export const NO_DRAFT: PlanDraft = { comments: [], note: '' };
 /** The longest comment forge takes with a decision. */
 export const MAX_COMMENT: number = 10_000;
 
-const HEADING = /^#{1,3}(?=\s)/;
+const HEADING: RegExp = /^#{1,3}(?=\s)/;
 
 export interface Heading {
   line: number;
@@ -194,6 +194,7 @@ export function wordsIn(plan: HTMLElement, range: Range): PickedWords | undefine
   const start: number = offsetIn(first, range.startContainer, range.startOffset);
   const end: number =
     last && plan.contains(last) ? endIn(last, range.endContainer, range.endOffset) : 0;
+
   // NOTE: a triple click ends at the very start of the next part.
   if (!last || !end) return { ...wholePart(plan, first), start, quote };
 
