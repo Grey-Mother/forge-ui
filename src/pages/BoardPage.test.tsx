@@ -102,6 +102,28 @@ it("puts each ticket in the column of forge's station and status", async () => {
   expect((await column('Done')).getByText('API keys')).toBeInTheDocument();
 });
 
+it.each(['/', '/?view=pipeline'])('says at %s that a ticket waits for checks', async (url) => {
+  const waiting = ticket({
+    key: 'GM-003',
+    station: 'build',
+    status: 'in_progress',
+    pull_requests: [
+      {
+        repository: 'example/api',
+        number: 7,
+        url: 'https://github.com/example/api/pull/7',
+        checks: { status: 'pending', failed: [] },
+      },
+    ],
+  });
+  const list = { metadata: { limit: 50, page: 1, total: 1 }, data: [waiting] };
+  vi.mocked(fetch).mockImplementation((asked) =>
+    Promise.resolve(new Response(JSON.stringify(isList(asked) ? list : reply))),
+  );
+  renderBoard(url);
+  expect(await screen.findByText('Waiting for checks')).toBeInTheDocument();
+});
+
 it("shows a card's description as text, not as Markdown source", async () => {
   renderBoard();
   const card = (await column('Backlog')).getByText('colours').closest('p')!;
@@ -128,7 +150,7 @@ it('says where a ticket can go when it is picked up with the keyboard', async ()
   (await column('Build')).getByRole('button', { name: /Warm workers/ }).focus();
   await user.keyboard(' ');
   expect(hint).toHaveTextContent(
-    'GM-003 can only be reordered in its column: forge moves it on when its agent finishes.',
+    'GM-003 can only be reordered in its column: forge moves it on by itself.',
   );
   expect(line).not.toHaveTextContent(IDLE);
   await user.keyboard('{Escape}');
@@ -496,7 +518,7 @@ describe('dragging by keyboard', () => {
   it('refuses a drop on a column forge has no action for, and says why', async () => {
     await drag('Build', /Warm workers/, '{ArrowRight}');
     expect(toastText()).toBe(
-      'GM-003 cannot go to Review. GM-003 can only be reordered in its column: forge moves it on when its agent finishes.',
+      'GM-003 cannot go to Review. GM-003 can only be reordered in its column: forge moves it on by itself.',
     );
     expect(writes()).toEqual([]);
     expect((await column('Build')).getByText('Warm workers')).toBeInTheDocument();

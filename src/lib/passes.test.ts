@@ -43,6 +43,16 @@ describe('passNodes', () => {
     expect(loopReason(nodes[3]!, nodes[4]!)).toBe('Changes requested, back to Build');
   });
 
+  it('starts a pass when the checks of a build did not pass, which no person asked for', () => {
+    const nodes = walk(
+      'build',
+      'in_progress',
+      runs(['plan', 'succeeded'], ['build', 'succeeded'], ['build', 'running']),
+    );
+    expect(read(nodes).slice(2, 4)).toEqual(['1 Build #1: succeeded', '2 Build #2: running']);
+    expect(loopReason(nodes[2]!, nodes[3]!)).toBe('Checks did not pass, back to Build');
+  });
+
   it('starts a pass when a failed run is tried again, and says why it failed', () => {
     const nodes = walk(
       'build',

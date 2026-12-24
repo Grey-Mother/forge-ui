@@ -54,6 +54,18 @@ export const columnOf = (t: Pick<TicketSummary, 'station' | 'status'>): ColumnId
 /** Forge waits for a person to act on the ticket. */
 export const isWaiting = (t?: Pick<TicketSummary, 'status'>): boolean => t?.status === 'waiting';
 
+/**
+ * The build succeeded, and forge waits for the checks of its pull requests before the review. Read
+ * without the runs, so it holds for a listed ticket too: forge clears `pending` when it asks for a
+ * new build.
+ */
+export const isWaitingForChecks = (
+  t: Pick<TicketSummary, 'station' | 'status' | 'pull_requests'>,
+): boolean =>
+  t.status === 'in_progress' &&
+  t.station === 'build' &&
+  !!t.pull_requests?.some((pr) => !pr.merged && pr.checks?.status === 'pending');
+
 /** Cancelled, failed and rolled back: out of the factory without shipping. */
 export const isClosed = (t: Pick<TicketSummary, 'status'>) =>
   t.status === 'cancelled' || t.status === 'failed' || t.status === 'rolled_back';
@@ -132,7 +144,7 @@ export const mergesOnMove = (move: Pick<Move, 'to'>): boolean => isDoneColumn(mo
 
 const NO_MOVE: Record<TicketStatus, string> = {
   ready: 'forge has not started it',
-  in_progress: 'forge moves it on when its agent finishes',
+  in_progress: 'forge moves it on by itself',
   waiting: 'it waits for a person, with no open gate you can approve',
   done: 'it is done',
   cancelled: 'it was cancelled',

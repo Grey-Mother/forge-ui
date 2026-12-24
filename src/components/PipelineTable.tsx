@@ -5,7 +5,7 @@ import { STEP_COLOR, StationBar } from './StationTrack';
 import { NeedsPerson } from './GateDialog';
 import { Who } from './Who';
 import { Empty, RiskBadge, StatusBadge } from './ui';
-import { isClosed } from '../lib/board';
+import { isClosed, isWaitingForChecks } from '../lib/board';
 import { ago, ticketTransition } from '../lib/format';
 import { STATION_LABEL, STEP_LABEL } from '../lib/pipeline';
 
@@ -73,7 +73,7 @@ export function PipelineTable({
                     {t.gate ? (
                       <NeedsPerson kind={t.gate.kind} onDecide={() => onDecide(t)} />
                     ) : (
-                      <StatusBadge status={t.status} />
+                      <StatusBadge status={t.status} checking={isWaitingForChecks(t)} />
                     )}
                     <span className="label block">at {t.station}</span>
                   </td>

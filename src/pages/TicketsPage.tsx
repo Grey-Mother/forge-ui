@@ -13,7 +13,7 @@ import {
   Tag,
 } from '../components/ui';
 import { Who } from '../components/Who';
-import { countBy, matchesFilter } from '../lib/board';
+import { countBy, isWaitingForChecks, matchesFilter } from '../lib/board';
 import { ago } from '../lib/format';
 import { STATION_LABEL, STATUS_LABEL } from '../lib/pipeline';
 
@@ -144,7 +144,7 @@ export function Component() {
                     </td>
                     <td className="td text-caption">{STATION_LABEL[t.station]}</td>
                     <td className="td">
-                      <StatusBadge status={t.status} />
+                      <StatusBadge status={t.status} checking={isWaitingForChecks(t)} />
                     </td>
                     <td className="td">
                       <PriorityTag prio={t.priority} />

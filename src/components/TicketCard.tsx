@@ -1,6 +1,6 @@
 import { useNameOf } from '../api/queries';
 import type { TicketSummary } from '../api/types';
-import { isClosed, isWaiting } from '../lib/board';
+import { isClosed, isWaiting, isWaitingForChecks } from '../lib/board';
 import { ago, cx } from '../lib/format';
 import { NeedsPerson } from './GateDialog';
 import { InlineMarkdown } from './Markdown';
@@ -37,7 +37,9 @@ function CardCue({ ticket, onDecide }: CardProps) {
   if (ticket.gate && onDecide)
     return <NeedsPerson kind={ticket.gate.kind} onDecide={() => onDecide(ticket)} />;
   // NOTE: where a ticket is shows in its column; only what needs attention gets a cue.
-  if (isWaiting(ticket) || isClosed(ticket)) return <StatusBadge status={ticket.status} />;
+  const checking: boolean = isWaitingForChecks(ticket);
+  if (isWaiting(ticket) || isClosed(ticket) || checking)
+    return <StatusBadge status={ticket.status} checking={checking} />;
   return (
     <time
       dateTime={ticket.modified}

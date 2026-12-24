@@ -14,6 +14,7 @@ import { Who } from '../components/Who';
 import {
   columnName,
   isSettled,
+  isWaitingForChecks,
   mergeErrorOf,
   mergesOnMove,
   moveOf,
@@ -423,7 +424,7 @@ function State({ ticket, onDecide }: { ticket: Ticket; onDecide?: () => void }) 
     </span>
   ) : (
     <span className="bg-panel2 rounded-full px-2.5 py-1">
-      <StatusBadge status={ticket.status} />
+      <StatusBadge status={ticket.status} checking={isWaitingForChecks(ticket)} />
     </span>
   );
 }

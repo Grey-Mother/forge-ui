@@ -89,8 +89,9 @@ function placeGates(nodes: PassNode[], gates: Gate[], createdOf?: CreatedOf): vo
 
 /**
  * The ticket's way through the stations, in order. Going back to a station, or running one again,
- * starts a new pass. Forge does not say why it went back, but only two things do that: a run that
- * did not succeed is tried again, and a person asks for changes to one that did.
+ * starts a new pass. Forge does not say why it went back, but only three things do that: a run that
+ * did not succeed is tried again, a build whose checks did not pass is fixed, and a person asks for
+ * changes to a run that succeeded.
  */
 export function passNodes(ticket: Walked, createdOf?: CreatedOf): PassNode[] {
   const steps = stationSteps(ticket);
@@ -117,7 +118,9 @@ export function passNodes(ticket: Walked, createdOf?: CreatedOf): PassNode[] {
     if (to <= at) {
       pass++;
       const last = nodes.at(-1)!;
-      if (last.state === 'succeeded') last.state = 'changes';
+      // NOTE: a review comes before a person's changes, so build after build is a fix of its checks.
+      const isFix: boolean = last.station === 'build' && run.station === 'build';
+      if (last.state === 'succeeded' && !isFix) last.state = 'changes';
     } else {
       STATIONS.slice(at + 1, to).forEach((s) => add(s, 'skipped'));
     }
@@ -143,6 +146,8 @@ export function passNodes(ticket: Walked, createdOf?: CreatedOf): PassNode[] {
 /** Why the ticket went from `from` back to `to`, in a few words. */
 export function loopReason(from: PassNode, to: PassNode, error?: string): string {
   if (from.state === 'changes') return `Changes requested, back to ${STATION_LABEL[to.station]}`;
+  if (from.state === 'succeeded' && from.station === 'build')
+    return 'Checks did not pass, back to Build';
   if (from.state === 'succeeded') return `Back to ${STATION_LABEL[to.station]}`;
   const ended = from.state === 'incomplete' ? 'Incomplete' : 'Failed';
   return `${ended}, tried again${error ? `: ${error}` : ''}`;

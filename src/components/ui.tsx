@@ -2,7 +2,7 @@ import type { ReactNode, SVGProps } from 'react';
 import type { Priority, Risk, RiskLevel, TicketStatus } from '../api/types';
 import { PRIORITY_LEVEL, type ColumnId } from '../lib/board';
 import { cx, nameColor } from '../lib/format';
-import { STATUS_LABEL } from '../lib/pipeline';
+import { STATUS_LABEL, WAITING_FOR_CHECKS } from '../lib/pipeline';
 
 type IconName =
   | 'plus'
@@ -337,7 +337,8 @@ const STATUS_COLOR: Record<TicketStatus, string> = {
   rolled_back: 'var(--color-bad)',
 };
 
-export function StatusBadge({ status }: { status: TicketStatus }) {
+/** A ticket's status. `checking`: forge waits for its pull requests' checks, so it says that. */
+export function StatusBadge({ status, checking }: { status: TicketStatus; checking?: boolean }) {
   return (
     <span
       className="inline-flex items-center gap-1.5 text-caption whitespace-nowrap"
@@ -349,7 +350,7 @@ export function StatusBadge({ status }: { status: TicketStatus }) {
           status === 'in_progress' && 'animate-breathe',
         )}
       />
-      {STATUS_LABEL[status]}
+      {checking ? WAITING_FOR_CHECKS : STATUS_LABEL[status]}
     </span>
   );
 }
