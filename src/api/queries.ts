@@ -159,6 +159,19 @@ export const usePipeline = () => useSuspenseQuery(PIPELINE).data;
 /** Whether forge has answered, with the pipeline or an error: until then the page shows its skeleton. */
 export const usePipelineSettled = (): boolean => !useQuery(PIPELINE).isPending;
 
+// NOTE: they change only with a rollout of forge, as the pipeline does.
+const ORGANIZATIONS = {
+  queryKey: ['organizations'],
+  queryFn: api.listOrganizations,
+  staleTime: Infinity,
+};
+
+/** The GitHub organizations forge works with; `data` is undefined until forge has answered. */
+export const useOrganizations = () => useQuery(ORGANIZATIONS);
+
+/** Whether forge works with more than one organization, so a ticket's own is worth showing. */
+export const useSeveralOrganizations = (): boolean => (useOrganizations().data?.length ?? 0) > 1;
+
 export function useTicket(id: string) {
   const refetching: Refetching = useRefetching();
   return useSuspenseQuery({
