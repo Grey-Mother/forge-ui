@@ -17,7 +17,7 @@ import { rem } from '../lib/scale';
 import { useEscape } from '../lib/shortcut';
 import { ArtifactContent, ContentSkeleton } from './ArtifactLink';
 import { Markdown } from './Markdown';
-import { ReadProblem, isPlanCurrent, useDecision } from './TicketPanel';
+import { ReadProblem, isPlanCurrent, isRepeat, useDecision } from './TicketPanel';
 import { Icon } from './ui';
 
 /** Changes what the person wrote about this plan, given as it is at that moment. */
@@ -313,7 +313,12 @@ function Decide({
       >
         {wrong ?? tip}
       </p>
-      <button type="submit" disabled={pending || isTooLong} className="tk-btn tk-pri">
+      <button
+        type="submit"
+        disabled={pending || isTooLong}
+        className="tk-btn tk-pri"
+        onClick={(e) => isRepeat(e) && e.preventDefault()}
+      >
         {hasComments ? 'Send' : 'Approve'}
       </button>
     </form>
@@ -649,7 +654,7 @@ export function PlanReader({
   return (
     <section
       aria-label={`Plan for ${ticket.key}`}
-      className="bg-bg animate-pop absolute inset-0 z-14 flex flex-col max-[699px]:fixed max-[699px]:bottom-14 max-[699px]:z-30"
+      className="tk-settle bg-bg animate-pop absolute inset-0 z-14 flex flex-col max-[699px]:fixed max-[699px]:bottom-14 max-[699px]:z-30"
     >
       <header className="border-line flex flex-none flex-col gap-1.5 border-b px-7 pt-[22px] pb-4">
         <nav aria-label="Breadcrumb" className="text-muted text-[12.5px]">

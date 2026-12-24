@@ -109,6 +109,14 @@ const Back = () => {
 const openTicket = async () =>
   within(await screen.findByRole('complementary', { name: 'Open ticket' }));
 
+type User = ReturnType<typeof userEvent.setup>;
+
+/** A merge takes two presses, on two buttons. */
+async function merge(user: User, panel: Awaited<ReturnType<typeof openTicket>>): Promise<void> {
+  await user.click(panel.getByRole('button', { name: 'Approve and merge' }));
+  await user.click(panel.getByRole('button', { name: 'Yes, merge' }));
+}
+
 function renderBoard(url = '/', role?: Role) {
   const client = signedIn(role);
   render(
@@ -221,6 +229,47 @@ it('approves, and rejects only when asked twice', async () => {
     ]),
   );
   await waitFor(() => expect(address()).toBe(''));
+});
+
+it('merges only when asked twice, the second time on another button', async () => {
+  const user = userEvent.setup();
+  reply = TICKETS[3]!;
+  renderBoard('/?ticket=GM-004');
+  const panel = await openTicket();
+  const first = panel.getByRole('button', { name: 'Approve and merge' });
+  await user.click(first);
+  expect(first).toHaveTextContent('Not yet');
+  // NOTE: as Enter held down on it would.
+  fireEvent.click(first);
+  fireEvent.click(first);
+  expect(writes()).toEqual([]);
+  await user.click(panel.getByRole('button', { name: 'Yes, merge' }));
+  await waitFor(() => expect(writes()).toMatchObject([{ body: { status: 'approved' } }]));
+});
+
+it('decides nothing by the second press of a double-click', async () => {
+  const gate = { id: 'g3', kind: 'budget', created: TICKETS[2]!.created } as const;
+  const stopped: TicketSummary = { ...TICKETS[2]!, status: 'waiting', gate };
+  const list = { metadata: { ...LIST.metadata, total: 1 }, data: [stopped] };
+  reply = stopped;
+  vi.mocked(fetch).mockImplementation((url) =>
+    Promise.resolve(new Response(JSON.stringify(isList(url) ? list : reply))),
+  );
+
+  renderBoard('/?ticket=GM-003');
+  const approve = (await openTicket()).getByRole('button', { name: 'Approve more budget' });
+  fireEvent.click(approve, { detail: 2 });
+  expect(writes()).toEqual([]);
+  fireEvent.click(approve, { detail: 1 });
+  await waitFor(() => expect(writes()).toMatchObject([{ body: { status: 'approved' } }]));
+});
+
+it('opens a ticket once while Enter is held down on its card', async () => {
+  renderBoard();
+  const card = (await column('Review')).getByRole('button', { name: /Rate limit the API/ });
+  fireEvent.keyDown(card, { key: 'Enter' });
+  fireEvent.keyDown(card, { key: 'Enter', repeat: true });
+  expect(address()).toBe('?ticket=GM-004');
 });
 
 it('links a pull request only to a web page', async () => {
@@ -806,7 +855,7 @@ describe('while forge has yet to answer', () => {
       reply = TICKETS[3]!;
       answering((_, method) => (method === 'PATCH' ? patch.response : undefined));
       renderBoard('/?ticket=GM-004');
-      await user.click((await openTicket()).getByRole('button', { name: 'Approve and merge' }));
+      await merge(user, await openTicket());
       await user.keyboard('{Escape}');
       await user.click(screen.getByRole('button', { name: /Dark theme/ }));
       reply = { ...TICKETS[3]!, station: 'deploy', status: 'done' };
@@ -823,7 +872,7 @@ describe('while forge has yet to answer', () => {
     answering((_, method) => (method === 'PATCH' ? patch.response : undefined));
     renderBoard('/?ticket=GM-004');
     const panel = await openTicket();
-    await user.click(panel.getByRole('button', { name: 'Approve and merge' }));
+    await merge(user, panel);
     await user.click(panel.getByRole('link', { name: 'Open full ticket' }));
     reply = { ...TICKETS[3]!, station: 'deploy', status: 'done' };
     await patch.answer(json({}));
@@ -837,7 +886,7 @@ describe('while forge has yet to answer', () => {
     reply = TICKETS[3]!;
     answering((_, method) => (method === 'PATCH' ? patch.response : undefined));
     renderBoard('/?ticket=GM-004');
-    await user.click((await openTicket()).getByRole('button', { name: 'Approve and merge' }));
+    await merge(user, await openTicket());
     await user.click(screen.getByRole('button', { name: /Dark theme/ }));
     await user.click(screen.getByRole('button', { name: /Rate limit the API/ }));
     const panel = await openTicket();
@@ -918,7 +967,7 @@ describe('while forge has yet to answer', () => {
     });
 
     renderBoard('/?ticket=GM-004');
-    await user.click((await openTicket()).getByRole('button', { name: 'Approve and merge' }));
+    await merge(user, await openTicket());
     await user.click(screen.getByRole('button', { name: /API keys/ }));
     const panel = await openTicket();
     expect(panel.getByRole('heading', { name: 'API keys' })).toBeInTheDocument();
@@ -942,7 +991,7 @@ describe('while forge has yet to answer', () => {
     };
 
     reply = { ...TICKETS[3]!, pull_requests: [failed] };
-    await user.click(panel.getByRole('button', { name: 'Approve and merge' }));
+    await merge(user, panel);
     await waitFor(() => expect(toastText()).toMatch(/It has conflicts$/));
     expect(address()).toBe('?ticket=GM-004');
   });
@@ -1020,7 +1069,7 @@ describe('while forge has yet to answer', () => {
 
     renderBoard('/?ticket=GM-004');
     const panel = await openTicket();
-    await user.click(panel.getByRole('button', { name: 'Approve and merge' }));
+    await merge(user, panel);
     expect(await panel.findByRole('alert')).toHaveTextContent('Not now');
     await user.click(panel.getByRole('button', { name: 'Reject' }));
     expect(panel.getByText('This cancels the ticket.')).toBeInTheDocument();
@@ -1152,7 +1201,7 @@ describe('while forge has yet to answer', () => {
 
     renderBoard('/?ticket=GM-004');
     const panel = await openTicket();
-    await user.click(panel.getByRole('button', { name: 'Approve and merge' }));
+    await merge(user, panel);
     expect(await panel.findByRole('alert')).toHaveTextContent('Not now');
     await user.click(panel.getByRole('button', { name: 'Request changes' }));
     expect(panel.queryByText('Not now')).toBeNull();
@@ -1501,7 +1550,7 @@ describe('dragging by keyboard', () => {
     expect(writes()).toEqual([]);
     expect((await column('Review')).getByText('Rate limit the API')).toBeInTheDocument();
 
-    await user.click(panel.getByRole('button', { name: 'Approve and merge' }));
+    await merge(user, panel);
     await waitFor(() =>
       expect(writes()).toEqual([
         { url: '/api/v1/gates/g4', method: 'PATCH', body: { status: 'approved' } },

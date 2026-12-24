@@ -1855,6 +1855,17 @@ dialog.orbit-sheet::backdrop {
     tk-side-in 0.34s ease-out 0.16s backwards,
     tk-side-room 0.5s cubic-bezier(0.4, 0, 0.2, 1) backwards;
 }
+/* What just came in takes no press for a moment: the rest of a double-click would land on it. A
+   delay, not a duration, so that it also holds with reduced motion. */
+.tk-settle:not([inert]) > * {
+  animation: tk-settle 1ms 0.6s backwards;
+}
+@keyframes tk-settle {
+  from,
+  to {
+    pointer-events: none;
+  }
+}
 .tk-side[inert] {
   pointer-events: none;
   animation:

@@ -71,6 +71,8 @@ function keyHandler(
   // NOTE: during a drag the card that was picked up keeps the focus, and Enter must not open it.
   const onKeyDown: CardKeyHandler = (e) => {
     const isOpener: boolean = isEnter(e) || (!listeners && e.key === ' ');
+    // NOTE: a key held down would open and close it in turns.
+    if (isOpener && e.repeat) return e.preventDefault();
     const opens: boolean = isOpener && e.target === e.currentTarget && !dragging;
     if (opens) {
       e.preventDefault();
@@ -914,7 +916,7 @@ function Side({ leaving, children }: { leaving: boolean; children: ReactNode }) 
       aria-label="Open ticket"
       inert={leaving}
       style={SIDE_STYLE}
-      className="tk-side z-12 flex w-[424px] max-w-full flex-none flex-col p-px pb-5 [--side-away:-448px] max-[1399px]:w-[400px] max-[1399px]:[--side-away:-424px] max-[1259px]:absolute max-[1259px]:inset-y-0 max-[1259px]:right-0 max-[1259px]:[--side-away:0px] max-[699px]:bg-bg max-[699px]:fixed max-[699px]:inset-x-0 max-[699px]:top-0 max-[699px]:bottom-14 max-[699px]:z-30 max-[699px]:w-auto max-[699px]:p-2"
+      className="tk-side tk-settle z-12 flex w-[424px] max-w-full flex-none flex-col p-px pb-5 [--side-away:-448px] max-[1399px]:w-[400px] max-[1399px]:[--side-away:-424px] max-[1259px]:absolute max-[1259px]:inset-y-0 max-[1259px]:right-0 max-[1259px]:[--side-away:0px] max-[699px]:bg-bg max-[699px]:fixed max-[699px]:inset-x-0 max-[699px]:top-0 max-[699px]:bottom-14 max-[699px]:z-30 max-[699px]:w-auto max-[699px]:p-2"
     >
       {children}
     </aside>

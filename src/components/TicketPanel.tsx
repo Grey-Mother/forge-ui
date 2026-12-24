@@ -327,9 +327,9 @@ export function useDecision(
 
   const send = (status: GateDecision, comment?: string) => {
     // NOTE: forge takes an approve even when the merge then fails, so ask where the ticket is.
-    const merges: boolean = gate.kind === 'code_review' && status === 'approved';
+    const isMerge: boolean = merges(gate) && status === 'approved';
     decide.mutate({
-      ...(merges && { ticketId: ticket.id }),
+      ...(isMerge && { ticketId: ticket.id }),
       gateId: gate.id,
       body: { status, ...(comment && { comment }) },
     });
@@ -343,12 +343,26 @@ const rejectTip = ({ pull_requests }: TicketSummary): string =>
     ? 'This cancels the ticket and closes its open pull requests.'
     : 'This cancels the ticket.';
 
-/** What the main button sends as the footer is now: a rejection that was armed comes first. */
-function statusOf(armed: boolean, asking: boolean): GateDecision {
-  if (armed) return 'rejected';
+/** A decision that cannot be undone, pressed once and not yet confirmed. */
+type Armed = Extract<GateDecision, 'approved' | 'rejected'>;
+
+/** The second press of a double-click, which may have begun on what was there before. */
+export const isRepeat = ({ detail }: Pick<MouseEvent, 'detail'>): boolean => detail > 1;
+
+/** What the footer decides as it is now: what was armed comes first. */
+function statusOf(armed: Armed | undefined, asking: boolean): GateDecision {
+  if (armed) return armed;
   const status: GateDecision = asking ? 'changes_requested' : 'approved';
 
   return status;
+}
+
+/** What the button on the right says: the way back from a rejection, but the merge itself. */
+function rightLabel(armed?: Armed): string {
+  if (!armed) return 'Reject';
+  const label: string = armed === 'approved' ? 'Yes, merge' : 'Keep it';
+
+  return label;
 }
 
 /** What the main button says for each decision; an approval names what it is for. */
@@ -358,10 +372,14 @@ const sendLabels = (kind: GateKind): Record<GateDecision, string> => ({
   rejected: 'Yes, reject',
 });
 
+const merges = ({ kind }: OpenGate): boolean => kind === 'code_review';
 const isPlanGate = ({ kind }: OpenGate): boolean => kind === 'plan_approval';
 const canAskChanges = ({ kind }: OpenGate): boolean => !!CHOICES[kind].changes_requested;
 
-/** The open gate's decision. A rejection asks twice; changes to the code take a comment here. */
+/**
+ * The open gate's decision. A merge and a rejection ask twice, and the second press is always on the
+ * other side of the footer. Changes to the code take a comment here.
+ */
 function Decision({
   ticket,
   gate,
@@ -372,7 +390,7 @@ function Decision({
   onDecided,
 }: Deciding & { ticket: TicketSummary; gate: OpenGate }) {
   const { send, problem, pending } = useDecision(ticket, gate, onDecided);
-  const [armed, setArmed] = useState(false);
+  const [armed, setArmed] = useState<Armed>();
   // NOTE: a refusal was about the choice before this one, unless this one was sent too.
   const [isRefusalOld, setRefusalOld] = useState(false);
   const [asking, setAsking] = useState(!!changes);
@@ -380,9 +398,14 @@ function Decision({
   // NOTE: a plan takes its comments in the reader, when there is a plan to open.
   const canAskHere: boolean = !isPlanGate(gate) || !onPlan;
   const wrong: string | undefined = isRefusalOld ? undefined : problem;
-  const tip: string = armed ? rejectTip(ticket) : APPROVE_TIP[gate.kind](ticket, !!onPlan, unsent);
-  const arm = () => {
-    setArmed(!armed);
+  const isRejecting: boolean = armed === 'rejected';
+  const isMerging: boolean = armed === 'approved';
+  const tip: string = isRejecting
+    ? rejectTip(ticket)
+    : APPROVE_TIP[gate.kind](ticket, !!onPlan, unsent);
+
+  const arm = (next?: Armed) => {
+    setArmed(next);
     setRefusalOld(true);
   };
 
@@ -392,8 +415,21 @@ function Decision({
   };
 
   const decide = () => {
+    // NOTE: a merge that fails can be tried again, and then asks twice again.
+    if (isMerging) setArmed(undefined);
     setRefusalOld(false);
     send(status, status === 'changes_requested' ? changes.trim() : undefined);
+  };
+
+  const onLeft = () => {
+    if (isMerging) return arm();
+    if (status === 'approved' && merges(gate)) return arm('approved');
+    decide();
+  };
+
+  const onRight = () => {
+    if (isMerging) return decide();
+    arm(isRejecting ? undefined : 'rejected');
   };
 
   return (
@@ -422,10 +458,10 @@ function Decision({
         <button
           type="button"
           disabled={pending || (status === 'changes_requested' && !changes.trim())}
-          className="tk-btn tk-pri"
-          onClick={decide}
+          className={cx('tk-btn', isMerging ? 'tk-line' : 'tk-pri')}
+          onClick={(e) => !isRepeat(e) && onLeft()}
         >
-          {sendLabels(gate.kind)[status]}
+          {isMerging ? 'Not yet' : sendLabels(gate.kind)[status]}
         </button>
         {!armed && canAskChanges(gate) && (
           <button type="button" className="tk-btn tk-line" onClick={canAskHere ? ask : onPlan}>
@@ -435,10 +471,10 @@ function Decision({
         <button
           type="button"
           disabled={pending}
-          className="tk-btn text-muted ml-auto px-2.5"
-          onClick={arm}
+          className={cx('tk-btn ml-auto', isMerging ? 'tk-pri' : 'text-muted px-2.5')}
+          onClick={(e) => !isRepeat(e) && onRight()}
         >
-          {armed ? 'Keep it' : 'Reject'}
+          {rightLabel(armed)}
         </button>
       </div>
     </div>
@@ -455,7 +491,7 @@ function Start({ ticket, onStarted }: { ticket: TicketSummary; onStarted: () => 
         type="button"
         className="tk-btn tk-pri self-start"
         disabled={act.isPending}
-        onClick={() => act.mutate({ ticket, ...move })}
+        onClick={(e) => !isRepeat(e) && act.mutate({ ticket, ...move })}
       >
         Start ticket
       </button>
