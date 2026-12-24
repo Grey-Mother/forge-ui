@@ -906,6 +906,20 @@ describe('while forge has yet to answer', () => {
     expect(approve).toBeEnabled();
   });
 
+  it('says a ticket at the plan gate has no plan, and still takes the decision', async () => {
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+
+      return isTicket(url, 'GM-002') ? json({ ...READ_PLANNED, artifacts: [] }) : undefined;
+    });
+
+    renderBoard('/?ticket=GM-002');
+    const panel = await openTicket();
+    expect(await panel.findByRole('button', { name: 'Approve' })).toBeEnabled();
+    expect(panel.getByText(/There is no plan/)).toBeInTheDocument();
+    expect(panel.queryByText('The build starts right away.')).toBeNull();
+  });
+
   it('drops the refusal of an approve once changes are asked for instead', async () => {
     const user = userEvent.setup();
     reply = TICKETS[3]!;

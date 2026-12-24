@@ -281,12 +281,18 @@ function mergeTip(ticket: TicketSummary): string {
     : 'A merge can’t be undone.';
 }
 
+function planTip(hasPlan: boolean, unsent: number): string {
+  if (!hasPlan) return 'There is no plan to read. Approving starts the build without one.';
+  if (unsent) return 'Your comments aren’t sent. Approving starts the build without them.';
+
+  return 'The build starts right away.';
+}
+
+type ApproveTip = (ticket: TicketSummary, hasPlan: boolean, unsent: number) => string;
+
 /** What happens on an approve, said beside its button. */
-const APPROVE_TIP: Record<GateKind, (ticket: TicketSummary, unsent: number) => string> = {
-  plan_approval: (_, unsent) =>
-    unsent
-      ? 'Your comments aren’t sent. Approving starts the build without them.'
-      : 'The build starts right away.',
+const APPROVE_TIP: Record<GateKind, ApproveTip> = {
+  plan_approval: (_, hasPlan, unsent) => planTip(hasPlan, unsent),
   code_review: mergeTip,
   budget: ({ cost_usd }) =>
     `It spent ${money(cost_usd)}, which is its limit. Approving lets it spend as much as its limit again.`,
@@ -374,7 +380,7 @@ function Decision({
   // NOTE: a plan takes its comments in the reader, when there is a plan to open.
   const canAskHere: boolean = !isPlanGate(gate) || !onPlan;
   const wrong: string | undefined = isRefusalOld ? undefined : problem;
-  const tip: string = armed ? rejectTip(ticket) : APPROVE_TIP[gate.kind](ticket, unsent);
+  const tip: string = armed ? rejectTip(ticket) : APPROVE_TIP[gate.kind](ticket, !!onPlan, unsent);
   const arm = () => {
     setArmed(!armed);
     setRefusalOld(true);
