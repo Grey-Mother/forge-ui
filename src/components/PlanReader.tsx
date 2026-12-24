@@ -168,36 +168,40 @@ function spotIn(box: HTMLElement): Spot | undefined {
 /** How long a selection rests before it is read. */
 const PICK_REST_MS: number = 200;
 
+/** Runs `onRest` once a selection rests with nothing held down. Returns how to stop. */
+function followSelection(onRest: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout>;
+  let held: boolean = false;
+  const stop = new AbortController();
+  const { signal } = stop;
+  const read = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => !held && onRest(), PICK_REST_MS);
+  };
+
+  const onUp = () => {
+    held = false;
+    read();
+  };
+
+  document.addEventListener('pointerdown', () => (held = true), { capture: true, signal });
+  document.addEventListener('pointerup', onUp, { capture: true, signal });
+  document.addEventListener('pointercancel', onUp, { capture: true, signal });
+  document.addEventListener('selectionchange', read, { signal });
+
+  return () => {
+    clearTimeout(timer);
+    stop.abort();
+  };
+}
+
 /** The words picked in the plan, read once the hand lets go of them. */
 function usePicked(plan: RefObject<HTMLElement | null>, on: boolean) {
   const [spot, setSpot] = useState<Spot>();
   useEffect(() => {
     if (!on) return;
-    let timer: ReturnType<typeof setTimeout>;
-    let held: boolean = false;
-    const read = () => {
-      clearTimeout(timer);
-      timer = setTimeout(
-        () => !held && plan.current && setSpot(spotIn(plan.current)),
-        PICK_REST_MS,
-      );
-    };
-    const onDown = () => (held = true);
-    const onUp = () => {
-      held = false;
-      read();
-    };
-    document.addEventListener('pointerdown', onDown, true);
-    document.addEventListener('pointerup', onUp, true);
-    document.addEventListener('pointercancel', onUp, true);
-    document.addEventListener('selectionchange', read);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('pointerdown', onDown, true);
-      document.removeEventListener('pointerup', onUp, true);
-      document.removeEventListener('pointercancel', onUp, true);
-      document.removeEventListener('selectionchange', read);
-    };
+
+    return followSelection(() => plan.current && setSpot(spotIn(plan.current)));
   }, [on, plan]);
 
   const drop = () => {

@@ -762,6 +762,18 @@ function LaneTabs({
   );
 }
 
+/** What was unfolded by hand; it folds again with the next ticket that opens or closes. */
+function useUnfolded(open?: string) {
+  const [unfolded, setUnfolded] = useState<Board.ColumnId[]>([]);
+  const [was, setWas] = useState(open);
+  if (was !== open) {
+    setWas(open);
+    if (!was || !open) setUnfolded([]);
+  }
+
+  return { unfolded, unfold: (id: Board.ColumnId) => setUnfolded((all) => [...all, id]) };
+}
+
 /**
  * Which columns make room: Done on a narrow screen or beside an open ticket, and Backlog too where
  * that is not enough. The open ticket's own column never folds, and a press on one unfolds it.
@@ -771,13 +783,7 @@ function useFolds(open?: Board.ColumnId | 'new') {
   const isPhone: boolean = useMedia(PHONE);
   const isOver: boolean = useMedia('(max-width: 1259px)');
   const isTight: boolean = useMedia('(max-width: 1399px)');
-  const [unfolded, setUnfolded] = useState<Board.ColumnId[]>([]);
-  // NOTE: what was unfolded by hand folds again with the next ticket that opens or closes.
-  const [was, setWas] = useState(open);
-  if (was !== open) {
-    setWas(open);
-    if (!was || !open) setUnfolded([]);
-  }
+  const { unfolded, unfold } = useUnfolded(open);
   const isBeside: boolean = !!open && !isOver;
   const isIn = (id: Board.ColumnId): boolean => open === id || unfolded.includes(id);
   const done: boolean = !isPhone && !isIn('done') && (isNarrow || isBeside);
@@ -787,7 +793,7 @@ function useFolds(open?: Board.ColumnId | 'new') {
     isPhone,
     isFolded: (id: Board.ColumnId): boolean =>
       (id === 'done' && done) || (id === 'backlog' && backlog),
-    unfold: (id: Board.ColumnId) => setUnfolded((all) => [...all, id]),
+    unfold,
   };
 }
 

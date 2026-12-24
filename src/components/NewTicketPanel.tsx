@@ -4,6 +4,7 @@ import {
   PRIORITIES,
   RISK_LEVELS,
   TICKET_TYPES,
+  type CreateTicket,
   type Organization,
   type RiskLevel,
 } from '../api/types';
@@ -25,6 +26,8 @@ import { Receipt, ReceiptTop } from './TicketPanel';
 import { ColumnIcon, Icon } from './ui';
 
 type SetDraft = (edit: (draft: TicketDraft) => TicketDraft) => void;
+
+type Start = NonNullable<CreateTicket['status']>;
 
 interface Editing {
   draft: TicketDraft;
@@ -248,8 +251,23 @@ function OrganizationPick({
   );
 }
 
+type Checked = { body: CreateTicket } | { problem: string } | { fix: Partial<TicketDraft> };
+
+/** The draft as forge takes it, or what keeps it: a tag to fix in the field, or another problem. */
+function checked(draft: TicketDraft, status: Start, organization?: string): Checked {
+  const { tags, tag, tagProblem, ...text } = withTags(draft, draft.tag, true);
+  // NOTE: a repeated tag is only dropped; one that is still in the field needs fixing.
+  if (tag) return { fix: { tags, tag, tagProblem } };
+  const body = toCreateTicket({ ...text, tags: tags.join(','), status, organization });
+  const result: Checked = isInvalid(body)
+    ? { problem: Object.values(body.problems).join(' ') }
+    : { body };
+
+  return result;
+}
+
 interface Creating {
-  submit: (status: 'ready' | 'in_progress') => void;
+  submit: (status: Start) => void;
   problem?: string;
   pending: boolean;
 }
@@ -274,27 +292,18 @@ export function useCreate({ draft, onDraft }: Editing, onCreated: () => void): C
   });
 
   const pending: boolean = useIsCreating();
-  const submit = (status: 'ready' | 'in_progress') => {
+  const submit = (status: Start) => {
     if (nextStep(draft, organization) || pending) return;
     if (unknown) {
-      setProblem(unknown);
       askAgain();
-      return;
+      return setProblem(unknown);
     }
 
-    const { tags, tag, tagProblem, ...text } = withTags(draft, draft.tag, true);
-    // NOTE: a repeated tag is only dropped; one that is still in the field needs fixing.
-    if (tag) return onDraft((d) => ({ ...d, tags, tag, tagProblem }));
-    const body = toCreateTicket({
-      ...text,
-      tags: tags.join(','),
-      status,
-      organization,
-    });
-
-    if (isInvalid(body)) return setProblem(Object.values(body.problems).join(' '));
+    const next: Checked = checked(draft, status, organization);
+    if ('fix' in next) return onDraft((d) => ({ ...d, ...next.fix }));
+    if ('problem' in next) return setProblem(next.problem);
     setProblem(undefined);
-    create.mutate(body);
+    create.mutate(next.body);
   };
 
   return { submit, problem, pending };

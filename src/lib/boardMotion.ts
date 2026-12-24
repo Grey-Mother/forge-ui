@@ -21,6 +21,24 @@ interface Place {
 
 type Places = Map<string, Place>;
 
+/** Where a card is on `board`, in its lane as that is scrolled. */
+function placeOf(card: HTMLElement, lane: HTMLElement, board: HTMLElement): Place {
+  let x: number = card.offsetLeft;
+  let y: number = card.offsetTop - lane.scrollTop;
+  for (
+    let box: Element | null = card.offsetParent;
+    box instanceof HTMLElement && box !== board;
+    box = box.offsetParent
+  ) {
+    x += box.offsetLeft;
+    y += box.offsetTop;
+  }
+
+  const name: string = lane.dataset.lane ?? '';
+
+  return { card, lane: name, x, y, width: card.offsetWidth, top: card.offsetTop };
+}
+
 /** Where every card is on `board`, without the transforms on it. */
 function placesOn(board: HTMLElement, was?: Places): Places {
   const places: Places = new Map();
@@ -31,17 +49,7 @@ function placesOn(board: HTMLElement, was?: Places): Places {
       const before: Place | undefined = was?.get(id);
       // NOTE: a scrolled lane goes back up to show who just arrived.
       if (before && before.lane !== name && card.offsetTop < lane.scrollTop) lane.scrollTop = 0;
-      let x: number = card.offsetLeft;
-      let y: number = card.offsetTop - lane.scrollTop;
-      for (
-        let box: Element | null = card.offsetParent;
-        box instanceof HTMLElement && box !== board;
-        box = box.offsetParent
-      ) {
-        x += box.offsetLeft;
-        y += box.offsetTop;
-      }
-      places.set(id, { card, lane: name, x, y, width: card.offsetWidth, top: card.offsetTop });
+      places.set(id, placeOf(card, lane, board));
     }
   }
 
@@ -127,6 +135,21 @@ function fly(sky: HTMLElement, from: Place, to: Place): void {
   flight.oncancel = land;
 }
 
+/** Whether a card only went up or down: one whose width changed too was laid out anew. */
+const hasShifted = (from: Place, to: Place): boolean =>
+  Math.abs(from.width - to.width) < 1 && Math.abs(from.top - to.top) > 1;
+
+/** Shows a card's way from where it was: a flight to another lane, or a glide in its own. */
+function moveCard(sky: HTMLElement | null, from: Place | undefined, to: Place): void {
+  if (!from || !sky || typeof to.card.animate !== 'function') return;
+  if (from.lane !== to.lane) fly(sky, from, to);
+  else if (hasShifted(from, to))
+    to.card.animate([{ transform: `translateY(${from.top - to.top}px)` }, { transform: 'none' }], {
+      duration: 380,
+      easing: GLIDE,
+    });
+}
+
 /**
  * Cards glide when their lane's order changes, and fly when forge moves them to another lane.
  * `held` while a card is in the hand: the drag shows the moves itself.
@@ -147,16 +170,7 @@ export function useCardMotion(
     const was: Places | undefined = last.current;
     const now: Places = placesOn(board.current, was);
     last.current = now;
-    for (const [id, to] of now) {
-      const from: Place | undefined = was?.get(id);
-      if (!from || !sky.current || typeof to.card.animate !== 'function') continue;
-      if (from.lane !== to.lane) fly(sky.current, from, to);
-      else if (Math.abs(from.width - to.width) < 1 && Math.abs(from.top - to.top) > 1)
-        to.card.animate(
-          [{ transform: `translateY(${from.top - to.top}px)` }, { transform: 'none' }],
-          { duration: 380, easing: GLIDE },
-        );
-    }
+    for (const [id, to] of now) moveCard(sky.current, was?.get(id), to);
   });
 }
 

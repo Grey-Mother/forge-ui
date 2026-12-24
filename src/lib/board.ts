@@ -156,18 +156,35 @@ const NOT_YET: Partial<Record<ColumnId, string>> = {
 
 const placeOf = (column: ColumnId): number => COLUMNS.findIndex((c) => c.id === column);
 
+/** The column after each, and what a ticket needs there before it goes further. */
+const NEXT: Partial<Record<ColumnId, { column?: ColumnId; needs: string }>> = {
+  backlog: { needs: 'It needs a plan first' },
+  plan: { column: 'build', needs: 'It has to be built first' },
+  build: { column: 'review', needs: 'It has to be reviewed first' },
+};
+
+/** What the ticket would skip on its way to `column`. */
+function skippedOf(from: ColumnId, column: ColumnId): string | undefined {
+  const next = NEXT[from];
+
+  return next?.column === column ? undefined : next?.needs;
+}
+
+/** Why the ticket stays in its column for now. */
+function waitOf(t: Movable, from: ColumnId): string {
+  if (t.gate?.kind === 'budget') return 'It reached its spending limit, so decide that first';
+  if (t.status === 'waiting') return 'It waits for a person who can approve it';
+
+  return NOT_YET[from] ?? 'Forge moves it by itself';
+}
+
 /** Why forge has no action that takes the ticket to `column`. */
 function refusalOf(t: Movable, column: ColumnId): string {
   const from: ColumnId = columnOf(t);
   if (placeOf(column) < placeOf(from)) return 'Tickets don’t go back';
   if (t.status === 'done' || isClosed(t)) return 'This ticket is finished';
-  if (from === 'backlog') return 'It needs a plan first';
-  if (from === 'plan' && column !== 'build') return 'It has to be built first';
-  if (from === 'build' && column !== 'review') return 'It has to be reviewed first';
-  if (t.gate?.kind === 'budget') return 'It reached its spending limit, so decide that first';
-  if (t.status === 'waiting') return 'It waits for a person who can approve it';
 
-  return NOT_YET[from] ?? 'Forge moves it by itself';
+  return skippedOf(from, column) ?? waitOf(t, from);
 }
 
 /** What a drop on `column` does, or why it is refused; nothing for the ticket's own column. */
