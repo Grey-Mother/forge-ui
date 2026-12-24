@@ -51,14 +51,9 @@ export function ReceiptTop({ children, onClose }: { children: ReactNode; onClose
   );
 }
 
-/** The plan a person reads and approves: the newest one the ticket has. */
+/** The plan a person reads and approves: the one attached last, which is the one forge builds. */
 export const latestPlan = (ticket?: Ticket): ArtifactSummary | undefined =>
-  ticket?.artifacts
-    ?.filter(({ type }) => type === 'plan')
-    .reduce<ArtifactSummary | undefined>(
-      (last, plan) => (last && last.created > plan.created ? last : plan),
-      undefined,
-    );
+  ticket?.artifacts?.findLast(({ type }) => type === 'plan');
 
 function Cut({ title, children }: { title: string; children: ReactNode }) {
   return (

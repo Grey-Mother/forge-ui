@@ -69,7 +69,11 @@ const PLAN: ArtifactSummary = {
 const PLAN_TEXT = '# Goal\n\nRetry what failed.\n\n# Tests\n\nOne per wait.';
 const isList = (url: unknown): boolean => String(url).includes('/v1/tickets?');
 
+// NOTE: jsdom has no layout for picked words.
+const rectOfRange = Range.prototype.getBoundingClientRect;
+
 beforeEach(() => {
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
   reply = TICKETS[0]!;
   vi.stubGlobal(
     'fetch',
@@ -88,7 +92,10 @@ beforeEach(() => {
     ),
   );
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  Range.prototype.getBoundingClientRect = rectOfRange;
+});
 
 const Address = () => <output data-testid="address">{useLocation().search}</output>;
 const address = (): string => screen.getByTestId('address').textContent ?? '';
@@ -250,8 +257,6 @@ it('keeps the changes asked for on the code when its ticket is closed and opened
 
 it('sends the comments on a plan as one, with the lines they are on', async () => {
   const user = userEvent.setup();
-  // NOTE: jsdom has no layout for picked words.
-  Range.prototype.getBoundingClientRect = () => new DOMRect();
   const waiting: TicketSummary = {
     ...TICKETS[1]!,
     gate: { id: 'g2', kind: 'plan_approval', created: '2026-12-08T10:15:00.000Z' },
@@ -518,7 +523,6 @@ describe('while forge has yet to answer', () => {
 
   it('says a decision was sent when the list loses the gate before the ticket is read', async () => {
     const user = userEvent.setup();
-    Range.prototype.getBoundingClientRect = () => new DOMRect();
     const read = held();
     let isDecided = false;
     answering((url, method) => {
@@ -724,6 +728,28 @@ describe('while forge has yet to answer', () => {
     dialog.remove();
     await user.keyboard('{Escape}');
     expect(address()).toBe('?ticket=GM-002');
+  });
+
+  it('opens the plan attached last, which forge builds, also when another was written later', async () => {
+    const user = userEvent.setup();
+    const older = {
+      ...PLAN,
+      id: 'plan-0',
+      name: 'The older plan',
+      created: '2026-12-01T10:15:00.000Z',
+    };
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+
+      return isTicket(url, 'GM-002')
+        ? json({ ...READ_PLANNED, artifacts: [PLAN, older] })
+        : undefined;
+    });
+
+    renderBoard('/?ticket=GM-002');
+    await user.click(await (await openTicket()).findByRole('button', { name: 'The older plan' }));
+    expect(await screen.findByRole('region', { name: 'Plan for GM-002' })).toBeInTheDocument();
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toContain('/api/v1/artifacts/plan-0');
   });
 
   it('offers no decision on a plan that was read before its gate opened', async () => {
