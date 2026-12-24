@@ -1,6 +1,5 @@
 import * as Dnd from '@dnd-kit/core';
 import {
-  sortableKeyboardCoordinates,
   verticalListSortingStrategy,
   hasSortableData,
   SortableContext,
@@ -44,6 +43,7 @@ import * as Board from '../lib/board';
 import { tear, useCardMotion } from '../lib/boardMotion';
 import { ago, cx } from '../lib/format';
 import { useHighlight } from '../lib/highlight';
+import { closestInLane, laneCoordinates } from '../lib/laneKeys';
 import { isStill, useMedia } from '../lib/media';
 import { doingOf } from '../lib/pipeline';
 import { NO_DRAFT, countOf, type PlanDraft } from '../lib/planComments';
@@ -128,12 +128,12 @@ function SortableCard({
   );
 }
 
-/** What the drag is over: what is under the pointer, or for a keyboard drag the closest corners. */
+/** What the drag is over: what is under the pointer, or for a keyboard drag the lane it is in. */
 const collision: Dnd.CollisionDetection = (args) => {
   // NOTE: by pointer, closestCorners lets a short card next door beat the empty column under it.
   const over: ReturnType<Dnd.CollisionDetection> = args.pointerCoordinates
     ? Dnd.pointerWithin(args)
-    : Dnd.closestCorners(args);
+    : closestInLane(args);
 
   return over;
 };
@@ -237,7 +237,7 @@ function useDragSensors(): Dnd.SensorDescriptor<Dnd.SensorOptions>[] {
     Dnd.useSensor(Dnd.MouseSensor, { activationConstraint: { distance: DRAG_DISTANCE_PX } }),
     // NOTE: Enter opens a card, so only Space picks one up and only Space drops it.
     Dnd.useSensor(Dnd.KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
+      coordinateGetter: laneCoordinates,
       keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space'] },
     }),
   );
@@ -794,8 +794,11 @@ function Lanes({ openColumn, ...view }: LanesView & { openColumn?: Board.ColumnI
       {createPortal(
         <Dnd.DragOverlay>
           {board.active && (
-            <div className="tk-card rotate-[1.4deg] cursor-grabbing [box-shadow:var(--tk-ring),var(--tk-lift)]">
-              <TicketCard ticket={board.active} />
+            // NOTE: tilted inside, since dnd-kit measures the outer box and a tilt makes that bigger.
+            <div>
+              <div className="tk-card rotate-[1.4deg] cursor-grabbing [box-shadow:var(--tk-ring),var(--tk-lift)]">
+                <TicketCard ticket={board.active} />
+              </div>
             </div>
           )}
         </Dnd.DragOverlay>,

@@ -1422,6 +1422,16 @@ describe('dragging by keyboard', () => {
     await waitFor(() => expect(toastText()).toBe('GM-001 moved to Plan.'));
   });
 
+  it('moves a card to an empty lane next door, not past it to a card further on', async () => {
+    const data = TICKETS.filter(({ station }) => station !== 'plan');
+    const list = { metadata: { ...LIST.metadata, total: data.length }, data };
+    vi.mocked(fetch).mockImplementation((url) =>
+      Promise.resolve(new Response(JSON.stringify(isList(url) ? list : reply))),
+    );
+    await drag('Backlog', /Dark theme/, '{ArrowRight}');
+    await waitFor(() => expect(writes()).toMatchObject([{ body: { status: 'in_progress' } }]));
+  });
+
   it('tells a screen reader where the card is now, and does not open it on Enter', async () => {
     const user = userEvent.setup();
     renderBoard();
