@@ -9,15 +9,15 @@ import { Field, invalidIf, isInvalid, useProblems, type Invalid, type Problems }
 import { Dialog } from './Dialog';
 
 /** The longest risk reason forge's contract takes. One of only spaces counts as none. */
-const REASON_MAX: number = 500;
+export const REASON_MAX: number = 500;
 const isTooLong = (reason?: string): boolean => (reason?.trim().length ?? 0) > REASON_MAX;
 const isTicketType = (value?: string): value is TicketType => TICKET_TYPES.some((t) => t === value);
 const isPriority = (value?: string): value is Priority => PRIORITIES.some((p) => p === value);
 const isRiskLevel = (value?: string): value is RiskLevel => RISK_LEVELS.some((r) => r === value);
-const TITLE_MAX: number = 300;
+export const TITLE_MAX: number = 300;
 const TAG_MAX: number = 100;
 /** In forge's own pipeline this level has no gates: it merges with nobody's approval. */
-const isUngated = (level: RiskLevel): boolean => level === 'R0';
+export const isUngated = (level: RiskLevel): boolean => level === 'R0';
 const isTagTooLong = (tag: string): boolean => tag.length > TAG_MAX;
 
 const lines = (s: string) =>
@@ -298,7 +298,7 @@ export function textFieldsOf(form: HTMLFormElement): Record<string, string> {
 }
 
 /** What to say once forge has the ticket: saved to the backlog, or started. */
-function createdText(ticket: Ticket): string {
+export function createdText(ticket: Ticket): string {
   const said: string = isBacklog(ticket)
     ? `${ticket.key} saved to the backlog.`
     : `${ticket.key} started. It is at ${ticket.station}.`;

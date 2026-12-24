@@ -19,7 +19,7 @@ type Choice = { label: string; does: string; done: string };
  * What each decision does at each gate, in forge's words (PATCH /v1/gates/{id}). A budget gate holds a
  * run that has not started, so it has nothing to change.
  */
-const CHOICES: Record<GateKind, Partial<Record<GateDecision, Choice>>> = {
+export const CHOICES: Record<GateKind, Partial<Record<GateDecision, Choice>>> = {
   plan_approval: {
     approved: {
       label: 'Approve plan',

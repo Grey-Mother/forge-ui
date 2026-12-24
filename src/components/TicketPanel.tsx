@@ -1,0 +1,507 @@
+import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import {
+  useCan,
+  useDecideGate,
+  useNameOf,
+  useRuns,
+  useTicketAction,
+  useTicketQuietly,
+} from '../api/queries';
+import type {
+  ArtifactSummary,
+  Gate,
+  GateDecision,
+  GateKind,
+  OpenGate,
+  RunSummary,
+  Ticket,
+  TicketSummary,
+} from '../api/types';
+import * as Board from '../lib/board';
+import { ago, cx, dateTime, money, shortDay } from '../lib/format';
+import { RISK_MEANS, doingOf } from '../lib/pipeline';
+import { MAX_COMMENT } from '../lib/planComments';
+import { toast } from '../lib/toast';
+import { ArtifactLink } from './ArtifactLink';
+import { CHOICES } from './GateDialog';
+import { Markdown } from './Markdown';
+import { Avatar, ColumnIcon, Icon } from './ui';
+
+/** The paper the open ticket and a new one are written on. */
+export function Receipt({ children }: { children: ReactNode }) {
+  return (
+    <div className="tk-receipt flex max-h-full min-h-0 flex-auto flex-col">
+      <div className="tk-paper flex min-h-0 flex-auto flex-col overflow-hidden">{children}</div>
+    </div>
+  );
+}
+
+export function ReceiptTop({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  return (
+    <div className="flex items-center gap-2">
+      {children}
+      <button type="button" aria-label="Close" onClick={onClose} className="tk-icon ml-auto">
+        <Icon name="close" size={12} />
+      </button>
+    </div>
+  );
+}
+
+/** The plan a person reads and approves: the newest one the ticket has. */
+export const latestPlan = (ticket?: Ticket): ArtifactSummary | undefined =>
+  ticket?.artifacts
+    ?.filter(({ type }) => type === 'plan')
+    .reduce<ArtifactSummary | undefined>(
+      (last, plan) => (last && last.created > plan.created ? last : plan),
+      undefined,
+    );
+
+function Cut({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="tk-cut">
+      <h3 className="mb-1.5 font-semibold">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function Artifacts({
+  artifacts,
+  plan,
+  unsent,
+  onPlan,
+}: {
+  artifacts: ArtifactSummary[];
+  plan?: ArtifactSummary;
+  unsent: number;
+  onPlan: () => void;
+}) {
+  return (
+    <Cut title="Artifacts">
+      {artifacts.map((a) =>
+        a.id === plan?.id ? (
+          <button key={a.id} type="button" className="tk-row" onClick={onPlan}>
+            <Icon name="plan" size={17} strokeWidth="1.35" className="text-plan" />
+            <span className="min-w-0 flex-1 truncate font-medium">{a.name}</span>
+            {unsent > 0 && (
+              <span className="flex-none text-[12.5px] text-(--tk-ask)">{unsent} not sent</span>
+            )}
+          </button>
+        ) : (
+          <div key={a.id} className="tk-row font-medium">
+            <Icon name="artifact" size={17} strokeWidth="1.35" className="text-muted" />
+            <ArtifactLink artifact={a} />
+          </div>
+        ),
+      )}
+    </Cut>
+  );
+}
+
+/** What people wrote when they decided its gates. */
+function Comments({ gates }: { gates: Gate[] }) {
+  const nameOf = useNameOf();
+  return (
+    <Cut title="Comments">
+      <div className="flex flex-col gap-2.5">
+        {gates.map((gate) => (
+          <div key={gate.id} className="flex gap-[9px]">
+            {gate.decided_by && (
+              <Avatar name={gate.decided_by} label={nameOf(gate.decided_by)} size={18} />
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="text-muted text-[12.5px]">
+                {gate.decided_by && nameOf(gate.decided_by)} · {gate.status.replace('_', ' ')}
+              </p>
+              <Markdown className="text-body leading-[1.5]">{gate.comment ?? ''}</Markdown>
+            </div>
+          </div>
+        ))}
+      </div>
+    </Cut>
+  );
+}
+
+function Pulls({ ticket }: { ticket: TicketSummary }) {
+  return (
+    <Cut title="Pull requests">
+      {ticket.pull_requests?.map((pr) => (
+        <a
+          key={pr.url}
+          href={pr.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={pr.merge_error ?? 'Open on GitHub'}
+          className="tk-row"
+        >
+          <Icon
+            name={pr.merged ? 'merged' : 'pr'}
+            className={pr.merged ? 'text-ok' : pr.merge_error ? 'text-bad' : 'text-muted'}
+          />
+          <span className="min-w-0 truncate font-medium">
+            {pr.repository.split('/').pop()}{' '}
+            <span className="text-muted font-mono text-caption">#{pr.number}</span>
+          </span>
+          <span className={cx('ml-auto text-[12.5px]', pr.merge_error ? 'text-bad' : 'text-muted')}>
+            {pr.merged ? 'Merged' : pr.merge_error ? 'Couldn’t merge' : ''}
+          </span>
+          <Icon name="arrow" size={11} className="text-muted" />
+        </a>
+      ))}
+    </Cut>
+  );
+}
+
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+function Details({ ticket }: { ticket: TicketSummary }) {
+  const nameOf = useNameOf();
+  const { risk } = ticket;
+  const facts: [string, string | undefined][] = [
+    ['Type', capital(ticket.type)],
+    ['Priority', ticket.priority && capital(ticket.priority)],
+    ['Tags', ticket.tags.join(', ')],
+    ['Risk', risk ? `${risk.level} · ${RISK_MEANS[risk.level]}` : 'Not set, same as R3'],
+    ['Why', risk?.reason],
+    ['Cost', ticket.cost_usd === undefined ? undefined : money(ticket.cost_usd)],
+    ['Created', `${nameOf(ticket.user_id)}, ${shortDay(ticket.created)}`],
+    ['Modified', ago(ticket.modified)],
+  ];
+
+  return (
+    <details open className="tk-cut group py-1.5">
+      <summary className="tk-row min-h-8 cursor-pointer list-none justify-between font-semibold [&::-webkit-details-marker]:hidden">
+        Details
+        <Icon
+          name="chevron"
+          size={10}
+          className="transition-transform duration-160 group-open:rotate-90"
+        />
+      </summary>
+      <dl className="flex flex-col gap-[5px] pt-1 pb-1.5">
+        {facts.map(
+          ([name, value]) =>
+            value && (
+              <div key={name} className="flex items-baseline gap-2">
+                <dt className="text-muted flex-none">{name}</dt>
+                <i
+                  aria-hidden="true"
+                  className="min-w-3.5 flex-1 border-b-[1.5px] border-dotted border-(--tk-faint)"
+                />
+                <dd className="min-w-0 text-right font-mono text-caption [overflow-wrap:anywhere]">
+                  {value}
+                </dd>
+              </div>
+            ),
+        )}
+      </dl>
+    </details>
+  );
+}
+
+const hasFailed = ({ status }: RunSummary): boolean =>
+  status === 'failed' || status === 'incomplete';
+
+/** Why a ticket stands still with no gate to decide: what its last run said. */
+function Stopped({ ticket }: { ticket: Ticket }) {
+  const last: RunSummary | undefined = ticket.runs.at(-1);
+  const failed: RunSummary[] = last && hasFailed(last) ? [last] : [];
+  const read = useRuns(ticket.id, failed).get(last?.id ?? '');
+  const why: string = read?.run?.error ?? 'Its last run did not get it to the next step.';
+  return (
+    <Cut title="Why it stopped">
+      <p className="text-bad line-clamp-6 whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {failed.length && !read?.run && !read?.error ? 'Reading its last run…' : why}
+      </p>
+      <p className="text-muted mt-1.5">
+        Forge cannot try again yet. Cancel it on its own page, or fix the cause and make a new one.
+      </p>
+    </Cut>
+  );
+}
+
+const FOOTER =
+  'flex flex-none flex-col gap-2.5 border-t border-dashed border-(--tk-faint) px-5 pt-3 pb-[22px]';
+
+interface Deciding {
+  /** Unsent comments on the plan. */
+  unsent: number;
+  onPlan?: () => void;
+  onDecided: (rejected: boolean) => void;
+}
+
+/** What happens on an approve, said beside its button. */
+function approveTip(kind: GateKind, ticket: TicketSummary, unsent: number): string {
+  const mergeError: string | undefined = Board.mergeErrorOf(ticket);
+  if (kind === 'budget')
+    return `It spent ${money(ticket.cost_usd)}, which is its limit. Approving lets it spend as much as its limit again.`;
+  if (kind === 'code_review' && mergeError)
+    return `The merge failed: ${mergeError}. Fix it on GitHub, then approve again.`;
+  if (kind === 'code_review') return 'A merge can’t be undone.';
+  if (unsent) return 'Your comments aren’t sent. Approving starts the build without them.';
+
+  return 'The build starts right away.';
+}
+
+const APPROVE: Record<GateKind, string> = {
+  plan_approval: 'Approve',
+  code_review: 'Approve and merge',
+  budget: 'Approve more budget',
+};
+
+/** Sends a person's decision to forge, and keeps its refusal to show. */
+export function useDecision(
+  ticket: TicketSummary,
+  gate: OpenGate,
+  onDecided: (rejected: boolean) => void,
+) {
+  const decide = useDecideGate();
+  const [problem, setProblem] = useState<string>();
+  const send = (status: GateDecision, comment?: string) => {
+    setProblem(undefined);
+    // NOTE: forge takes an approve even when the merge then fails, so ask where the ticket is.
+    const merges: boolean = gate.kind === 'code_review' && status === 'approved';
+    decide.mutate(
+      {
+        ...(merges && { ticketId: ticket.id }),
+        gateId: gate.id,
+        body: { status, ...(comment && { comment }) },
+      },
+      {
+        onSuccess: (now) => {
+          const said: string = `${ticket.key}: ${CHOICES[gate.kind][status]?.done}.`;
+          toast(now ? Board.moveOutcome(now, 'done') : said);
+          // NOTE: a failed merge can be tried again, so its ticket stays open.
+          if (!now || !Board.mergeErrorOf(now)) onDecided(status === 'rejected');
+        },
+        onError: (refusal: Error) => setProblem(Board.plainReason(refusal.message, ticket)),
+      },
+    );
+  };
+
+  return { send, problem, pending: decide.isPending };
+}
+
+/** The open gate's decision. A rejection asks twice; changes to the code take a comment here. */
+function Decision({
+  ticket,
+  gate,
+  unsent,
+  onPlan,
+  onDecided,
+}: Deciding & { ticket: TicketSummary; gate: OpenGate }) {
+  const { send, problem, pending } = useDecision(ticket, gate, onDecided);
+  const [armed, setArmed] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [comment, setComment] = useState('');
+  const canAskHere: boolean =
+    gate.kind === 'code_review' || (gate.kind === 'plan_approval' && !onPlan);
+  const cancels: string = ticket.pull_requests?.length
+    ? 'This cancels the ticket and closes its open pull requests.'
+    : 'This cancels the ticket.';
+  const tip: string = armed ? cancels : approveTip(gate.kind, ticket, unsent);
+
+  return (
+    <div className={cx(FOOTER, 'bg-(--tk-ask-bg)')}>
+      <p
+        role={problem ? 'alert' : undefined}
+        aria-live="polite"
+        className={cx('text-[12.5px]', armed || problem ? 'text-bad' : 'text-muted')}
+      >
+        {problem ?? tip}
+      </p>
+      {asking && !armed && (
+        <textarea
+          autoFocus
+          value={comment}
+          maxLength={MAX_COMMENT}
+          onChange={(e) => setComment(e.target.value)}
+          placeholder="What should change?"
+          aria-label="What to change"
+          className="tk-field max-h-40 min-h-[60px]"
+        />
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {armed ? (
+          <button
+            type="button"
+            disabled={pending}
+            className="tk-btn tk-pri"
+            onClick={() => send('rejected')}
+          >
+            Yes, reject
+          </button>
+        ) : asking ? (
+          <button
+            type="button"
+            disabled={pending || !comment.trim()}
+            className="tk-btn tk-pri"
+            onClick={() => send('changes_requested', comment.trim())}
+          >
+            Send
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={pending}
+            className="tk-btn tk-pri"
+            onClick={() => send('approved')}
+          >
+            {APPROVE[gate.kind]}
+          </button>
+        )}
+        {!armed && gate.kind !== 'budget' && (
+          <button
+            type="button"
+            className="tk-btn tk-line"
+            onClick={canAskHere ? () => setAsking(!asking) : onPlan}
+          >
+            {asking ? 'Back' : 'Request changes'}
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={pending}
+          className="tk-btn text-muted ml-auto px-2.5"
+          onClick={() => setArmed(!armed)}
+        >
+          {armed ? 'Keep it' : 'Reject'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Start({ ticket, onStarted }: { ticket: TicketSummary; onStarted: () => void }) {
+  const act = useTicketAction();
+  const move: Board.Move | undefined = Board.moveOf(ticket);
+  if (!move) return null;
+  return (
+    <div className={FOOTER}>
+      <button
+        type="button"
+        className="tk-btn tk-pri self-start"
+        disabled={act.isPending}
+        onClick={() => act.mutate({ ticket, ...move }, { onSuccess: onStarted })}
+      >
+        Start ticket
+      </button>
+    </div>
+  );
+}
+
+/** What this person can do about the ticket now. */
+function Footer({ ticket, ...deciding }: Deciding & { ticket: TicketSummary }) {
+  const canDecide: boolean = useCan('gates:decide');
+  const canWrite: boolean = useCan('tickets:write');
+  const { gate } = ticket;
+  // NOTE: by gate, so what was armed for one never decides the next.
+  if (gate && canDecide)
+    return <Decision key={gate.id} ticket={ticket} gate={gate} {...deciding} />;
+  if (gate) return <p className={cx(FOOTER, 'text-muted')}>Waits for an approver.</p>;
+  if (ticket.status === 'ready' && canWrite)
+    return <Start ticket={ticket} onStarted={() => deciding.onDecided(false)} />;
+
+  return null;
+}
+
+function Status({ ticket }: { ticket: TicketSummary }) {
+  const isWorking: boolean = ticket.status === 'in_progress';
+  return (
+    <p
+      className={cx(
+        'flex items-center gap-[7px] font-medium',
+        Board.isWaiting(ticket) ? 'text-(--tk-ask)' : 'text-muted',
+      )}
+    >
+      {isWorking && <span className="tk-blob mx-px size-3.5" />}
+      {ticket.gate && <Icon name="person" size={16} />}
+      <span className={cx(isWorking && 'orbit-shimmer tk-shim')}>{doingOf(ticket)}</span>
+    </p>
+  );
+}
+
+const DOT = 'mt-[7px] size-[5px] flex-none rounded-full bg-(--tk-faint)';
+
+/** The open ticket, beside the board: what it is, what it made, and what a person can do. */
+export function TicketPanel({
+  ticket: listed,
+  onClose,
+  ...deciding
+}: Deciding & { ticket: TicketSummary; onPlan: () => void; onClose: () => void }) {
+  const full: Ticket | undefined = useTicketQuietly(listed.id);
+  // NOTE: the board's copy leads, since a change shows there first.
+  const ticket = { ...listed, gates: full?.gates };
+  const column = Board.COLUMNS.find((c) => c.id === Board.columnOf(ticket));
+  const plan: ArtifactSummary | undefined = latestPlan(full);
+  const artifacts: ArtifactSummary[] = full?.artifacts ?? [];
+  const commented: Gate[] = full?.gates?.filter(({ comment }) => comment) ?? [];
+  const isStopped: boolean =
+    (Board.isWaiting(ticket) && !ticket.gate) || ticket.status === 'failed';
+
+  return (
+    <Receipt>
+      <header className="flex flex-none flex-col gap-[5px] pt-4 pr-3.5 pb-3 pl-5">
+        <ReceiptTop onClose={onClose}>
+          {column && (
+            <span
+              title={column.does}
+              className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-(--tk-text)"
+            >
+              <ColumnIcon id={column.id} color={column.color} />
+              {column.name}
+            </span>
+          )}
+          <i className="bg-muted size-[3px] rounded-full" />
+          <span className="text-muted font-mono text-caption font-medium">{ticket.key}</span>
+        </ReceiptTop>
+        <h2 className="pr-2.5 text-[18px] leading-[1.3] font-semibold tracking-[-0.015em] [overflow-wrap:anywhere]">
+          {ticket.title}
+        </h2>
+        <Status ticket={ticket} />
+      </header>
+      <div className="mx-5 min-h-0 flex-auto overflow-x-hidden overflow-y-auto border-t border-dashed border-(--tk-faint) pb-3">
+        <Cut title="Ticket">
+          <Markdown className="text-body leading-[1.5] text-(--tk-text)">
+            {ticket.description}
+          </Markdown>
+          <Link to={`/tickets/${ticket.id}`} className="tk-row mt-1 font-medium">
+            <Icon name="ticket" size={17} strokeWidth="1.35" className="text-muted" />
+            <span className="flex-1">Open full ticket</span>
+            <Icon name="arrow" size={11} className="text-muted" />
+          </Link>
+        </Cut>
+        {isStopped && full && <Stopped ticket={full} />}
+        {artifacts.length > 0 && (
+          <Artifacts
+            artifacts={artifacts}
+            plan={plan}
+            unsent={deciding.unsent}
+            onPlan={deciding.onPlan}
+          />
+        )}
+        {commented.length > 0 && <Comments gates={commented} />}
+        {!!ticket.pull_requests?.length && <Pulls ticket={ticket} />}
+        <Cut title="Definition of done">
+          <ul className="flex flex-col gap-[5px]">
+            {ticket.dod.map((item, i) => (
+              <li key={i} className="flex gap-[9px] text-(--tk-text)">
+                <i className={DOT} />
+                <Markdown className="text-body min-w-0 leading-[1.5]">{item}</Markdown>
+              </li>
+            ))}
+          </ul>
+        </Cut>
+        <Details ticket={ticket} />
+      </div>
+      <Footer
+        ticket={listed}
+        {...deciding}
+        // NOTE: without a plan to open, its changes are asked for right here.
+        onPlan={plan && deciding.onPlan}
+      />
+      <span className="sr-only">Modified {dateTime(ticket.modified)}</span>
+    </Receipt>
+  );
+}

@@ -13,28 +13,28 @@ export const COLUMNS = [
   {
     id: 'backlog',
     name: 'Backlog',
-    color: 'var(--color-soft)',
-    does: 'Waits for a person to start it',
+    color: 'var(--color-muted)',
+    does: 'Waiting to start.',
   },
   {
     id: 'plan',
     name: 'Plan',
     color: 'var(--color-plan)',
-    does: 'Plan agent drafts, a person approves',
+    does: 'Agents write the plan.',
   },
   {
     id: 'build',
     name: 'Build',
     color: 'var(--color-ink)',
-    does: 'Code agent builds and opens the PR',
+    does: 'Agents write the code.',
   },
   {
     id: 'review',
     name: 'Review',
-    color: 'var(--color-human)',
-    does: 'Review agents read, a person merges',
+    color: 'var(--color-warn)',
+    does: 'Agents check the code.',
   },
-  { id: 'done', name: 'Done', color: 'var(--color-ok)', does: 'Merged by forge' },
+  { id: 'done', name: 'Done', color: 'var(--color-ok)', does: 'Merged.' },
 ] as const;
 export type ColumnId = (typeof COLUMNS)[number]['id'];
 
@@ -130,24 +130,38 @@ const isDoneColumn = (column: ColumnId): boolean => column === 'done';
 /** A move to Done approves the code review, and forge then merges the pull requests. */
 export const mergesOnMove = (move: Pick<Move, 'to'>): boolean => isDoneColumn(move.to);
 
-const NO_MOVE: Record<TicketStatus, string> = {
-  ready: 'forge has not started it',
-  in_progress: 'forge moves it on when its agent finishes',
-  waiting: 'it waits for a person, with no open gate you can approve',
-  done: 'it is done',
-  cancelled: 'it was cancelled',
-  failed: 'it failed',
-  rolled_back: 'it was rolled back',
+const DROP_DOES: Partial<Record<ColumnId, string>> = {
+  plan: 'Drop to start it',
+  build: 'Drop to approve the plan',
+  done: 'Drop to open it and merge',
 };
 
-const AT_BUDGET: string = 'it reached its spending cap, so decide its budget first';
+const NOT_YET: Partial<Record<ColumnId, string>> = {
+  plan: 'The plan isn’t ready yet',
+  build: 'Forge moves it when the code is ready',
+  review: 'The review is still running',
+};
 
-/** Where a ticket can go, in a sentence: shown when a drag starts and on a refused drop. */
-export function moveHint(t: Movable & Pick<TicketSummary, 'key'>): string {
-  const move: Move | undefined = moveOf(t);
-  const hint: string = move
-    ? `Drop ${t.key} on ${columnName(move.to)} to ${move.does}, or reorder it in its column.`
-    : `${t.key} can only be reordered in its column: ${t.gate?.kind === 'budget' ? AT_BUDGET : NO_MOVE[t.status]}.`;
+const placeOf = (column: ColumnId): number => COLUMNS.findIndex((c) => c.id === column);
+
+/** Why forge has no action that takes the ticket to `column`. */
+function refusalOf(t: Movable, column: ColumnId): string {
+  const from: ColumnId = columnOf(t);
+  if (placeOf(column) < placeOf(from)) return 'Tickets don’t go back';
+  if (t.status === 'done' || isClosed(t)) return 'This ticket is finished';
+  if (from === 'backlog') return 'It needs a plan first';
+  if (from === 'plan' && column !== 'build') return 'It has to be built first';
+  if (from === 'build' && column !== 'review') return 'It has to be reviewed first';
+  if (t.gate?.kind === 'budget') return 'It reached its spending limit, so decide that first';
+  if (t.status === 'waiting') return 'It waits for a person who can approve it';
+
+  return NOT_YET[from] ?? 'Forge moves it by itself';
+}
+
+/** What a drop on `column` does, or why it is refused; nothing for the ticket's own column. */
+export function dropHint(t: Movable, column: ColumnId): string | undefined {
+  if (column === columnOf(t)) return undefined;
+  const hint: string | undefined = dropsOn(t, column) ? DROP_DOES[column] : refusalOf(t, column);
 
   return hint;
 }

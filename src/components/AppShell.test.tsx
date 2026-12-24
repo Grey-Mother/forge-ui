@@ -10,7 +10,6 @@ import { Dialog } from './Dialog';
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  document.head.innerHTML = '';
 });
 
 function renderShell(url: string, client: QueryClient = signedIn('approver')) {
@@ -27,19 +26,6 @@ function renderShell(url: string, client: QueryClient = signedIn('approver')) {
   );
 }
 
-it.each([
-  ['<meta name="company" content="acme">', 'Grey Mother_acme'],
-  ['<meta name="company" content="">', 'Grey Mother_forge'],
-])('names the company on the logo: %s', (head, name) => {
-  document.head.innerHTML = head;
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(() => new Promise(() => {})),
-  );
-  renderShell('/');
-  expect(screen.getByRole('link', { name })).toHaveAttribute('href', '/');
-});
-
 it('names every icon of the rail, marks the open page and counts who waits', async () => {
   const data = ['waiting', 'waiting', 'ready'].map((status, i) => ({ id: `t${i}`, status }));
   vi.stubGlobal(
@@ -50,19 +36,17 @@ it('names every icon of the rail, marks the open page and counts who waits', asy
       ),
     ),
   );
-  renderShell('/tickets/t1');
+  renderShell('/');
   const nav = within(screen.getByRole('navigation', { name: 'Main' }));
   await nav.findByRole('link', { name: 'Board · 2 waiting for a person' });
   expect(nav.getAllByRole('link').map((a) => a.textContent)).toEqual([
     expect.stringContaining('Board'),
-    'Tickets',
     'Artifacts',
     'Agents',
     'People',
     'Settings',
   ]);
-  // A ticket's own page is still under Tickets; the board is not.
-  expect(nav.getByRole('link', { current: 'page' })).toHaveTextContent('Tickets');
+  expect(nav.getByRole('link', { current: 'page' })).toHaveTextContent('Board');
 
   const dark = screen.getByRole('button', { name: 'Dark mode' });
   expect(dark).toHaveAttribute('aria-pressed', 'false');

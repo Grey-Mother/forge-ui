@@ -2,9 +2,9 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Role, TicketSummary } from '../api/types';
+import type { ArtifactSummary, Role, Ticket, TicketSummary } from '../api/types';
 import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
 import { toCreateTicket } from '../components/NewTicketDialog';
 import { Component as BoardPage } from './BoardPage';
@@ -57,7 +57,16 @@ const TICKETS = [
 ];
 const LIST = { metadata: { limit: 50, page: 1, total: TICKETS.length }, data: TICKETS };
 /** What forge answers to anything but the list: the ticket a write or a single read returns. */
-let reply: TicketSummary;
+let reply: TicketSummary & Partial<Ticket>;
+const PLAN: ArtifactSummary = {
+  id: 'plan-1',
+  type: 'plan',
+  name: 'The plan',
+  user_id: 'maya',
+  created: '2026-12-08T10:15:00.000Z',
+  modified: '2026-12-08T10:15:00.000Z',
+};
+const PLAN_TEXT = '# Goal\n\nRetry what failed.\n\n# Tests\n\nOne per wait.';
 const isList = (url: unknown): boolean => String(url).includes('/v1/tickets?');
 
 beforeEach(() => {
@@ -65,11 +74,26 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn((url: unknown) =>
-      Promise.resolve(new Response(JSON.stringify(isList(url) ? LIST : reply))),
+      Promise.resolve(
+        new Response(
+          JSON.stringify(
+            isList(url)
+              ? LIST
+              : String(url).includes('/v1/artifacts/')
+                ? { ...PLAN, content: PLAN_TEXT }
+                : reply,
+          ),
+        ),
+      ),
     ),
   );
 });
 afterEach(() => vi.unstubAllGlobals());
+
+const Address = () => <output data-testid="address">{useLocation().search}</output>;
+const address = (): string => screen.getByTestId('address').textContent ?? '';
+const openTicket = async () =>
+  within(await screen.findByRole('complementary', { name: 'Open ticket' }));
 
 function renderBoard(url = '/', role?: Role) {
   const client = signedIn(role);
@@ -77,6 +101,7 @@ function renderBoard(url = '/', role?: Role) {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
         <ToastProbe />
+        <Address />
         <Suspense fallback="loading">
           <Routes>
             <Route path="/" element={<BoardPage />} />
@@ -109,35 +134,80 @@ it("shows a card's description as text, not as Markdown source", async () => {
   expect(card.querySelector('a, ul, p')).toBeNull();
 });
 
-it('opens a ticket from its card, by click or Enter', async () => {
+it('opens a ticket beside the board, by click or Enter, and Escape goes back to its card', async () => {
   const user = userEvent.setup();
+  reply = TICKETS[3]!;
   renderBoard();
-  await user.click((await column('Review')).getByRole('button', { name: /Rate limit the API/ }));
-  expect(screen.getByText('the ticket page')).toBeInTheDocument();
+  const card = (await column('Review')).getByRole('button', { name: /Rate limit the API/ });
+  await user.click(card);
+  const panel = await openTicket();
+  expect(panel.getByRole('heading', { name: 'Rate limit the API' })).toBeInTheDocument();
+  expect(panel.getByRole('link', { name: 'Open full ticket' })).toHaveAttribute(
+    'href',
+    '/tickets/GM-004',
+  );
+  expect(address()).toBe('?ticket=GM-004');
+  await user.keyboard('{Escape}');
+  expect(address()).toBe('');
+  expect(card).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(address()).toBe('?ticket=GM-004');
 });
 
-it('says where a ticket can go when it is picked up with the keyboard', async () => {
-  const IDLE = 'Drag a card to start it, approve it, or reorder its column.';
+it('approves, and rejects only when asked twice', async () => {
   const user = userEvent.setup();
-  renderBoard();
-  // The idle line always shows, but only a drag's hint goes to the live region.
-  const line = (await screen.findByText(IDLE)).closest('p')!;
-  const hint = within(line).getByRole('status');
-  expect(hint).toBeEmptyDOMElement();
-  expect(within(line).getByText(IDLE)).toHaveAttribute('aria-hidden', 'true');
-  (await column('Build')).getByRole('button', { name: /Warm workers/ }).focus();
-  await user.keyboard(' ');
-  expect(hint).toHaveTextContent(
-    'GM-003 can only be reordered in its column: forge moves it on when its agent finishes.',
+  reply = TICKETS[3]!;
+  renderBoard('/?ticket=GM-004');
+  const panel = await openTicket();
+  await user.click(panel.getByRole('button', { name: 'Reject' }));
+  expect(writes()).toEqual([]);
+  await user.click(panel.getByRole('button', { name: 'Keep it' }));
+  await user.click(panel.getByRole('button', { name: 'Reject' }));
+  await user.click(panel.getByRole('button', { name: 'Yes, reject' }));
+  await waitFor(() =>
+    expect(writes()).toEqual([
+      { url: '/api/v1/gates/g4', method: 'PATCH', body: { status: 'rejected' } },
+    ]),
   );
-  expect(line).not.toHaveTextContent(IDLE);
-  await user.keyboard('{Escape}');
-  expect(hint).toBeEmptyDOMElement();
-  expect(line).toHaveTextContent(IDLE);
+  await waitFor(() => expect(address()).toBe(''));
+});
 
-  (await column('Backlog')).getByRole('button', { name: /Dark theme/ }).focus();
-  await user.keyboard(' ');
-  expect(hint).toHaveTextContent('Drop GM-001 on Plan to start it, or reorder it in its column.');
+it('sends the comments on a plan as one, with the lines they are on', async () => {
+  const user = userEvent.setup();
+  // NOTE: jsdom has no layout for picked words.
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+  const waiting: TicketSummary = {
+    ...TICKETS[1]!,
+    gate: { id: 'g2', kind: 'plan_approval', created: '2026-12-08T10:15:00.000Z' },
+  };
+  reply = { ...waiting, artifacts: [PLAN], gates: [], runs: [] };
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((url, init) =>
+    isList(url)
+      ? Promise.resolve(
+          new Response(JSON.stringify({ ...LIST, data: [waiting, ...TICKETS.slice(2)] })),
+        )
+      : answer(url, init),
+  );
+  renderBoard('/?ticket=GM-002&plan=1');
+  const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+  fireEvent.pointerOver(await reader.findByText('One per wait.'));
+  await user.click(reader.getByRole('button', { name: 'Comment on this part' }));
+  await user.type(reader.getByRole('textbox', { name: 'Your comment on line 7' }), 'Two');
+  await user.type(reader.getByRole('textbox', { name: 'Comment on the whole plan' }), 'Shorter');
+  await user.click(reader.getByRole('button', { name: 'Send' }));
+  await waitFor(() =>
+    expect(writes()).toEqual([
+      {
+        url: '/api/v1/gates/g2',
+        method: 'PATCH',
+        body: {
+          status: 'changes_requested',
+          comment: '**Line 7 · Tests**\n> One per wait.\n\nTwo\n\nShorter',
+        },
+      },
+    ]),
+  );
 });
 
 it('switches to the pipeline view, which lists the same tickets by station', async () => {
@@ -158,7 +228,7 @@ it('hides closed tickets until asked', async () => {
   await column('Plan');
   expect(screen.queryByText('Old idea')).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: /Filter/ }));
-  await user.click(screen.getByRole('checkbox', { name: /Show 1 closed/ }));
+  await user.click(screen.getByRole('switch', { name: 'Show closed' }));
   expect((await column('Plan')).getByText('Old idea')).toBeInTheDocument();
 });
 
@@ -213,21 +283,27 @@ it('keeps the filter when V switches the view', async () => {
   ).toBeInTheDocument();
 });
 
-it('offers a way out when nothing matches', async () => {
+it('keeps its columns when nothing matches', async () => {
+  renderBoard('/?q=nothing-like-it');
+  expect((await column('Backlog')).getByText(/^0\/\d+$/)).toBeInTheDocument();
+  expect((await column('Review')).getByText(/^0\/\d+$/)).toBeInTheDocument();
+});
+
+it('offers a way out of the pipeline view when nothing matches', async () => {
   const user = userEvent.setup();
-  renderBoard('/?q=nothing-like-it&user=jonas');
+  renderBoard('/?view=pipeline&q=nothing-like-it&user=jonas');
   await user.click(await screen.findByRole('button', { name: 'Show all tickets' }));
-  expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
-  expect(screen.getByRole('searchbox', { name: 'Search the board' })).toHaveValue('');
+  expect(await screen.findByText('Dark theme')).toBeInTheDocument();
+  expect(screen.getByRole('searchbox', { name: 'Search tickets' })).toHaveValue('');
 });
 
 it('filters by search text', async () => {
   const user = userEvent.setup();
   renderBoard();
-  await user.type(await screen.findByRole('searchbox', { name: 'Search the board' }), 'webhook');
+  await user.type(await screen.findByRole('searchbox', { name: 'Search tickets' }), 'webhook');
   expect(screen.getByText('Retry webhooks')).toBeInTheDocument();
   expect(screen.queryByText('Dark theme')).not.toBeInTheDocument();
-  expect((await column('Review')).getByText('Nothing matches the filter')).toBeInTheDocument();
+  expect((await column('Review')).getByText(/^0\/\d+$/)).toBeInTheDocument();
 });
 
 it('checks a new ticket against the contract before it is sent', () => {
@@ -258,26 +334,25 @@ it('checks a new ticket against the contract before it is sent', () => {
   });
 });
 
-it('says what is missing instead of sending a bad ticket', async () => {
+const write = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.type(screen.getByRole('textbox', { name: /^Title/ }), 'T');
+  await user.type(screen.getByRole('textbox', { name: /^Description/ }), 'D');
+  await user.type(screen.getByRole('textbox', { name: /^Definition of done/ }), 'one');
+};
+
+it('sends nothing until the ticket has all it needs, and says what is next', async () => {
   const user = userEvent.setup();
   renderBoard();
-  await user.click(await screen.findByRole('button', { name: /New ticket/ }));
-  await user.click(await screen.findByRole('button', { name: 'Start now' }));
-  // Every missing field says so under itself, and the first one takes the focus.
-  const title = screen.getByRole('textbox', { name: 'Title' });
-  expect(title).toHaveAttribute('aria-invalid', 'true');
-  expect(title).toHaveAccessibleDescription('Give the ticket a title.');
-  expect(title).toHaveFocus();
-  expect(screen.getByRole('textbox', { name: /Done when/ })).toHaveAccessibleDescription(
-    'Add at least one done criterion.',
-  );
-  await user.type(title, 'T');
-  expect(title).not.toHaveAttribute('aria-invalid');
-  expect(screen.queryByText('Give the ticket a title.')).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
-  expect(screen.getByRole('textbox', { name: /Description/ })).toHaveAccessibleDescription(
-    'Describe what to build.',
-  );
+  await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+  const panel = await openTicket();
+  expect(panel.getByRole('textbox', { name: /^Title/ })).toHaveFocus();
+  expect(panel.getByText('What should the factory build?')).toBeInTheDocument();
+  expect(panel.getByRole('button', { name: /Start now/ })).toBeDisabled();
+  await user.keyboard('{Control>}{Enter}{/Control}');
+  expect(writes()).toEqual([]);
+  await write(user);
+  expect(panel.getByRole('button', { name: /Start now/ })).toBeEnabled();
+  expect(panel.getByText(/^Ready\. A person approves/)).toBeInTheDocument();
 });
 
 it.each([
@@ -297,10 +372,8 @@ it.each([
   const user = userEvent.setup();
   reply = { ...TICKETS[0]!, ...answer };
   renderBoard();
-  await user.click(await screen.findByRole('button', { name: /New ticket/ }));
-  await user.type(screen.getByRole('textbox', { name: 'Title' }), 'T');
-  await user.type(screen.getByRole('textbox', { name: /Description/ }), 'D');
-  await user.type(screen.getByRole('textbox', { name: /Done when/ }), 'one');
+  await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+  await write(user);
   await user.click(screen.getByRole('button', { name: button }));
   const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'POST');
   expect(String(post?.[0])).toBe('/api/v1/tickets');
@@ -314,26 +387,30 @@ it.each([
   await waitFor(() => expect(toastText()).toBe(said));
 });
 
-it("shows forge's refusal in the dialog, and keeps what was typed", async () => {
+it("shows forge's refusal, and keeps what was typed when the panel closes", async () => {
   const user = userEvent.setup();
   renderBoard();
-  await user.click(await screen.findByRole('button', { name: /New ticket/ }));
-  const dialog = within(screen.getByRole('dialog', { name: 'New ticket' }));
-  await user.type(dialog.getByRole('textbox', { name: 'Title' }), 'T');
-  await user.type(dialog.getByRole('textbox', { name: /Description/ }), 'D');
-  await user.type(dialog.getByRole('textbox', { name: /Done when/ }), 'one');
-  vi.mocked(fetch).mockImplementation(() =>
-    Promise.resolve(new Response(JSON.stringify({ description: 'Not now' }), { status: 400 })),
+  await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+  await write(user);
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((url, init) =>
+    init?.method === 'POST'
+      ? Promise.resolve(new Response(JSON.stringify({ description: 'Not now' }), { status: 400 }))
+      : answer(url, init),
   );
-  await user.click(dialog.getByRole('button', { name: 'Save to backlog' }));
-  await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('Not now'));
-  expect(dialog.getByRole('textbox', { name: 'Title' })).toHaveValue('T');
+  await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Not now');
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByRole('form')).toBeNull());
+  await user.keyboard('n');
+  expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue('T');
 });
 
 it('keeps cards lean: a cue only for what needs attention, and no station track', async () => {
   renderBoard();
   expect((await column('Plan')).getByText('Needs a person')).toBeInTheDocument();
-  expect((await column('Build')).queryByText('In progress')).not.toBeInTheDocument();
+  expect((await column('Review')).getByText('Review code')).toBeInTheDocument();
+  expect((await column('Build')).getByText('Building…')).toBeInTheDocument();
   expect(screen.queryByRole('img', { name: /Intake:/ })).not.toBeInTheDocument();
 });
 
@@ -344,15 +421,18 @@ it('lets a viewer read the board and nothing else', async () => {
   expect(
     screen.queryByRole('button', { name: /New ticket|Create ticket|Add a ticket/ }),
   ).toBeNull();
-  expect(screen.queryByRole('button', { name: /Needs a person: decide/ })).toBeNull();
+  expect((await column('Review')).queryByText('Review code')).toBeNull();
   expect((await column('Plan')).getByText('Needs a person')).toBeInTheDocument();
-  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('complementary')).toBeNull();
 });
 
 it('leaves the decision out for a member, who can still add a ticket', async () => {
-  renderBoard('/', 'member');
-  expect(await screen.findByRole('button', { name: /New ticket/ })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /Needs a person: decide/ })).toBeNull();
+  reply = TICKETS[3]!;
+  renderBoard('/?ticket=GM-004', 'member');
+  expect(await screen.findByRole('button', { name: 'New ticket' })).toBeInTheDocument();
+  const panel = await openTicket();
+  expect(panel.getByText('Waits for an approver.')).toBeInTheDocument();
+  expect(panel.queryByRole('button', { name: /Approve|Reject/ })).toBeNull();
 });
 
 it('tells a viewer a card opens, not that it can be moved', async () => {
@@ -362,7 +442,7 @@ it('tells a viewer a card opens, not that it can be moved', async () => {
   expect(card).not.toHaveAttribute('aria-roledescription');
   card.focus();
   await userEvent.keyboard(' ');
-  expect(screen.getByText('the ticket page')).toBeInTheDocument();
+  expect(address()).toBe('?ticket=GM-001');
 });
 
 it('lets a viewer who was made a member add a ticket, with no reload', async () => {
@@ -370,18 +450,18 @@ it('lets a viewer who was made a member add a ticket, with no reload', async () 
   await column('Backlog');
   act(() => void client.setQueryData(['me'], meAs('member')));
   await userEvent.click((await screen.findAllByRole('button', { name: /New ticket/ }))[0]!);
-  const dialog = within(screen.getByRole('dialog'));
-  expect(dialog.getByRole('option', { name: /^R0/ })).toBeDisabled();
-  expect(dialog.getByRole('option', { name: /^R1/ })).toBeEnabled();
+  const panel = await openTicket();
+  expect(panel.getByRole('button', { name: 'R0' })).toBeDisabled();
+  expect(panel.getByRole('button', { name: 'R1' })).toBeEnabled();
 });
 
 it('keeps a half-written ticket when the role is lowered meanwhile', async () => {
   const client = renderBoard('/', 'member');
-  await userEvent.click(await screen.findByRole('button', { name: /New ticket/ }));
-  await userEvent.type(screen.getByRole('textbox', { name: 'Title' }), 'Half a title');
+  await userEvent.click(await screen.findByRole('button', { name: 'New ticket' }));
+  await userEvent.type(screen.getByRole('textbox', { name: /^Title/ }), 'Half a title');
   act(() => void client.setQueryData(['me'], meAs('viewer')));
   await waitFor(() => expect(screen.queryAllByRole('button', { name: /New ticket/ })).toEqual([]));
-  expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Half a title');
+  expect(screen.getByRole('textbox', { name: /^Title/ })).toHaveValue('Half a title');
 });
 
 it('closes the filter menu when the focus moves on, and gives it back on Escape', async () => {
@@ -462,7 +542,7 @@ describe('dragging by keyboard', () => {
       ),
     );
     await user.keyboard('{Enter}');
-    expect(screen.queryByText('the ticket page')).not.toBeInTheDocument();
+    expect(address()).toBe('');
     expect(writes()).toEqual([]);
     await user.keyboard('{Escape}');
     expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
@@ -495,14 +575,12 @@ describe('dragging by keyboard', () => {
 
   it('refuses a drop on a column forge has no action for, and says why', async () => {
     await drag('Build', /Warm workers/, '{ArrowRight}');
-    expect(toastText()).toBe(
-      'GM-003 cannot go to Review. GM-003 can only be reordered in its column: forge moves it on when its agent finishes.',
-    );
+    expect(toastText()).toEqual(expect.stringMatching(/^GM-003 went back\. .+\.$/));
     expect(writes()).toEqual([]);
     expect((await column('Build')).getByText('Warm workers')).toBeInTheDocument();
   });
 
-  it('asks before a drop on Done, which merges, and says when the merge failed', async () => {
+  it('opens the ticket on a drop on Done, merges only from its button, and says when that failed', async () => {
     reply = {
       ...TICKETS[3]!,
       pull_requests: [
@@ -516,11 +594,12 @@ describe('dragging by keyboard', () => {
       ],
     };
     const user = await drag('Review', /Rate limit the API/, '{ArrowRight}');
-    const dialog = within(screen.getByRole('dialog', { name: 'Approve and merge GM-004?' }));
-    expect(dialog.getByText(/Forge then merges its pull requests/)).toBeInTheDocument();
+    const panel = await openTicket();
+    expect(panel.getByText('A merge can’t be undone.')).toBeInTheDocument();
     expect(writes()).toEqual([]);
+    expect((await column('Review')).getByText('Rate limit the API')).toBeInTheDocument();
 
-    await user.click(dialog.getByRole('button', { name: 'Approve and merge' }));
+    await user.click(panel.getByRole('button', { name: 'Approve and merge' }));
     await waitFor(() =>
       expect(writes()).toEqual([
         { url: '/api/v1/gates/g4', method: 'PATCH', body: { status: 'approved' } },
@@ -531,14 +610,6 @@ describe('dragging by keyboard', () => {
         'GM-004 was approved, but its merge failed: Pull Request is not mergeable',
       ),
     );
-  });
-
-  it('merges nothing when the confirm is declined', async () => {
-    const user = await drag('Review', /Rate limit the API/, '{ArrowRight}');
-    await user.click(screen.getByRole('button', { name: 'Not yet' }));
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(writes()).toEqual([]);
-    expect((await column('Review')).getByText('Rate limit the API')).toBeInTheDocument();
   });
 });
 
@@ -559,9 +630,12 @@ it('shows, filters and finds creators by the name they go by, with the email on 
     ),
   );
   renderBoard('/?q=captain&user=maya');
-  expect((await screen.findAllByText('by Captain'))[0]).toHaveAttribute('title', 'Created by maya');
-  expect(screen.queryByText('by Jonas Levi')).toBeNull();
+  expect((await screen.findAllByText('by Captain,'))[0]!.parentElement).toHaveAttribute(
+    'title',
+    expect.stringMatching(/^Created by maya on /),
+  );
+  expect(screen.queryByText('by Jonas Levi,')).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: 'Remove the creator filter Captain' }));
-  expect(screen.queryByText('by Jonas Levi')).toBeNull();
-  expect(screen.getAllByText('by Captain').length).toBeGreaterThan(0);
+  expect(screen.queryByText('by Jonas Levi,')).toBeNull();
+  expect(screen.getAllByText('by Captain,').length).toBeGreaterThan(0);
 });

@@ -470,7 +470,7 @@ export function Component() {
     <div className="grid grid-cols-1 gap-4 px-6 pt-6 pb-10">
       <header className="grid gap-2.5">
         <nav aria-label="Breadcrumb" className="label">
-          <Link to="/tickets" className="hover:text-ink">
+          <Link to="/" className="hover:text-ink">
             Tickets
           </Link>{' '}
           / <span className="text-ink font-semibold">{ticket.key}</span>

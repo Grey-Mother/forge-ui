@@ -122,11 +122,19 @@
 
 @layer base {
   html {
+    /* What a rem is. Every px here is scaled in the build, by UI_SCALE (src/lib/scale.ts). */
+    font-size: 16px;
     color-scheme: light;
     /* What takes the focus stays clear of the sticky header. */
     scroll-padding-top: 70px;
     scrollbar-width: thin;
     scrollbar-color: var(--color-dim) transparent;
+  }
+  /* Drawn and moved in pixels of their own, and fitted to the screen by their motion. */
+  [data-scene],
+  .not-found-scene {
+    --ui: 1;
+    --spacing: 4px;
   }
   body {
     @apply bg-bg text-ink text-body font-sans antialiased;
@@ -231,15 +239,6 @@
   .views > :has(input:focus-visible) {
     outline: 2px solid var(--color-ink);
     outline-offset: 1px;
-  }
-  .views-pill {
-    @apply bg-bg shadow-card absolute inset-0 rounded-[7px];
-    view-transition-class: pill;
-  }
-  /* The board's stage: one raised card that holds the toolbar and the lanes. */
-  .stage {
-    @apply bg-bg rounded-xl;
-    box-shadow: var(--shadow-card), var(--shadow-lift-lg);
   }
   .btn-sm {
     @apply h-7 px-2.5 text-caption;
@@ -397,115 +396,6 @@
 ::highlight(search) {
   color: var(--color-ink);
   background-color: color-mix(in srgb, var(--color-warn) 32%, transparent);
-}
-
-/* Columns ↔ pipeline: only the board's inside changes. Each ticket glides from its card to its
-   row (and back) while the two looks cross-fade; the toggle's pill slides; the page stays put. */
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation: none;
-}
-/* A click during the glide goes to the page, not to the pictures of it. */
-::view-transition {
-  pointer-events: none;
-}
-/* A switch's labels stay above its pill, and the open filter popover above everything that glides. */
-::view-transition-group(*.pill-label) {
-  z-index: 1;
-}
-::view-transition-group(filter-menu) {
-  z-index: 2;
-}
-::view-transition-group(*.ticket) {
-  animation-duration: 0.5s;
-  animation-timing-function: cubic-bezier(0.25, 0.8, 0.25, 1);
-}
-/* A switch's pill is one shape that slides and stretches: no cross-fade, and always full height. */
-::view-transition-group(*.pill) {
-  animation-duration: 0.28s;
-  animation-timing-function: cubic-bezier(0.25, 0.8, 0.25, 1);
-}
-::view-transition-old(*.pill) {
-  display: none;
-}
-::view-transition-new(*.pill) {
-  animation: none;
-  height: 100%;
-}
-::view-transition-old(*.ticket) {
-  animation: vt-fade-out 0.16s ease-out both;
-}
-::view-transition-new(*.ticket) {
-  animation: vt-fade-in 0.34s 0.12s cubic-bezier(0, 0, 0.2, 1) both;
-}
-::view-transition-old(*.ticket),
-::view-transition-new(*.ticket) {
-  height: 100%;
-  object-fit: none;
-  object-position: left top;
-  overflow: clip;
-  /* A card's border and shadow are drawn outside its box: without this they blink off as it glides. */
-  overflow-clip-margin: 8px;
-}
-/* The tickets glide inside the board's edges. Browsers without nested groups let them pass over. */
-.board-body {
-  view-transition-name: board-body;
-  view-transition-group: contain;
-}
-::view-transition-group-children(board-body) {
-  overflow: clip;
-}
-::view-transition-group(board-body) {
-  animation-duration: 0.5s;
-}
-::view-transition-old(board-body) {
-  animation: vt-fade-out 0.25s ease-out both;
-}
-::view-transition-new(board-body) {
-  animation: vt-fade-in 0.4s 0.1s ease-out both;
-}
-/* Filtering is a smaller change than a new view, so it is over sooner. */
-[data-vt='filter']::view-transition-group(*),
-[data-vt='filter']::view-transition-old(*),
-[data-vt='filter']::view-transition-new(*) {
-  animation-duration: 0.28s;
-  animation-delay: 0s;
-}
-/* The columns themselves stay as they are, so they do not fade; a card that leaves is gone quickly,
-   before it shows through what takes its place. */
-[data-vt='filter']::view-transition-old(board-body) {
-  display: none;
-}
-[data-vt='filter']::view-transition-new(board-body) {
-  animation: none;
-}
-[data-vt='filter']::view-transition-old(*.ticket):only-child {
-  animation-duration: 0.12s;
-}
-/* A card that stays looks the same before and after, so it only moves: no cross-fade. */
-[data-vt='filter']::view-transition-old(*.ticket):not(:only-child) {
-  animation: none;
-  opacity: 0;
-}
-[data-vt='filter']::view-transition-new(*.ticket):not(:only-child) {
-  animation: none;
-}
-@keyframes vt-fade-out {
-  to {
-    opacity: 0;
-  }
-}
-@keyframes vt-fade-in {
-  from {
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation: none !important;
-  }
 }
 
 /* The ticket page's pipeline: lines fill station by station, nodes pop in, active lines flow. */
@@ -1656,4 +1546,352 @@ dialog.orbit-sheet::backdrop {
       animation: none !important;
     }
   }
+}
+
+/* The side rail: an icon grows under the pointer, and the parts of a page's icon move once. */
+.rail-item svg {
+  overflow: visible;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (hover: hover) {
+  .rail-item:hover svg {
+    transform: scale(1.1);
+  }
+}
+.rail-item:active svg {
+  transform: scale(0.96);
+}
+.rail-item:not([aria-current='page']):is(:hover, :focus-visible) {
+  [class^='nv-'] {
+    /* Their px are the drawing's own, which grows as a whole: scaled too, they turn off centre. */
+    --ui: 1;
+    animation: 0.7s cubic-bezier(0.45, 0, 0.2, 1) both;
+  }
+  .nv-box {
+    transform-origin: 8px 8px;
+    animation-name: nv-turn;
+  }
+  .nv-antenna {
+    transform-origin: 8px 5px;
+    animation-name: nv-wag;
+  }
+  .nv-eyes {
+    transform-origin: 8px 9.1px;
+    animation-name: nv-blink;
+  }
+  .nv-back {
+    --by: -2.55px;
+    animation-name: nv-swap;
+  }
+  .nv-front {
+    --by: 2.55px;
+    animation-name: nv-swap;
+  }
+  .nv-knob-1 {
+    --by: -3px;
+    animation-name: nv-slide;
+  }
+  .nv-knob-2 {
+    --by: 3px;
+    animation-name: nv-slide;
+  }
+  .nv-line-1 {
+    --dash: 4 3 20;
+    animation-name: nv-dash;
+  }
+  .nv-line-2 {
+    --dash: 5 3 20;
+    animation-name: nv-dash;
+  }
+}
+@keyframes nv-turn {
+  to {
+    transform: rotate(120deg);
+  }
+}
+@keyframes nv-wag {
+  35% {
+    transform: rotate(-16deg);
+  }
+  70% {
+    transform: rotate(10deg);
+  }
+}
+@keyframes nv-blink {
+  0%,
+  30%,
+  60%,
+  100% {
+    transform: none;
+  }
+  15%,
+  45% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes nv-swap {
+  0% {
+    animation-timing-function: cubic-bezier(0.5, 0, 0.75, 0.5);
+  }
+  50% {
+    transform: translateX(var(--by));
+    animation-timing-function: cubic-bezier(0.25, 0.5, 0.5, 1);
+  }
+}
+@keyframes nv-slide {
+  50% {
+    transform: translateX(var(--by));
+  }
+}
+@keyframes nv-dash {
+  50% {
+    stroke-dasharray: var(--dash);
+  }
+}
+
+/* The board: lanes of cards, the ticket beside them as a receipt, and its plan at full size. */
+:root {
+  --tk-text: #3f3f42;
+  --tk-faint: #c9c9cf;
+  --tk-hover: #ececee;
+  --tk-agent: #b4532f;
+  --tk-ask: #c2460a;
+  --tk-ask-bg: rgb(232 89 12 / 0.06);
+  --tk-lane: #f7f7f8;
+  --tk-card: #ffffff;
+  --tk-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  --tk-lift: 0 24px 48px -24px rgb(0 0 0 / 0.28);
+  --tk-ring: 0 0 0 1px var(--color-line);
+}
+.dark {
+  --tk-text: #c9c9ce;
+  --tk-faint: #55555c;
+  --tk-hover: #2b2b30;
+  --tk-agent: #eda088;
+  --tk-ask: #f5a268;
+  --tk-ask-bg: rgb(242 139 69 / 0.08);
+  --tk-lane: #0e0e10;
+  --tk-card: #1a1a1d;
+  --tk-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+  --tk-lift: 0 24px 48px -20px rgb(0 0 0 / 0.8);
+}
+@layer components {
+  .tk-btn {
+    @apply inline-flex h-[34px] shrink-0 items-center justify-center gap-2 rounded-[7px] px-3 text-body font-medium whitespace-nowrap transition-colors duration-160 disabled:opacity-40;
+  }
+  .tk-btn:not(:disabled):hover {
+    background: var(--color-panel2);
+  }
+  .tk-pri {
+    @apply bg-ink text-bg px-3.5 transition-opacity;
+  }
+  .tk-pri:not(:disabled):hover {
+    background: var(--color-ink);
+    opacity: 0.84;
+  }
+  .tk-line {
+    box-shadow: inset 0 0 0 1px var(--tk-faint);
+  }
+  .tk-kbd {
+    @apply rounded-[5px] px-1.5 py-0.5 text-micro font-medium;
+    background: rgb(128 128 128 / 0.22);
+  }
+  .tk-icon {
+    @apply text-muted hover:bg-panel2 hover:text-ink grid size-7 shrink-0 place-items-center rounded-md transition-colors duration-160;
+  }
+  .tk-card {
+    @apply relative flex min-h-[161px] shrink-0 flex-col gap-2.5 rounded-lg px-3.5 py-[13px] select-none;
+    background: var(--tk-card);
+    box-shadow: var(--tk-ring), var(--tk-shadow);
+  }
+  .tk-card:hover {
+    box-shadow:
+      0 0 0 1px var(--tk-faint),
+      var(--tk-shadow);
+  }
+  .tk-card[aria-expanded='true'] {
+    box-shadow:
+      0 0 0 1px var(--color-muted),
+      var(--tk-shadow);
+  }
+  .tk-field {
+    @apply block w-full resize-none rounded-[7px] px-[11px] py-[9px] text-[13.5px] leading-normal outline-none [field-sizing:content];
+    background: var(--tk-card);
+    box-shadow: inset 0 0 0 1px var(--tk-faint);
+  }
+  .tk-field:is(:hover, :focus) {
+    box-shadow: inset 0 0 0 1px var(--color-muted);
+  }
+  .tk-pop {
+    background: var(--tk-card);
+    box-shadow:
+      var(--tk-ring),
+      0 8px 18px -8px rgb(0 0 0 / 0.28);
+  }
+  .tk-cut {
+    @apply border-t border-dashed py-[13px];
+    border-color: var(--tk-faint);
+  }
+  .tk-cut:first-child {
+    border-top: 0;
+  }
+  .tk-row {
+    @apply relative isolate flex min-h-10 w-full items-center gap-2.5 text-left;
+  }
+  .tk-row::before {
+    content: '';
+    @apply absolute inset-y-0 -inset-x-2 -z-1 rounded-md transition-colors duration-160;
+  }
+  .tk-row:hover::before {
+    background: var(--color-panel2);
+  }
+}
+/* The agent at work, and the words beside it. */
+.tk-blob {
+  display: block;
+  flex: none;
+  background: var(--color-claude);
+  border-radius: 50%;
+  animation:
+    orbit-morph 2.8s ease-in-out infinite,
+    tk-breath 3.4s ease-in-out infinite;
+}
+@keyframes tk-breath {
+  0%,
+  100% {
+    transform: scale(0.92);
+  }
+  50% {
+    transform: scale(1.08);
+  }
+}
+.tk-shim {
+  --shimmer: var(--tk-agent);
+  --shimmer-light: var(--tk-faint);
+  font-weight: 500;
+}
+/* Cards fade out at a lane's edges instead of being cut. */
+@property --tk-top {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+.tk-lane {
+  --end: 24px;
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    transparent 0,
+    #000 var(--tk-top, 0px),
+    #000 calc(100% - var(--end)),
+    transparent
+  );
+}
+.tk-lane[data-more] {
+  --end: 84px;
+}
+@supports (animation-timeline: scroll()) {
+  .tk-lane {
+    animation: tk-top linear both;
+    animation-timeline: scroll(self);
+    animation-range: 0 32px;
+  }
+}
+@keyframes tk-top {
+  to {
+    --tk-top: 24px;
+  }
+}
+.tk-hint {
+  opacity: 0;
+  transform: translateY(-4px);
+  transition:
+    opacity 0.15s,
+    transform 0.15s;
+}
+@media (hover: hover) {
+  .tk-head:hover:not(:has([title]:hover)) .tk-hint {
+    opacity: 1;
+    transform: none;
+    transition-delay: 0.12s;
+  }
+}
+/* The pipeline's done tickets, and those "Show more" adds: they push what is below down as they come
+   in. The done ones let it back. */
+.tk-unfold {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: tk-unfold 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.tk-unfold[inert] {
+  animation: tk-fold 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes tk-fold {
+  from {
+    overflow: hidden;
+  }
+  to {
+    grid-template-rows: 0fr;
+    overflow: hidden;
+    opacity: 0;
+  }
+}
+@keyframes tk-unfold {
+  from {
+    grid-template-rows: 0fr;
+    overflow: hidden;
+    opacity: 0;
+  }
+  to {
+    overflow: hidden;
+  }
+}
+/* The ticket beside the lanes: they make room for it as it comes in, and take it back. */
+.tk-side {
+  animation:
+    tk-side-in 0.34s ease-out 0.16s backwards,
+    tk-side-room 0.5s cubic-bezier(0.4, 0, 0.2, 1) backwards;
+}
+.tk-side[inert] {
+  pointer-events: none;
+  animation:
+    tk-side-out 0.3s ease-out forwards,
+    tk-side-close 0.5s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+@keyframes tk-side-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+@keyframes tk-side-room {
+  from {
+    margin-right: var(--away, 0);
+  }
+}
+@keyframes tk-side-out {
+  to {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+@keyframes tk-side-close {
+  to {
+    margin-right: var(--away, 0);
+  }
+}
+/* A receipt: hairline all round and a torn edge at the bottom. */
+.tk-receipt {
+  filter: drop-shadow(0 0 0.6px var(--color-muted)) drop-shadow(0 14px 18px rgb(0 0 0 / 0.14));
+}
+.tk-paper {
+  border-radius: 6px 6px 0 0;
+  background: var(--tk-card);
+  mask: conic-gradient(from -45deg at bottom, transparent, #000 1deg 89deg, transparent 90deg) 50% /
+    12px 100%;
+}
+::highlight(plan-comment) {
+  background-color: color-mix(in srgb, var(--color-claude) 22%, transparent);
+}
+::highlight(plan-comment-open) {
+  background-color: color-mix(in srgb, var(--color-claude) 42%, transparent);
 }

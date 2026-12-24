@@ -1,4 +1,5 @@
 import {
+  skipToken,
   useSuspenseQuery,
   useQueryClient,
   useIsMutating,
@@ -153,6 +154,15 @@ export const useTickets = () => useSuspenseQuery(useTicketsQuery()).data;
 /** For the shell: no suspense and no throw, so a forge outage never takes the navigation down. */
 export const useTicketsQuietly = () => useQuery(useTicketsQuery()).data ?? [];
 
+/** Whether the last time the board asked, forge did not answer; what it shows is from `since`. */
+export function useBoardTrouble() {
+  const { isRefetchError, error, dataUpdatedAt, isFetching, refetch } = useQuery(useTicketsQuery());
+  // NOTE: a session that ended has its own page (SessionGate).
+  const down: boolean = isRefetchError && !isSessionError(error);
+
+  return { down, since: dataUpdatedAt, trying: isFetching, retry: () => void refetch() };
+}
+
 /** The pipeline changes only with a rollout of forge, so one read lasts the visit. */
 const PIPELINE = { queryKey: ['pipeline'], queryFn: api.getPipeline, staleTime: Infinity };
 export const usePipeline = () => useSuspenseQuery(PIPELINE).data;
@@ -164,6 +174,16 @@ export function useTicket(id: string) {
   return useSuspenseQuery({
     queryKey: ['tickets', id],
     queryFn: () => api.getTicket(id),
+    ...refetching,
+  }).data;
+}
+
+/** The same, beside the board: no suspense, and nothing until forge has answered. */
+export function useTicketQuietly(id?: string): Ticket | undefined {
+  const refetching: Refetching = useRefetching();
+  return useQuery({
+    queryKey: ['tickets', id],
+    queryFn: id ? () => api.getTicket(id) : skipToken,
     ...refetching,
   }).data;
 }

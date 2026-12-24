@@ -1,8 +1,9 @@
 import type { ReactNode, SVGProps } from 'react';
 import type { Priority, Risk, RiskLevel, TicketStatus } from '../api/types';
 import { PRIORITY_LEVEL, type ColumnId } from '../lib/board';
-import { cx, nameColor } from '../lib/format';
+import { cx, initialsColors, nameColor } from '../lib/format';
 import { STATUS_LABEL } from '../lib/pipeline';
+import { rem } from '../lib/scale';
 
 type IconName =
   | 'plus'
@@ -25,7 +26,19 @@ type IconName =
   | 'merged'
   | 'corner'
   | 'alert'
-  | 'people';
+  | 'people'
+  | 'person'
+  | 'crown'
+  | 'shield'
+  | 'down'
+  | 'right'
+  | 'chevron'
+  | 'comment'
+  | 'plan'
+  | 'narrow'
+  | 'rows'
+  | 'lanes'
+  | 'no';
 
 const PATHS: Record<IconName, ReactNode> = {
   plus: <path d="M8 3v10M3 8h10" />,
@@ -51,7 +64,7 @@ const PATHS: Record<IconName, ReactNode> = {
   ),
   ticket: (
     <path
-      d="M2 4h12v2.5a1.5 1.5 0 0 0 0 3V12H2V9.5a1.5 1.5 0 0 0 0-3zM9.5 7v2"
+      d="M3.2 3.8h9.6a1.4 1.4 0 0 1 1.4 1.4v1.2a1.6 1.6 0 0 0 0 3.2v1.2a1.4 1.4 0 0 1-1.4 1.4H3.2a1.4 1.4 0 0 1-1.4-1.4V9.6a1.6 1.6 0 0 0 0-3.2V5.2a1.4 1.4 0 0 1 1.4-1.4ZM9.8 6.4v3.2"
       strokeLinejoin="round"
     />
   ),
@@ -59,17 +72,27 @@ const PATHS: Record<IconName, ReactNode> = {
     <path d="M2.5 3h11v8h-11zM2.5 8.5l3-2.5 3 2.5 2-1.5 3 2.5M6 13.5h4" strokeLinejoin="round" />
   ),
   artifact: (
-    <path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5zM2.5 5 8 8.2 13.5 5M8 8.2v6" strokeLinejoin="round" />
+    <path
+      className="nv-box"
+      d="M8 1.6 13.55 4.8v6.4L8 14.4 2.45 11.2V4.8ZM2.45 4.8 8 8l5.55-3.2M8 8v6.4"
+      strokeLinejoin="round"
+    />
   ),
   agent: (
     <>
-      <rect x="3" y="5" width="10" height="8" rx="2" />
-      <path d="M8 5V2.5M6 9v1M10 9v1" />
+      <path d="M4.5 5h7a2 2 0 0 1 2 2v4.5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM.9 8.6v1.8M15.1 8.6v1.8" />
+      <path className="nv-antenna" d="M8 5V2.2" />
+      <path className="nv-eyes" d="M6 8.4v1.4M10 8.4v1.4" />
     </>
   ),
   // Sliders, not a gear: at this size a gear looks like the sun of the dark mode button.
   settings: (
-    <path d="M2.5 5h6M12.5 5h1M2.5 11h1M7.5 11h6M10.5 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM5.5 13a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z" />
+    <>
+      <path className="nv-line-1" d="M2 5h12" strokeDasharray="7 3 20" />
+      <path className="nv-line-2" d="M2 11h12" strokeDasharray="2 3 20" />
+      <path className="nv-knob-1" d="M10.5 3.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 1 1 0-3" />
+      <path className="nv-knob-2" d="M5.5 9.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 1 1 0-3" />
+    </>
   ),
   sun: (
     <>
@@ -97,10 +120,44 @@ const PATHS: Record<IconName, ReactNode> = {
   ),
   people: (
     <>
-      <circle cx="6" cy="5.5" r="2.5" />
-      <path d="M1.8 13.5a4.2 4.2 0 0 1 8.4 0M10.6 3.3a2.5 2.5 0 0 1 0 4.4M11.8 9.6a4.2 4.2 0 0 1 2.4 3.9" />
+      <path className="nv-back" d="M10.7 2.4a2.6 2.6 0 0 1 0 5.2 4.6 4.6 0 0 1 4.6 4.6v1.2" />
+      <path
+        className="nv-front"
+        d="M5.6 2.4a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 1 1 0-5.2M1 13.4v-1.2a4.6 4.6 0 0 1 9.2 0v1.2"
+      />
     </>
   ),
+  // The one filled icon: a person's turn, always in the agents' orange.
+  person: (
+    <path
+      d="M8 2.2a2.9 2.9 0 1 1 0 5.8 2.9 2.9 0 1 1 0-5.8ZM2.8 12.8c0-2.2 2.3-3.6 5.2-3.6s5.2 1.4 5.2 3.6c0 .7-.5 1.2-1.2 1.2H4c-.7 0-1.2-.5-1.2-1.2Z"
+      fill="var(--color-claude)"
+      stroke="none"
+    />
+  ),
+  crown: (
+    <path d="M3 12.8h10M3 10.5 2 4.5l3.4 2.6L8 3l2.6 4.1L14 4.5l-1 6Z" strokeLinejoin="round" />
+  ),
+  shield: (
+    <path
+      d="M8 1.75 13.25 3.75v3.75c0 3.2-2.1 5.6-5.25 6.75-3.15-1.15-5.25-3.55-5.25-6.75V3.75Z"
+      strokeLinejoin="round"
+    />
+  ),
+  down: <path d="M8 3v9.5M4 8.8l4 4 4-4" strokeLinejoin="round" />,
+  right: <path d="M3 8h10M9 4l4 4-4 4" strokeLinejoin="round" />,
+  chevron: <path d="M5.5 3 10.5 8l-5 5" strokeLinejoin="round" />,
+  comment: (
+    <path
+      d="M3.5 2.8h9A1.5 1.5 0 0 1 14 4.3v5a1.5 1.5 0 0 1-1.5 1.5H8l-3 2.5v-2.5H3.5A1.5 1.5 0 0 1 2 9.3v-5a1.5 1.5 0 0 1 1.5-1.5Z"
+      strokeLinejoin="round"
+    />
+  ),
+  plan: <path d="M2 4.4l1.3 1.3L5.6 3M8.2 4.4H14M2 11.4l1.3 1.3L5.6 10M8.2 11.4H14" />,
+  narrow: <path d="M2.5 4.5h11M4.8 8h6.4M6.8 11.5h2.4" />,
+  rows: <path d="M5.5 4H14M5.5 8H14M5.5 12H14M2.5 4h.01M2.5 8h.01M2.5 12h.01" />,
+  lanes: <path d="M2.5 3h11v10h-11ZM6.2 3v10M9.8 3v10" strokeLinejoin="round" />,
+  no: <path d="M8 2.2a5.8 5.8 0 1 1 0 11.6A5.8 5.8 0 1 1 8 2.2M4 4l8 8" />,
   corner: <path d="M5 3v6.5a1.5 1.5 0 0 0 1.5 1.5H12M9.5 8.5 12 11l-2.5 2.5" />,
 };
 
@@ -111,8 +168,8 @@ export function Icon({
 }: { name: IconName; size?: number } & SVGProps<SVGSVGElement>) {
   return (
     <svg
-      width={size}
-      height={size}
+      width={rem(size)}
+      height={rem(size)}
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
@@ -129,21 +186,18 @@ export function Icon({
 
 /** A button or link of the side rail; on a phone, of the bar along the bottom. */
 export const RAIL_ITEM =
-  'group text-muted hover:bg-panel2 hover:text-ink aria-[current=page]:bg-panel2 aria-[current=page]:text-ink relative grid size-8 shrink-0 place-items-center rounded-md transition-colors max-sm:size-10 max-sm:shrink [&_svg]:stroke-[1.25]';
+  'rail-item text-muted hover:bg-panel2 hover:text-ink aria-[current=page]:bg-panel2 aria-[current=page]:text-ink relative grid size-8 shrink-0 place-items-center rounded-md transition-colors max-sm:size-10 max-sm:shrink [&_svg]:stroke-[1.4]';
 
-/** The name of a rail item: always there for a screen reader, seen on hover and on keyboard focus. */
+/** The name of a rail item, for a screen reader only. */
 export function RailLabel({ children }: { children: ReactNode }) {
-  return (
-    <span className="bg-ink text-bg pointer-events-none absolute left-full ml-2 rounded-md px-2 py-1 text-caption whitespace-nowrap opacity-0 transition-opacity group-hover:opacity-100 group-hover:delay-300 group-focus-visible:opacity-100 max-sm:sr-only">
-      {children}
-    </span>
-  );
+  return <span className="sr-only">{children}</span>;
 }
 
 export function Avatar({
   name,
   label = name,
   size = 22,
+  initials = false,
   pending = false,
 }: {
   /** Picks the colour: an email, so it stays when the person is renamed. */
@@ -151,10 +205,12 @@ export function Avatar({
   /** What its letter comes from. */
   label?: string;
   size?: number;
+  /** As on a card and in the rail: the last name's letter too, in the text's own font, and no ring. */
+  initials?: boolean;
   /** Someone who has not been here yet: only a dashed outline. */
   pending?: boolean;
 }) {
-  const style = { width: size, height: size, fontSize: size * 0.45 };
+  const style = { width: rem(size), height: rem(size), fontSize: rem(size * 0.45) };
   if (!name || !label)
     return (
       <span
@@ -166,6 +222,7 @@ export function Avatar({
       </span>
     );
   const color = nameColor(name);
+  const lastName = initials ? label.trim().split(/\s+/).slice(1).at(-1) : undefined;
   return (
     <span
       aria-hidden="true"
@@ -178,17 +235,31 @@ export function Avatar({
               background: `color-mix(in srgb, ${color} 18%, transparent)`,
               boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color} 35%, transparent)`,
             }),
+        ...(initials && {
+          ...initialsColors(name),
+          boxShadow: undefined,
+          fontSize: rem(lastName ? size * 0.25 + 4 : size * 0.3 + 4.1),
+        }),
       }}
-      className="grid shrink-0 place-items-center rounded-full font-mono leading-none font-semibold"
+      className={cx(
+        'grid shrink-0 place-items-center rounded-full leading-none font-semibold',
+        !initials && 'font-mono',
+      )}
     >
-      {[...label][0]!.toUpperCase()}
+      {[label, lastName].map((word) => word && [...word][0]!.toUpperCase())}
     </span>
   );
 }
 
 export function PriorityBars({ prio }: { prio: Priority }) {
   return (
-    <svg width="13" height="11" viewBox="0 0 14 11" aria-hidden="true" className="shrink-0">
+    <svg
+      width={rem(13)}
+      height={rem(11)}
+      viewBox="0 0 14 11"
+      aria-hidden="true"
+      className="shrink-0"
+    >
       {[1, 2, 3].map((i) => (
         <rect
           key={i}
@@ -274,11 +345,19 @@ const COLUMN_ICON: Record<ColumnId, ReactNode> = {
   ),
 };
 
-export function ColumnIcon({ id, color }: { id: ColumnId; color: string }) {
+export function ColumnIcon({
+  id,
+  color,
+  size = 14,
+}: {
+  id: ColumnId;
+  color: string;
+  size?: number;
+}) {
   return (
     <svg
-      width="14"
-      height="14"
+      width={rem(size)}
+      height={rem(size)}
       viewBox="0 0 16 16"
       style={{ color }}
       aria-hidden="true"
@@ -394,8 +473,8 @@ export function Empty({ children }: { children: ReactNode }) {
 export function StatusIcon({ status, size = 14 }: { status: TicketStatus; size?: number }) {
   const label: string = STATUS_LABEL[status];
   const common = {
-    width: size,
-    height: size,
+    width: rem(size),
+    height: rem(size),
     viewBox: '0 0 16 16',
     role: 'img',
     'aria-label': label,

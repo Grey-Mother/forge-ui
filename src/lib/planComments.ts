@@ -1,0 +1,190 @@
+/** A comment on part of a plan: words picked in it, or a whole line. */
+export interface PlanComment {
+  id: number;
+  /** The plan's parts it starts and ends in, counted over `[data-line]`, and where in their text. */
+  from: number;
+  start: number;
+  until: number;
+  end: number;
+  /** Its lines in the plan's Markdown. */
+  line: number;
+  to: number;
+  quote: string;
+  text: string;
+}
+
+export type PickedWords = Omit<PlanComment, 'id' | 'text'>;
+
+/** What a person wrote about a plan and has not sent. */
+export interface PlanDraft {
+  comments: PlanComment[];
+  /** On the plan as a whole. */
+  note: string;
+}
+
+export const NO_DRAFT: PlanDraft = { comments: [], note: '' };
+
+/** The longest comment forge takes with a decision. */
+export const MAX_COMMENT: number = 10_000;
+
+export interface Heading {
+  line: number;
+  text: string;
+}
+
+/** The plan's headings down to the third level, by their line in its Markdown. */
+export function headingsOf(markdown: string): Heading[] {
+  let fenced: boolean = false;
+  const headings: Heading[] = [];
+  markdown.split('\n').forEach((text, i) => {
+    if (/^\s*(```|~~~)/.test(text)) fenced = !fenced;
+    const found: string | undefined = fenced ? undefined : /^#{1,3}\s+(.+?)\s*#*$/.exec(text)?.[1];
+    if (found) headings.push({ line: i + 1, text: found.replace(/[`*_]/g, '') });
+  });
+
+  return headings;
+}
+
+/** `Line 4`, or `Lines 4–7`. */
+export const lineLabel = ({ line, to }: Pick<PlanComment, 'line' | 'to'>): string =>
+  to > line ? `Lines ${line}–${to}` : `Line ${line}`;
+
+export const inPlanOrder = (comments: PlanComment[]): PlanComment[] =>
+  [...comments].sort((a, b) => a.from - b.from || a.start - b.start || a.id - b.id);
+
+/** The comments that say something. */
+export const written = ({ comments }: PlanDraft): PlanComment[] =>
+  inPlanOrder(comments).filter(({ text }) => text.trim());
+
+export const countOf = (draft: PlanDraft): number =>
+  written(draft).length + Number(!!draft.note.trim());
+
+/**
+ * The draft as the one comment forge takes with "changes requested": each part with its lines and
+ * its words quoted, for the agent that writes the plan again.
+ */
+export function toGateComment(draft: PlanDraft, markdown: string): string {
+  const headings: Heading[] = headingsOf(markdown);
+  const parts: string[] = written(draft).map((comment) => {
+    const section: string | undefined = headings.findLast((h) => h.line <= comment.line)?.text;
+    const where: string = [lineLabel(comment), section].filter(Boolean).join(' · ');
+    const quote: string = comment.quote.replace(/^/gm, '> ');
+    return `**${where}**\n${quote}\n\n${comment.text.trim()}`;
+  });
+
+  return [...parts, draft.note.trim()].filter(Boolean).join('\n\n');
+}
+
+interface Positioned {
+  tagName?: string;
+  position?: { start: { line: number }; end: { line: number } };
+  properties?: Record<string, unknown>;
+  children?: unknown[];
+}
+
+const isNode = (value: unknown): value is Positioned => typeof value === 'object' && value !== null;
+const PARTS: string[] = ['p', 'pre', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'tr'];
+
+/** Writes on each part of a rendered plan which line of the Markdown it comes from. */
+function numberLines(node: Positioned): void {
+  if (node.position && node.properties && PARTS.includes(node.tagName ?? ''))
+    node.properties.dataLine = node.position.start.line;
+  node.children?.filter(isNode).forEach(numberLines);
+}
+
+/** `numberLines` as a rehype plugin. */
+export const rehypeLines = () => numberLines;
+
+export const partsOf = (plan: HTMLElement): HTMLElement[] => [
+  ...plan.querySelectorAll<HTMLElement>('[data-line]'),
+];
+
+const partAt = (node: Node): HTMLElement | null =>
+  (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-line]') ??
+  null;
+
+/** How far into `part`'s text a point is. */
+function offsetIn(part: HTMLElement, node: Node, offset: number): number {
+  const range: Range = document.createRange();
+  range.selectNodeContents(part);
+  range.setEnd(node, offset);
+
+  return range.toString().length;
+}
+
+/** The line of the Markdown at `offset` of a part's text. A code block's first line is its fence. */
+function lineAt(part: HTMLElement, offset: number): number {
+  const first: number = Number(part.dataset.line) + Number(part.tagName === 'PRE');
+  const breaks: number = (part.textContent ?? '').slice(0, offset).split('\n').length - 1;
+
+  return first + breaks;
+}
+
+function picked(
+  plan: HTMLElement,
+  first: HTMLElement,
+  start: number,
+  last: HTMLElement,
+  end: number,
+  quote: string,
+): PickedWords {
+  const parts: HTMLElement[] = partsOf(plan);
+
+  return {
+    from: parts.indexOf(first),
+    start,
+    until: parts.indexOf(last),
+    end,
+    line: lineAt(first, start),
+    to: lineAt(last, end),
+    quote,
+  };
+}
+
+/** A whole part of the plan, as if all its words were picked. */
+export function wholePart(plan: HTMLElement, part: HTMLElement): PickedWords {
+  const text: string = (part.textContent ?? '').trimEnd();
+
+  return picked(plan, part, 0, part, text.length, text.trim());
+}
+
+/** The words picked in the plan, or nothing when none are. */
+export function wordsIn(plan: HTMLElement, range: Range): PickedWords | undefined {
+  const quote: string = range.toString().trim();
+  const first: HTMLElement | null = partAt(range.startContainer);
+  const last: HTMLElement | null = partAt(range.endContainer);
+  if (!quote || !first || !plan.contains(first)) return undefined;
+  const start: number = offsetIn(first, range.startContainer, range.startOffset);
+  const end: number =
+    last && plan.contains(last) ? offsetIn(last, range.endContainer, range.endOffset) : 0;
+  // NOTE: a triple click ends at the very start of the next part.
+  if (!last || !end) return { ...wholePart(plan, first), start, quote };
+
+  return picked(plan, first, start, last, end, quote);
+}
+
+/** The point `offset` characters into `part`. */
+function pointIn(part: HTMLElement, offset: number): [Node, number] {
+  const texts: TreeWalker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+  let left: number = offset;
+  while (texts.nextNode()) {
+    const length: number = texts.currentNode.nodeValue?.length ?? 0;
+    if (left <= length) return [texts.currentNode, left];
+    left -= length;
+  }
+
+  return [part, part.childNodes.length];
+}
+
+/** Where a comment's words are in the rendered plan. */
+export function rangeOf(plan: HTMLElement, comment: PickedWords): Range | undefined {
+  const parts: HTMLElement[] = partsOf(plan);
+  const first: HTMLElement | undefined = parts[comment.from];
+  const last: HTMLElement | undefined = parts[comment.until];
+  if (!first || !last) return undefined;
+  const range: Range = document.createRange();
+  range.setStart(...pointIn(first, comment.start));
+  range.setEnd(...pointIn(last, comment.end));
+
+  return range;
+}
