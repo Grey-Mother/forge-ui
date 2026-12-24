@@ -172,6 +172,18 @@ it('approves, and rejects only when asked twice', async () => {
   await waitFor(() => expect(address()).toBe(''));
 });
 
+it('keeps the changes asked for on the code when its ticket is closed and opened again', async () => {
+  const user = userEvent.setup();
+  reply = TICKETS[3]!;
+  renderBoard('/?ticket=GM-004');
+  await user.click((await openTicket()).getByRole('button', { name: 'Request changes' }));
+  await user.type(screen.getByRole('textbox', { name: 'What to change' }), 'Add a test');
+  await user.keyboard('{Escape}');
+  await user.click(screen.getByRole('button', { name: /Dark theme/ }));
+  await user.click(screen.getByRole('button', { name: /Rate limit the API/ }));
+  expect(await screen.findByRole('textbox', { name: 'What to change' })).toHaveValue('Add a test');
+});
+
 it('sends the comments on a plan as one, with the lines they are on', async () => {
   const user = userEvent.setup();
   // NOTE: jsdom has no layout for picked words.

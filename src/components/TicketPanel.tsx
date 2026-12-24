@@ -228,6 +228,9 @@ const FOOTER =
 interface Deciding {
   /** Unsent comments on the plan. */
   unsent: number;
+  /** What was typed so far under "Request changes" at the open gate. */
+  changes: string;
+  onChanges: (text: string) => void;
   onPlan?: () => void;
   onDecided: (rejected: boolean) => void;
 }
@@ -290,13 +293,14 @@ function Decision({
   ticket,
   gate,
   unsent,
+  changes,
+  onChanges,
   onPlan,
   onDecided,
 }: Deciding & { ticket: TicketSummary; gate: OpenGate }) {
   const { send, problem, pending } = useDecision(ticket, gate, onDecided);
   const [armed, setArmed] = useState(false);
-  const [asking, setAsking] = useState(false);
-  const [comment, setComment] = useState('');
+  const [asking, setAsking] = useState(!!changes);
   const canAskHere: boolean =
     gate.kind === 'code_review' || (gate.kind === 'plan_approval' && !onPlan);
   const cancels: string = ticket.pull_requests?.length
@@ -316,9 +320,9 @@ function Decision({
       {asking && !armed && (
         <textarea
           autoFocus
-          value={comment}
+          value={changes}
           maxLength={MAX_COMMENT}
-          onChange={(e) => setComment(e.target.value)}
+          onChange={(e) => onChanges(e.target.value)}
           placeholder="What should change?"
           aria-label="What to change"
           className="tk-field max-h-40 min-h-[60px]"
@@ -337,9 +341,9 @@ function Decision({
         ) : asking ? (
           <button
             type="button"
-            disabled={pending || !comment.trim()}
+            disabled={pending || !changes.trim()}
             className="tk-btn tk-pri"
-            onClick={() => send('changes_requested', comment.trim())}
+            onClick={() => send('changes_requested', changes.trim())}
           >
             Send
           </button>

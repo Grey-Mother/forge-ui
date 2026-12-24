@@ -984,17 +984,22 @@ function BoardSkeleton() {
   );
 }
 
-/** What each person's half-written words belong to: the plan's comments by the plan they are on. */
+/** Half-written words, by what they belong to: a plan's comments, and the changes asked at a gate. */
 function useDrafts() {
   const [ticket, setTicket] = useState<TicketDraft>(BLANK_DRAFT);
   const [plans, setPlans] = useState<Record<string, PlanDraft>>({});
+  const [changes, setChanges] = useState<Record<string, string>>({});
   const planOf = (id?: string): PlanDraft => (id && plans[id]) || NO_DRAFT;
   const editPlan =
     (id: string): EditDraft =>
     (edit) =>
       setPlans((all) => ({ ...all, [id]: edit(all[id] ?? NO_DRAFT) }));
 
-  return { ticket, setTicket, planOf, editPlan };
+  const changesOf = (gateId?: string): string => (gateId && changes[gateId]) || '';
+  const writeChanges = (gateId: string, text: string) =>
+    setChanges((all) => ({ ...all, [gateId]: text }));
+
+  return { ticket, setTicket, planOf, editPlan, changesOf, writeChanges };
 }
 
 function TicketBoard() {
@@ -1121,6 +1126,8 @@ function TicketBoard() {
                   ticket={panel}
                   read={read}
                   unsent={countOf(drafts.planOf(plan?.id))}
+                  changes={drafts.changesOf(panel.gate?.id)}
+                  onChanges={(text) => panel.gate && drafts.writeChanges(panel.gate.id, text)}
                   onPlan={() => show({ ticket: panel.id, plan: '1' })}
                   onDecided={(rejected) => onDecided(panel.id, rejected)}
                   onClose={close}
