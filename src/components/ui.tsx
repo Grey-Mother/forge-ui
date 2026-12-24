@@ -458,14 +458,6 @@ export function PageHeader({
   );
 }
 
-export function Empty({ children }: { children: ReactNode }) {
-  return (
-    <div className="border-line text-soft rounded-lg border border-dashed px-3 py-6 text-center font-mono text-micro">
-      {children}
-    </div>
-  );
-}
-
 /**
  * Where a ticket stands, as one glyph: a dashed ring in the backlog, a turning arc while an agent
  * works, a clock while it waits for a person, a check when it shipped, a cross when it stopped.
