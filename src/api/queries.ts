@@ -19,6 +19,7 @@ import { leaveEverywhere } from '../lib/signIn';
 import { toast } from '../lib/toast';
 import * as api from './index';
 import type {
+  CreateTicket,
   CreateToken,
   DecideGate,
   InviteUser,
@@ -301,7 +302,7 @@ export interface OnAnswer<Answer, Sent = unknown> {
 }
 
 /** Creates a ticket. The dialog shows forge's refusal itself: a toast would sit behind it. */
-export function useCreateTicket({ onSuccess, onError }: OnAnswer<Ticket> = {}) {
+export function useCreateTicket({ onSuccess, onError }: OnAnswer<Ticket, CreateTicket> = {}) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: api.createTicket,

@@ -1,12 +1,26 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useCan, useCreateTicket } from '../api/queries';
-import { PRIORITIES, RISK_LEVELS, TICKET_TYPES, type RiskLevel } from '../api/types';
+import {
+  PRIORITIES,
+  RISK_LEVELS,
+  TICKET_TYPES,
+  type Organization,
+  type RiskLevel,
+} from '../api/types';
 import { capital, cx } from '../lib/format';
 import { RISK_MEANS } from '../lib/pipeline';
 import { nextStep, withTags, type TicketDraft } from '../lib/ticketDraft';
 import { toast } from '../lib/toast';
 import { isInvalid } from './Field';
-import { REASON_MAX, TITLE_MAX, createdText, isUngated, toCreateTicket } from './NewTicketDialog';
+import {
+  REASON_MAX,
+  TITLE_MAX,
+  createdText,
+  isUngated,
+  rememberOrganization,
+  toCreateTicket,
+  useOrganizationChoice,
+} from './NewTicketDialog';
 import { Receipt, ReceiptTop } from './TicketPanel';
 import { ColumnIcon, Icon } from './ui';
 
@@ -184,8 +198,8 @@ function Criteria({ draft, onDraft }: Editing) {
 }
 
 /** What the ticket still needs, or who will be asked once it runs. */
-function lineOf(draft: TicketDraft): string {
-  const next: string | undefined = nextStep(draft);
+function lineOf(draft: TicketDraft, organization?: string): string {
+  const next: string | undefined = nextStep(draft, organization);
   if (next) return next;
   if (draft.risk === 'R0') return 'Ready. Nobody needs to approve this one';
   if (draft.risk === 'R1') return 'Ready. A person approves the code';
@@ -202,6 +216,38 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+/** Which organization the ticket is for. There is no way back to none: forge would then choose. */
+function OrganizationPick({
+  offered,
+  organization,
+  onPick,
+}: {
+  offered: Organization[];
+  organization?: string;
+  onPick: (organization: string) => void;
+}) {
+  return (
+    <Part title="GitHub organization">
+      <select
+        value={organization}
+        onChange={(e) => onPick(e.target.value)}
+        aria-label="GitHub organization, required. It cannot be changed later"
+        className="tk-field mt-1.5 h-8 px-2.5 py-0 text-body"
+      >
+        <option value="" disabled>
+          Choose…
+        </option>
+        {offered.map(({ login, name }) => (
+          <option key={login} value={login}>
+            {name}
+          </option>
+        ))}
+      </select>
+      <p className="text-muted mt-1.5 text-[12.5px]">It cannot be changed later.</p>
+    </Part>
+  );
+}
+
 interface Creating {
   submit: (status: 'ready' | 'in_progress') => void;
   problem?: string;
@@ -214,8 +260,10 @@ interface Creating {
  */
 export function useCreate({ draft, onDraft }: Editing, onCreated: () => void): Creating {
   const [problem, setProblem] = useState<string>();
+  const { organization, unknown, askAgain } = useOrganizationChoice(draft.organization);
   const create = useCreateTicket({
-    onSuccess: (ticket) => {
+    onSuccess: (ticket, body) => {
+      rememberOrganization(body);
       toast(createdText(ticket));
       onCreated();
     },
@@ -226,11 +274,23 @@ export function useCreate({ draft, onDraft }: Editing, onCreated: () => void): C
   });
 
   const submit = (status: 'ready' | 'in_progress') => {
-    if (nextStep(draft) || create.isPending) return;
+    if (nextStep(draft, organization) || create.isPending) return;
+    if (unknown) {
+      setProblem(unknown);
+      askAgain();
+      return;
+    }
+
     const { tags, tag, tagProblem, ...text } = withTags(draft, draft.tag, true);
     // NOTE: a repeated tag is only dropped; one that is still in the field needs fixing.
     if (tag) return onDraft((d) => ({ ...d, tags, tag, tagProblem }));
-    const body = toCreateTicket({ ...text, tags: tags.join(','), status });
+    const body = toCreateTicket({
+      ...text,
+      tags: tags.join(','),
+      status,
+      organization,
+    });
+
     if (isInvalid(body)) return setProblem(Object.values(body.problems).join(' '));
     setProblem(undefined);
     create.mutate(body);
@@ -246,7 +306,9 @@ export function NewTicketPanel({
   ...editing
 }: Editing & { onClose: () => void; creating: Creating }) {
   const { draft, onDraft } = editing;
-  const isOff: boolean = pending || !!nextStep(draft);
+  // NOTE: asked here too, as the board stays open for hours: forge may have got a second one since.
+  const { offered, organization } = useOrganizationChoice(draft.organization);
+  const isOff: boolean = pending || !!nextStep(draft, organization);
   return (
     <Receipt>
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
@@ -280,7 +342,7 @@ export function NewTicketPanel({
             className="placeholder:text-muted w-full bg-transparent pr-2.5 text-[18px] leading-[1.3] font-semibold tracking-[-0.015em] outline-none"
           />
           <span aria-live="polite" className="orbit-shimmer tk-shim self-start">
-            {lineOf(draft)}
+            {lineOf(draft, organization)}
           </span>
         </header>
         <div
@@ -300,6 +362,13 @@ export function NewTicketPanel({
           <Part title="Definition of done">
             <Criteria {...editing} />
           </Part>
+          {offered.length > 0 && (
+            <OrganizationPick
+              offered={offered}
+              organization={organization}
+              onPick={(login) => onDraft((d) => ({ ...d, organization: login }))}
+            />
+          )}
           <Part title="Details">
             <Choices {...editing} />
           </Part>

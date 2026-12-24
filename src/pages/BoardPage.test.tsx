@@ -42,20 +42,42 @@ const TICKETS = [
     status: 'waiting',
     user_id: 'jonas',
   }),
-  ticket({ key: 'GM-003', title: 'Warm workers', station: 'build', status: 'in_progress' }),
+  ticket({
+    key: 'GM-003',
+    title: 'Warm workers',
+    station: 'build',
+    status: 'in_progress',
+  }),
   ticket({
     key: 'GM-004',
     title: 'Rate limit the API',
     station: 'review',
     status: 'waiting',
-    gate: { id: 'g4', kind: 'code_review', created: '2026-12-08T10:15:00.000Z' },
+    gate: {
+      id: 'g4',
+      kind: 'code_review',
+      created: '2026-12-08T10:15:00.000Z',
+    },
   }),
-  ticket({ key: 'GM-005', title: 'API keys', station: 'review', status: 'done' }),
-  ticket({ key: 'GM-006', title: 'Old idea', station: 'plan', status: 'cancelled' }),
+  ticket({
+    key: 'GM-005',
+    title: 'API keys',
+    station: 'review',
+    status: 'done',
+  }),
+  ticket({
+    key: 'GM-006',
+    title: 'Old idea',
+    station: 'plan',
+    status: 'cancelled',
+  }),
   ticket({ key: 'GM-007', title: 'Audit log', rank: 10 }),
   ticket({ key: 'GM-008', title: 'Export to CSV', rank: 20 }),
 ];
-const LIST = { metadata: { limit: 50, page: 1, total: TICKETS.length }, data: TICKETS };
+const LIST = {
+  metadata: { limit: 50, page: 1, total: TICKETS.length },
+  data: TICKETS,
+};
 /** What forge answers to anything but the list: the ticket a write or a single read returns. */
 let reply: TicketSummary & Partial<Ticket>;
 const PLAN: ArtifactSummary = {
@@ -153,7 +175,9 @@ it('opens a ticket beside the board, by click or Enter, and Escape goes back to 
   const user = userEvent.setup();
   reply = TICKETS[3]!;
   renderBoard();
-  const card = (await column('Review')).getByRole('button', { name: /Rate limit the API/ });
+  const card = (await column('Review')).getByRole('button', {
+    name: /Rate limit the API/,
+  });
   await user.click(card);
   const panel = await openTicket();
   expect(panel.getByRole('heading', { name: 'Rate limit the API' })).toBeInTheDocument();
@@ -217,7 +241,11 @@ it('approves, and rejects only when asked twice', async () => {
   await user.click(panel.getByRole('button', { name: 'Yes, reject' }));
   await waitFor(() =>
     expect(writes()).toEqual([
-      { url: '/api/v1/gates/g4', method: 'PATCH', body: { status: 'rejected' } },
+      {
+        url: '/api/v1/gates/g4',
+        method: 'PATCH',
+        body: { status: 'rejected' },
+      },
     ]),
   );
   await waitFor(() => expect(address()).toBe(''));
@@ -230,7 +258,11 @@ it('links a pull request only to a web page', async () => {
     url: 'https://github.com/example/api/pull/7',
   };
 
-  const odd = { repository: 'example/web', number: 9, url: 'ftp://example.com/9' };
+  const odd = {
+    repository: 'example/web',
+    number: 9,
+    url: 'ftp://example.com/9',
+  };
   vi.mocked(fetch).mockImplementation((url) => {
     const waiting = { ...TICKETS[3]!, pull_requests: [pull, odd] };
 
@@ -261,7 +293,11 @@ it('sends the comments on a plan as one, with the lines they are on', async () =
   const user = userEvent.setup();
   const waiting: TicketSummary = {
     ...TICKETS[1]!,
-    gate: { id: 'g2', kind: 'plan_approval', created: '2026-12-08T10:15:00.000Z' },
+    gate: {
+      id: 'g2',
+      kind: 'plan_approval',
+      created: '2026-12-08T10:15:00.000Z',
+    },
   };
   reply = { ...waiting, artifacts: [PLAN], gates: [], runs: [] };
   const answer = vi.mocked(fetch).getMockImplementation()!;
@@ -402,15 +438,25 @@ it('checks a new ticket against the contract before it is sent', () => {
     dod: ['one', 'two'],
   });
   expect(
-    toCreateTicket({ ...form, tags: 'a, b', priority: 'high', risk: 'R1', reason: 'small' }),
+    toCreateTicket({
+      ...form,
+      tags: 'a, b',
+      priority: 'high',
+      risk: 'R1',
+      reason: 'small',
+    }),
   ).toMatchObject({
     tags: ['a', 'b'],
     priority: 'high',
     risk: { level: 'R1', reason: 'small' },
   });
-  expect(toCreateTicket({ ...form, status: 'ready' })).toMatchObject({ status: 'ready' });
+  expect(toCreateTicket({ ...form, status: 'ready' })).toMatchObject({
+    status: 'ready',
+  });
   const longest = 'a'.repeat(100);
-  expect(toCreateTicket({ ...form, tags: longest })).toMatchObject({ tags: [longest] });
+  expect(toCreateTicket({ ...form, tags: longest })).toMatchObject({
+    tags: [longest],
+  });
   expect(toCreateTicket({ ...form, tags: `${longest}a` })).toEqual({
     problems: { tags: 'A tag can be at most 100 characters.' },
   });
@@ -419,7 +465,10 @@ it('checks a new ticket against the contract before it is sent', () => {
     problems: { title: 'Give the ticket a title.' },
   });
   expect(toCreateTicket({ ...form, title: '', dod: '' })).toEqual({
-    problems: { title: 'Give the ticket a title.', dod: 'Add at least one done criterion.' },
+    problems: {
+      title: 'Give the ticket a title.',
+      dod: 'Add at least one done criterion.',
+    },
   });
 });
 
@@ -484,21 +533,96 @@ const isOrganizations = (url: unknown): boolean => String(url).endsWith('/v1/org
 
 /** A forge that works with `organizations`, whose tickets are `tickets`. */
 function forgeWith(organizations: unknown, tickets: TicketSummary[] = TICKETS) {
-  const list = { metadata: { limit: 50, page: 1, total: tickets.length }, data: tickets };
+  const list = {
+    metadata: { limit: 50, page: 1, total: tickets.length },
+    data: tickets,
+  };
   vi.mocked(fetch).mockImplementation((url: unknown) => {
     if (isOrganizations(url)) return Promise.resolve(new Response(JSON.stringify(organizations)));
     return Promise.resolve(new Response(JSON.stringify(isList(url) ? list : reply)));
   });
 }
 
+async function fillTicket(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+  await write(user);
+}
+
+const postedTicket = (): unknown => {
+  const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'POST');
+  return post ? JSON.parse(post[1]?.body as string) : undefined;
+};
+
 describe('with several organizations', () => {
   beforeEach(() => forgeWith({ data: ORGANIZATIONS }));
+
+  it('asks which organization a new ticket is for, and sends none before one is picked', async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await fillTicket(user);
+    const picker = await screen.findByRole('combobox', {
+      name: /GitHub organization/,
+    });
+    expect(picker).toHaveValue('');
+    expect(
+      within(picker)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Choose…', 'Acme', 'acme-labs']);
+    expect(picker).toHaveAccessibleName(/cannot be changed later/);
+    expect(screen.getByText('Which GitHub organization is it for?')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save to backlog' })).toBeDisabled();
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(postedTicket()).toBeUndefined();
+    await user.selectOptions(picker, 'acme-labs');
+    expect(screen.getByText(/^Ready\./)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+    expect(postedTicket()).toEqual({
+      title: 'T',
+      description: 'D',
+      origin: 'ui',
+      dod: ['one'],
+      status: 'ready',
+      organization: 'acme-labs',
+    });
+  });
+
+  it('offers the organization of the last new ticket again, and none that forge no longer has', async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await fillTicket(user);
+    await user.selectOptions(
+      await screen.findByRole('combobox', { name: /GitHub organization/ }),
+      'acme-labs',
+    );
+    await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+    await waitFor(() => expect(toastText()).toBe('GM-001 saved to the backlog.'));
+    expect(localStorage.getItem('forge-ui:organization')).toBe('acme-labs');
+    // The theme is another preference: saving this one leaves it alone.
+    expect(document.documentElement).not.toHaveClass('dark');
+    await user.click(screen.getByRole('button', { name: 'New ticket' }));
+    expect(await screen.findByRole('combobox', { name: /GitHub organization/ })).toHaveValue(
+      'acme-labs',
+    );
+  });
+
+  it('starts the picker at the remembered organization only while forge still has it', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('forge-ui:organization', 'gone-org');
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+    expect(await screen.findByRole('combobox', { name: /GitHub organization/ })).toHaveValue('');
+  });
 
   it("shows each card's organization, and filters the board by it", async () => {
     const user = userEvent.setup();
     forgeWith({ data: ORGANIZATIONS }, [
       ticket({ key: 'GM-001', title: 'Dark theme', organization: 'acme' }),
-      ticket({ key: 'GM-002', title: 'Retry webhooks', organization: 'acme-labs' }),
+      ticket({
+        key: 'GM-002',
+        title: 'Retry webhooks',
+        organization: 'acme-labs',
+      }),
     ]);
     renderBoard();
     const backlog = await column('Backlog');
@@ -509,10 +633,134 @@ describe('with several organizations', () => {
     expect(screen.getByText('Retry webhooks')).toBeInTheDocument();
     expect(screen.queryByText('Dark theme')).not.toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: 'Remove the organization filter acme-labs' }),
+      screen.getByRole('button', {
+        name: 'Remove the organization filter acme-labs',
+      }),
     ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Clear' }));
     expect(screen.getByText('Dark theme')).toBeInTheDocument();
+  });
+});
+
+it.each([
+  { name: 'one organization', organizations: { data: [ORGANIZATIONS[0]] } },
+  {
+    name: 'none to name, as a forge from before it had them',
+    organizations: {},
+  },
+])('asks for no organization when forge has $name', async ({ organizations }) => {
+  const user = userEvent.setup();
+  forgeWith(organizations, [ticket({ key: 'GM-001', title: 'Dark theme', organization: 'acme' })]);
+  renderBoard();
+  await fillTicket(user);
+  expect(screen.queryByRole('combobox', { name: /GitHub organization/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+  expect(postedTicket()).toEqual({
+    title: 'T',
+    description: 'D',
+    origin: 'ui',
+    dod: ['one'],
+    status: 'ready',
+  });
+  // One organization says nothing on a card, and narrows nothing in the filter.
+  expect(screen.queryByText('acme')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /Filter/ }));
+  expect(screen.queryByRole('group', { name: 'organization' })).not.toBeInTheDocument();
+});
+
+it('sends no ticket while forge cannot say which organizations it works with', async () => {
+  const user = userEvent.setup();
+  vi.mocked(fetch).mockImplementation((url: unknown) =>
+    Promise.resolve(
+      isOrganizations(url)
+        ? new Response(JSON.stringify({ description: 'Internal Server Error' }), { status: 500 })
+        : new Response(JSON.stringify(isList(url) ? LIST : reply)),
+    ),
+  );
+  renderBoard();
+  await fillTicket(user);
+  const panel = within(screen.getByRole('form', { name: 'New ticket' }));
+  await waitFor(async () => {
+    await user.click(panel.getByRole('button', { name: 'Save to backlog' }));
+    expect(panel.getByRole('alert')).toHaveTextContent(
+      'Forge did not say which organizations it works with: Internal Server Error',
+    );
+  });
+  expect(postedTicket()).toBeUndefined();
+});
+
+it('asks for the organizations again when a ticket is sent after reading them failed', async () => {
+  const user = userEvent.setup();
+  let isDown = true;
+  vi.mocked(fetch).mockImplementation((url: unknown) => {
+    if (!isOrganizations(url))
+      return Promise.resolve(new Response(JSON.stringify(isList(url) ? LIST : reply)));
+    return Promise.resolve(
+      isDown
+        ? new Response(JSON.stringify({ description: 'Internal Server Error' }), { status: 500 })
+        : new Response(JSON.stringify({ data: ORGANIZATIONS })),
+    );
+  });
+  const client = renderBoard();
+  await fillTicket(user);
+  await waitFor(() => expect(client.getQueryState(['organizations'])?.status).toBe('error'), {
+    timeout: 3000,
+  });
+  isDown = false;
+  await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+  // The first click already gives the reason, not that forge has yet to answer.
+  expect(screen.getByRole('alert')).toHaveTextContent('Internal Server Error');
+  const picker = await screen.findByRole('combobox', {
+    name: /GitHub organization/,
+  });
+  expect(screen.getByRole('textbox', { name: /^Title/ })).toHaveValue('T');
+  await user.selectOptions(picker, 'acme');
+  await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+  expect(postedTicket()).toMatchObject({ title: 'T', organization: 'acme' });
+});
+
+describe('in a tab left open', () => {
+  const KEY = ['organizations'];
+  /** Makes what the tab knows of the organizations old enough to be read again. */
+  const age = (client: ReturnType<typeof renderBoard>) =>
+    act(() => {
+      client.setQueryData(KEY, (known: unknown) => known, {
+        updatedAt: Date.now() - 61_000,
+      });
+    });
+
+  it('offers a second organization that forge got since', async () => {
+    const user = userEvent.setup();
+    forgeWith({ data: [ORGANIZATIONS[0]] });
+    const client = renderBoard();
+    await waitFor(() => expect(client.getQueryData(KEY)).toHaveLength(1));
+    forgeWith({ data: ORGANIZATIONS });
+    age(client);
+    await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+    expect(await screen.findByRole('combobox', { name: /GitHub organization/ })).toHaveValue('');
+  });
+
+  it('still sends a ticket with its organization picked when reading them again fails', async () => {
+    const user = userEvent.setup();
+    forgeWith({ data: ORGANIZATIONS });
+    const client = renderBoard();
+    await waitFor(() => expect(client.getQueryData(KEY)).toHaveLength(2));
+    vi.mocked(fetch).mockImplementation((url: unknown) =>
+      Promise.resolve(
+        isOrganizations(url)
+          ? new Response('{}', { status: 500 })
+          : new Response(JSON.stringify(isList(url) ? LIST : reply)),
+      ),
+    );
+    age(client);
+    await fillTicket(user);
+    await waitFor(() => expect(client.getQueryState(KEY)?.status).toBe('error'), { timeout: 3000 });
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: /GitHub organization/ }),
+      'acme-labs',
+    );
+    await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+    expect(postedTicket()).toMatchObject({ organization: 'acme-labs' });
   });
 });
 
@@ -524,7 +772,11 @@ it("shows forge's refusal, and keeps what was typed when the panel closes", asyn
   const answer = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation((url, init) =>
     init?.method === 'POST'
-      ? Promise.resolve(new Response(JSON.stringify({ description: 'Not now' }), { status: 400 }))
+      ? Promise.resolve(
+          new Response(JSON.stringify({ description: 'Not now' }), {
+            status: 400,
+          }),
+        )
       : answer(url, init),
   );
   await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
@@ -536,9 +788,18 @@ it("shows forge's refusal, and keeps what was typed when the panel closes", asyn
 });
 
 describe('while forge has yet to answer', () => {
-  const GATE = { id: 'g2', kind: 'plan_approval', created: '2026-12-08T10:15:00.000Z' } as const;
+  const GATE = {
+    id: 'g2',
+    kind: 'plan_approval',
+    created: '2026-12-08T10:15:00.000Z',
+  } as const;
   const PLANNED: TicketSummary = { ...TICKETS[1]!, gate: GATE };
-  const READ_PLANNED: Ticket = { ...PLANNED, artifacts: [PLAN], gates: [], runs: [] };
+  const READ_PLANNED: Ticket = {
+    ...PLANNED,
+    artifacts: [PLAN],
+    gates: [],
+    runs: [],
+  };
   const LONG_ENOUGH_TO_RETRY = { timeout: 4_000 };
   const json = (body: unknown, status = 200): Response =>
     new Response(JSON.stringify(body), { status });
@@ -816,8 +1077,12 @@ describe('while forge has yet to answer', () => {
     const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
     fireEvent.pointerOver(await reader.findByText('One per wait.'));
     await user.click(reader.getByRole('button', { name: 'Comment on this part' }));
-    const comment = reader.getByRole('textbox', { name: 'Your comment on line 7' });
-    const note = reader.getByRole('textbox', { name: 'Comment on the whole plan' });
+    const comment = reader.getByRole('textbox', {
+      name: 'Your comment on line 7',
+    });
+    const note = reader.getByRole('textbox', {
+      name: 'Comment on the whole plan',
+    });
     await user.type(comment, 'Two');
     await user.click(reader.getByRole('button', { name: 'Send' }));
     await user.type(note, 'Shorter');
@@ -890,7 +1155,12 @@ describe('while forge has yet to answer', () => {
     isDown = true;
     await act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
     expect(await reader.findByRole('alert')).toHaveTextContent('Forge is down');
-    expect(screen.queryAllByRole('button', { name: /^(Approve|Send)$/, hidden: true })).toEqual([]);
+    expect(
+      screen.queryAllByRole('button', {
+        name: /^(Approve|Send)$/,
+        hidden: true,
+      }),
+    ).toEqual([]);
     isDown = false;
     await user.click(reader.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(reader.queryByRole('alert')).toBeNull());
@@ -992,7 +1262,11 @@ describe('while forge has yet to answer', () => {
     const client = renderBoard('/?ticket=GM-002&plan=1');
     const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
     expect(await reader.findByText('One per wait.')).toBeInTheDocument();
-    plan = { ...plan, content: '# Tests\n\nTwo per wait.', modified: '2026-12-09T10:15:00.000Z' };
+    plan = {
+      ...plan,
+      content: '# Tests\n\nTwo per wait.',
+      modified: '2026-12-09T10:15:00.000Z',
+    };
     await act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
     expect(await reader.findByText('Two per wait.')).toBeInTheDocument();
     expect(reader.queryByText('One per wait.')).toBeNull();
@@ -1019,8 +1293,16 @@ describe('while forge has yet to answer', () => {
   });
 
   it.each([
-    { what: 'is on its way', shown: 'Plan', content: () => new Promise<Response>(() => {}) },
-    { what: 'could not be read', shown: 'Gone', content: () => json({ description: 'Gone' }, 404) },
+    {
+      what: 'is on its way',
+      shown: 'Plan',
+      content: () => new Promise<Response>(() => {}),
+    },
+    {
+      what: 'could not be read',
+      shown: 'Gone',
+      content: () => json({ description: 'Gone' }, 404),
+    },
     {
       what: 'is a link',
       shown: 'Plan',
@@ -1057,7 +1339,9 @@ describe('while forge has yet to answer', () => {
     });
 
     renderBoard('/?ticket=GM-002&plan=1');
-    const reader = await screen.findByRole('region', { name: 'Plan for GM-002' });
+    const reader = await screen.findByRole('region', {
+      name: 'Plan for GM-002',
+    });
     expect(screen.getByRole('searchbox', { hidden: true }).closest('[inert]')).not.toBeNull();
     expect(reader.closest('[inert]')).toBeNull();
     await user.keyboard('f');
@@ -1099,7 +1383,10 @@ describe('while forge has yet to answer', () => {
   });
 
   it('offers no decision on a plan that was read before its gate opened', async () => {
-    const rewritten: TicketSummary = { ...PLANNED, gate: { ...GATE, id: 'g3' } };
+    const rewritten: TicketSummary = {
+      ...PLANNED,
+      gate: { ...GATE, id: 'g3' },
+    };
     let read: Ticket = READ_PLANNED;
     answering((url) => {
       if (isList(url)) return listOf(rewritten);
@@ -1110,7 +1397,12 @@ describe('while forge has yet to answer', () => {
     const client = renderBoard('/?ticket=GM-002&plan=1');
     const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
     expect(await reader.findByText('One per wait.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Approve|Reject|Send/, hidden: true })).toBeNull();
+    expect(
+      screen.queryByRole('button', {
+        name: /Approve|Reject|Send/,
+        hidden: true,
+      }),
+    ).toBeNull();
     read = { ...READ_PLANNED, gate: rewritten.gate };
     await act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
     expect(await reader.findByRole('button', { name: 'Approve' })).toBeEnabled();
@@ -1127,10 +1419,14 @@ it('keeps cards lean: a cue only for what needs attention, and no station track'
 
 it('lets a viewer read the board and nothing else', async () => {
   renderBoard('/?new', 'viewer');
-  const card = (await column('Backlog')).getByRole('button', { name: /Dark theme/ });
+  const card = (await column('Backlog')).getByRole('button', {
+    name: /Dark theme/,
+  });
   expect(card).toHaveAccessibleName(/Enter opens it\.$/);
   expect(
-    screen.queryByRole('button', { name: /New ticket|Create ticket|Add a ticket/ }),
+    screen.queryByRole('button', {
+      name: /New ticket|Create ticket|Add a ticket/,
+    }),
   ).toBeNull();
   expect((await column('Review')).queryByText('Review code')).toBeNull();
   expect((await column('Plan')).getByText('Needs a person')).toBeInTheDocument();
@@ -1148,7 +1444,9 @@ it('leaves the decision out for a member, who can still add a ticket', async () 
 
 it('tells a viewer a card opens, not that it can be moved', async () => {
   renderBoard('/', 'viewer');
-  const card = (await column('Backlog')).getByRole('button', { name: /Dark theme/ });
+  const card = (await column('Backlog')).getByRole('button', {
+    name: /Dark theme/,
+  });
   expect(card).not.toHaveAttribute('aria-disabled');
   expect(card).not.toHaveAttribute('aria-roledescription');
   card.focus();
@@ -1279,7 +1577,9 @@ describe('dragging by keyboard', () => {
     await user.keyboard('{ArrowUp}');
     await user.keyboard(' ');
     await waitFor(() => expect(client.cancelQueries).toHaveBeenCalled());
-    const cards = (await column('Backlog')).getAllByRole('button', { name: /Export|Audit log/ });
+    const cards = (await column('Backlog')).getAllByRole('button', {
+      name: /Export|Audit log/,
+    });
     const titles = cards.map((card) => /Export|Audit log/.exec(card.textContent ?? '')?.[0]);
     expect(titles).toEqual(['Export', 'Audit log']);
   });
@@ -1295,7 +1595,11 @@ describe('dragging by keyboard', () => {
     reply = {
       ...TICKETS[3]!,
       pull_requests: [
-        { repository: 'example/api', number: 7, url: 'https://github.com/example/api/pull/7' },
+        {
+          repository: 'example/api',
+          number: 7,
+          url: 'https://github.com/example/api/pull/7',
+        },
         {
           repository: 'example/web',
           number: 9,
@@ -1313,7 +1617,11 @@ describe('dragging by keyboard', () => {
     await user.click(panel.getByRole('button', { name: 'Approve and merge' }));
     await waitFor(() =>
       expect(writes()).toEqual([
-        { url: '/api/v1/gates/g4', method: 'PATCH', body: { status: 'approved' } },
+        {
+          url: '/api/v1/gates/g4',
+          method: 'PATCH',
+          body: { status: 'approved' },
+        },
       ]),
     );
     await waitFor(() =>
@@ -1334,7 +1642,10 @@ it('shows, filters and finds creators by the name they go by, with the email on 
       new Response(
         JSON.stringify(
           String(url).includes('/v1/users?')
-            ? { metadata: { limit: 50, page: 1, total: people.length }, data: people }
+            ? {
+                metadata: { limit: 50, page: 1, total: people.length },
+                data: people,
+              }
             : LIST,
         ),
       ),

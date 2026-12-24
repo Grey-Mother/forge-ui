@@ -24,10 +24,12 @@ it('takes a tag as long as forge does', () => {
   });
 });
 
-it('asks for the title, the description, then the criteria', () => {
+it('asks for the title, the description, the criteria, then the organization if there is a choice', () => {
   const titled = { ...BLANK_DRAFT, title: 'T' };
   expect(nextStep(BLANK_DRAFT)).toMatch(/build/);
   expect(nextStep(titled)).toMatch(/Describe/);
   expect(nextStep({ ...titled, description: 'D', dod: '- ' })).toMatch(/done/);
   expect(nextStep({ ...titled, description: 'D', dod: '- one' })).toBeUndefined();
+  expect(nextStep({ ...titled, description: 'D', dod: '- one' }, '')).toMatch(/organization/);
+  expect(nextStep({ ...titled, description: 'D', dod: '- one' }, 'acme')).toBeUndefined();
 });

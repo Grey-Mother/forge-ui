@@ -7,6 +7,8 @@ export interface TicketDraft {
   priority: string;
   risk: string;
   reason: string;
+  /** The login of the GitHub organization picked for it; '' while none is. */
+  organization: string;
   tags: string[];
   /** The tag being typed. */
   tag: string;
@@ -21,6 +23,7 @@ export const BLANK_DRAFT: TicketDraft = {
   priority: '',
   risk: '',
   reason: '',
+  organization: '',
   tags: [],
   tag: '',
   tagProblem: '',
@@ -57,11 +60,15 @@ export function withTags(draft: TicketDraft, text: string, all: boolean = false)
   return { ...draft, tags, tag: [...wrong, rest].filter(Boolean).join(', '), tagProblem: problem };
 }
 
-/** What the draft still needs before forge would take it, said as the form's one line. */
-export function nextStep(draft: TicketDraft): string | undefined {
+/**
+ * What the draft still needs before forge would take it, said as the form's one line. `organization`
+ * is the one it is for: '' when one has to be picked, and undefined when there is no choice.
+ */
+export function nextStep(draft: TicketDraft, organization?: string): string | undefined {
   if (!draft.title.trim()) return 'What should the factory build?';
   if (!draft.description.trim()) return 'Describe the change';
   if (!draft.dod.replace(/^\s*[-*•]\s*/gm, '').trim()) return 'How will we know it’s done?';
+  if (organization === '') return 'Which GitHub organization is it for?';
 
   return undefined;
 }
