@@ -21,6 +21,17 @@ it('finds the headings, and none inside code', () => {
   ]);
 });
 
+it('reads a heading without the marks that close it, however long the line is', () => {
+  const spaces = ' '.repeat(200_000);
+  const started = performance.now();
+  expect(Plan.headingsOf(`# Goal ##  \r\n##${spaces}C#${spaces}x`)).toEqual([
+    { line: 1, text: 'Goal' },
+    { line: 2, text: `C#${spaces}x` },
+  ]);
+  // NOTE: a regex that goes back over the spaces takes a minute here, and this a few ms.
+  expect(performance.now() - started).toBeLessThan(1_000);
+});
+
 it('knows the lines of picked words, and finds the words again', () => {
   const plan = rendered();
   const range = document.createRange();

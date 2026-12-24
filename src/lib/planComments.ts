@@ -27,9 +27,22 @@ export const NO_DRAFT: PlanDraft = { comments: [], note: '' };
 /** The longest comment forge takes with a decision. */
 export const MAX_COMMENT: number = 10_000;
 
+const HEADING = /^#{1,3}(?=\s)/;
+
 export interface Heading {
   line: number;
   text: string;
+}
+
+/** A heading's words, without the `#`s that may close it. A regex for both is slow on many spaces. */
+function headingText(line: string): string {
+  const text: string = line.replace(HEADING, '').trim();
+  let end: number = text.length;
+  while (text[end - 1] === '#') end -= 1;
+  const words: string = text.slice(0, end).trimEnd();
+  const isClosed: boolean = words.length < end || !words;
+
+  return isClosed ? words : text;
 }
 
 /** The plan's headings down to the third level, by their line in its Markdown. */
@@ -38,7 +51,7 @@ export function headingsOf(markdown: string): Heading[] {
   const headings: Heading[] = [];
   markdown.split('\n').forEach((text, i) => {
     if (/^\s*(```|~~~)/.test(text)) fenced = !fenced;
-    const found: string | undefined = fenced ? undefined : /^#{1,3}\s+(.+?)\s*#*$/.exec(text)?.[1];
+    const found: string = !fenced && HEADING.test(text) ? headingText(text) : '';
     if (found) headings.push({ line: i + 1, text: found.replace(/[`*_]/g, '') });
   });
 
@@ -112,12 +125,27 @@ function offsetIn(part: HTMLElement, node: Node, offset: number): number {
   return range.toString().length;
 }
 
-/** The line of the Markdown at `offset` of a part's text. A code block's first line is its fence. */
+/**
+ * The line of the Markdown at `offset` of a part's text, counted from the innermost part there: the
+ * breaks between nested list items are not the source's. A code block's first line is its fence.
+ */
 function lineAt(part: HTMLElement, offset: number): number {
-  const first: number = Number(part.dataset.line) + Number(part.tagName === 'PRE');
-  const breaks: number = (part.textContent ?? '').slice(0, offset).split('\n').length - 1;
+  const [node, at] = pointIn(part, offset);
+  const inner: HTMLElement = partAt(node) ?? part;
+  const first: number = Number(inner.dataset.line) + Number(inner.tagName === 'PRE');
+  const before: string = (inner.textContent ?? '').slice(0, offsetIn(inner, node, at));
+  const breaks: number = before.split('\n').length - 1;
 
   return first + breaks;
+}
+
+/** The words in a range as they read: the cells and rows of a table have nothing between them. */
+function quoteOf(range: Range): string {
+  const words: DocumentFragment = range.cloneContents();
+  words.querySelectorAll('td + td, th + th').forEach((cell) => cell.prepend(' | '));
+  words.querySelectorAll('tr + tr, thead + tbody').forEach((row) => row.prepend('\n'));
+
+  return (words.textContent ?? '').trim();
 }
 
 function picked(
@@ -144,19 +172,28 @@ function picked(
 /** A whole part of the plan, as if all its words were picked. */
 export function wholePart(plan: HTMLElement, part: HTMLElement): PickedWords {
   const text: string = (part.textContent ?? '').trimEnd();
+  const range: Range = document.createRange();
+  range.selectNodeContents(part);
 
-  return picked(plan, part, 0, part, text.length, text.trim());
+  return picked(plan, part, 0, part, text.length, quoteOf(range));
+}
+
+/** The same as `offsetIn`, but before the blank space a selection can end in. */
+function endIn(part: HTMLElement, node: Node, offset: number): number {
+  const text: string = (part.textContent ?? '').slice(0, offsetIn(part, node, offset));
+
+  return text.trimEnd().length;
 }
 
 /** The words picked in the plan, or nothing when none are. */
 export function wordsIn(plan: HTMLElement, range: Range): PickedWords | undefined {
-  const quote: string = range.toString().trim();
+  const quote: string = quoteOf(range);
   const first: HTMLElement | null = partAt(range.startContainer);
   const last: HTMLElement | null = partAt(range.endContainer);
   if (!quote || !first || !plan.contains(first)) return undefined;
   const start: number = offsetIn(first, range.startContainer, range.startOffset);
   const end: number =
-    last && plan.contains(last) ? offsetIn(last, range.endContainer, range.endOffset) : 0;
+    last && plan.contains(last) ? endIn(last, range.endContainer, range.endOffset) : 0;
   // NOTE: a triple click ends at the very start of the next part.
   if (!last || !end) return { ...wholePart(plan, first), start, quote };
 
