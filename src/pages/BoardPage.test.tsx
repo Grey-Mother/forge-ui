@@ -739,6 +739,52 @@ describe('while forge has yet to answer', () => {
     expect(description.closest('[inert]')).toBeNull();
   });
 
+  it('locks the changes asked for on the code while they are sent', async () => {
+    const user = userEvent.setup();
+    const patch = held();
+    reply = TICKETS[3]!;
+    answering((_, method) => (method === 'PATCH' ? patch.response : undefined));
+    renderBoard('/?ticket=GM-004');
+    const panel = await openTicket();
+    await user.click(panel.getByRole('button', { name: 'Request changes' }));
+    const changes = panel.getByRole('textbox', { name: 'What to change' });
+    await user.type(changes, 'Add a test');
+    await user.click(panel.getByRole('button', { name: 'Send' }));
+    await user.type(changes, ' and more');
+    expect(changes).toHaveValue('Add a test');
+    await patch.answer(json({ description: 'Not now' }, 409));
+    await user.type(changes, ' and more');
+    expect(changes).toHaveValue('Add a test and more');
+  });
+
+  it('locks the comments on a plan while they are sent', async () => {
+    const user = userEvent.setup();
+    const patch = held();
+    answering((url, method) => {
+      if (method === 'PATCH') return patch.response;
+      if (isList(url)) return listOf(PLANNED);
+
+      return isTicket(url, 'GM-002') ? json(READ_PLANNED) : undefined;
+    });
+
+    renderBoard('/?ticket=GM-002&plan=1');
+    const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+    fireEvent.pointerOver(await reader.findByText('One per wait.'));
+    await user.click(reader.getByRole('button', { name: 'Comment on this part' }));
+    const comment = reader.getByRole('textbox', { name: 'Your comment on line 7' });
+    const note = reader.getByRole('textbox', { name: 'Comment on the whole plan' });
+    await user.type(comment, 'Two');
+    await user.click(reader.getByRole('button', { name: 'Send' }));
+    await user.type(note, 'Shorter');
+    expect(note).toHaveValue('');
+    expect(comment.closest('[inert]')).not.toBeNull();
+    expect(reader.queryByRole('button', { name: 'Comment on this part' })).toBeNull();
+    await patch.answer(json({ description: 'Not now' }, 409));
+    await user.type(note, 'Shorter');
+    expect(note).toHaveValue('Shorter');
+    expect(comment.closest('[inert]')).toBeNull();
+  });
+
   it('keeps saying why a ticket cannot be read while it asks again', async () => {
     const user = userEvent.setup();
     const again = held();

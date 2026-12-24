@@ -473,14 +473,14 @@ export interface SentDecision {
   refusal?: Error;
 }
 
-const isForGate = (variables: unknown, gateId: string): boolean =>
+const isForGate = (variables: unknown, gateId?: string): boolean =>
   typeof variables === 'object' &&
   variables !== null &&
   'gateId' in variables &&
   variables.gateId === gateId;
 
 /** Read from the client, not from who sent it: its ticket may have been closed and opened since. */
-export function useSentDecision(gateId: string): SentDecision {
+export function useSentDecision(gateId?: string): SentDecision {
   const sent = useMutationState({
     filters: {
       mutationKey: GATE_MUTATION,

@@ -377,6 +377,8 @@ function Decision({
         <textarea
           autoFocus
           value={changes}
+          // NOTE: the ticket closes once forge has the decision, so nothing is added meanwhile.
+          readOnly={pending}
           maxLength={MAX_COMMENT}
           onChange={(e) => onChanges(e.target.value)}
           placeholder="What should change?"

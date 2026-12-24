@@ -7,7 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
-import { useArtifact, useCan, type TicketRead } from '../api/queries';
+import { useArtifact, useCan, useSentDecision, type TicketRead } from '../api/queries';
 import type { ArtifactSummary, OpenGate, TicketSummary } from '../api/types';
 import { isLink } from '../lib/artifacts';
 import { isAtSameGate } from '../lib/board';
@@ -293,6 +293,7 @@ function Decide({
     >
       <textarea
         value={draft.note}
+        readOnly={pending}
         rows={2}
         onChange={(e) => onDraft((d) => ({ ...d, note: e.target.value }))}
         placeholder="Comment on the whole plan"
@@ -416,7 +417,10 @@ function Reading({
   const rail = useRef<HTMLDivElement>(null);
   const [beside, setBeside] = useState<PartBeside>();
   const isBeside: boolean = !useMedia('(max-width: 899px)');
-  const { spot, drop } = usePicked(plan, !!gate);
+  const { pending } = useSentDecision(gate?.id);
+  // NOTE: the plan closes once forge has the decision, so no comment is added meanwhile.
+  const canComment: boolean = !!gate && !pending;
+  const { spot, drop } = usePicked(plan, canComment);
   const { open, setOpen, add, remove, write } = useComments(draft, onDraft);
   const comments: Plan.PlanComment[] = gate
     ? Plan.inPlanOrder(draft.comments).filter((c) => c.text.trim() || c.id === open)
@@ -455,15 +459,15 @@ function Reading({
         className="relative min-h-0 min-w-0 flex-1 overflow-y-auto px-6 pt-[22px] pb-20"
         onScroll={level}
         onPointerOver={(e) => {
-          const over: PartBeside | undefined = gate && besideOf(e);
+          const over: PartBeside | undefined = canComment ? besideOf(e) : undefined;
           if (over) setBeside(over);
         }}
-        onClick={(e) => gate && onPress({ x: e.clientX, y: e.clientY })}
+        onClick={(e) => canComment && onPress({ x: e.clientX, y: e.clientY })}
       >
         <div className="mx-auto max-w-[680px] pr-9">
           <PlanText>{content}</PlanText>
         </div>
-        {beside && (
+        {canComment && beside && (
           <div
             className="pointer-events-none absolute inset-x-6 flex justify-center"
             style={{ top: beside.top }}
@@ -484,7 +488,7 @@ function Reading({
             </span>
           </div>
         )}
-        {spot && (
+        {canComment && spot && (
           <button
             type="button"
             className="tk-btn tk-pri animate-pop absolute z-2 h-8 -translate-x-1/2"
@@ -506,7 +510,11 @@ function Reading({
           className="border-line flex w-[330px] min-h-0 flex-none flex-col border-l max-[899px]:max-h-[46%] max-[899px]:w-full max-[899px]:border-t max-[899px]:border-l-0"
         >
           <div className="min-h-0 flex-auto overflow-x-hidden max-[899px]:overflow-y-auto min-[900px]:overflow-clip">
-            <div ref={rail} className="relative flex flex-col gap-1.5 px-5 pt-6 pb-4">
+            <div
+              ref={rail}
+              inert={pending}
+              className="relative flex flex-col gap-1.5 px-5 pt-6 pb-4"
+            >
               <h3 className="flex items-baseline gap-2 text-[15px] font-semibold">
                 Comments
                 <span className="text-muted font-mono text-caption font-normal">
