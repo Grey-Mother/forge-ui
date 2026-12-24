@@ -407,6 +407,11 @@ it('checks a new ticket against the contract before it is sent', () => {
     risk: { level: 'R1', reason: 'small' },
   });
   expect(toCreateTicket({ ...form, status: 'ready' })).toMatchObject({ status: 'ready' });
+  const longest = 'a'.repeat(100);
+  expect(toCreateTicket({ ...form, tags: longest })).toMatchObject({ tags: [longest] });
+  expect(toCreateTicket({ ...form, tags: `${longest}a` })).toEqual({
+    problems: { tags: 'A tag can be at most 100 characters.' },
+  });
   expect(toCreateTicket({ ...form, title: ' ' })).toEqual({
     problems: { title: 'Give the ticket a title.' },
   });
@@ -655,6 +660,105 @@ describe('while forge has yet to answer', () => {
     expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue('T');
   });
 
+  it.each([
+    { how: 'closed', next: '', card: undefined },
+    { how: 'left for another', next: '?ticket=GM-002', card: /Retry webhooks/ },
+  ])('says a ticket started after its panel was $how', async ({ next, card }) => {
+    const user = userEvent.setup();
+    const patch = held();
+    answering((_, method) => (method && method !== 'GET' ? patch.response : undefined));
+    renderBoard('/?ticket=GM-001');
+    await user.click((await openTicket()).getByRole('button', { name: 'Start ticket' }));
+    await user.keyboard('{Escape}');
+    reply = { ...TICKETS[1]!, runs: [] };
+    if (card) await user.click(screen.getByRole('button', { name: card }));
+    await patch.answer(json({ ...TICKETS[0]!, station: 'plan', status: 'in_progress' }));
+    await waitFor(() => expect(toastText()).toMatch(/^GM-001/));
+    expect(address()).toBe(next);
+  });
+
+  it("keeps one gate's decision and its refusal off another ticket", async () => {
+    const user = userEvent.setup();
+    const other: TicketSummary = {
+      ...TICKETS[4]!,
+      status: 'waiting',
+      gate: { ...TICKETS[3]!.gate!, id: 'g5' },
+    };
+    const patch = held();
+    reply = TICKETS[3]!;
+    answering((url, method) => {
+      if (method === 'PATCH') return patch.response;
+
+      return isList(url) ? listOf(other) : undefined;
+    });
+
+    renderBoard('/?ticket=GM-004');
+    await user.click((await openTicket()).getByRole('button', { name: 'Approve and merge' }));
+    await user.click(screen.getByRole('button', { name: /API keys/ }));
+    const panel = await openTicket();
+    expect(panel.getByRole('heading', { name: 'API keys' })).toBeInTheDocument();
+    expect(panel.getByRole('button', { name: 'Approve and merge' })).toBeEnabled();
+    await patch.answer(json({ description: 'Not now' }, 409));
+    await waitFor(() => expect(toastText()).toBe('GM-004: Not now'));
+    expect(panel.queryByText('Not now')).toBeNull();
+  });
+
+  it('keeps the ticket open when forge takes the approve and the merge then fails', async () => {
+    const user = userEvent.setup();
+    reply = TICKETS[3]!;
+    answering((_, method) => (method === 'PATCH' ? json({}) : undefined));
+    renderBoard('/?ticket=GM-004');
+    const panel = await openTicket();
+    const failed = {
+      repository: 'example/api',
+      number: 7,
+      url: '',
+      merge_error: 'It has conflicts',
+    };
+    reply = { ...TICKETS[3]!, pull_requests: [failed] };
+    await user.click(panel.getByRole('button', { name: 'Approve and merge' }));
+    await waitFor(() => expect(toastText()).toMatch(/It has conflicts$/));
+    expect(address()).toBe('?ticket=GM-004');
+  });
+
+  it('locks a new ticket while it is sent, and gives it back when refused', async () => {
+    const user = userEvent.setup();
+    const post = held();
+    answering((_, method) => (method === 'POST' ? post.response : undefined));
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+    await write(user);
+    const title = screen.getByRole('textbox', { name: /^Title/ });
+    const description = screen.getByRole('textbox', { name: /^Description/ });
+    await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+    expect(title).toHaveAttribute('readonly');
+    expect(description.closest('[inert]')).not.toBeNull();
+    await post.answer(json({ description: 'Not now' }, 400));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not now');
+    expect(title).not.toHaveAttribute('readonly');
+    expect(description.closest('[inert]')).toBeNull();
+  });
+
+  it('says in the plan that its ticket cannot be read again, with a retry', async () => {
+    const user = userEvent.setup();
+    let isDown = false;
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+      if (!isTicket(url, 'GM-002')) return undefined;
+
+      return isDown ? json({ description: 'Forge is down' }, 500) : json(READ_PLANNED);
+    });
+
+    const client = renderBoard('/?ticket=GM-002&plan=1');
+    const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+    isDown = true;
+    await act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
+    expect(await reader.findByRole('alert')).toHaveTextContent('Forge is down');
+    isDown = false;
+    await user.click(reader.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(reader.queryByRole('alert')).toBeNull());
+  });
+
   it('says a ticket cannot be read, with a retry, and offers no decision on its plan', async () => {
     const user = userEvent.setup();
     let isDown = true;
@@ -721,6 +825,8 @@ describe('while forge has yet to answer', () => {
     expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
     await user.keyboard('/');
     expect(screen.getByRole('searchbox', { hidden: true })).not.toHaveFocus();
+    await user.keyboard('nv');
+    expect(address()).toBe('?ticket=GM-002&plan=1');
     const dialog = document.body.appendChild(document.createElement('dialog'));
     dialog.showModal();
     await user.keyboard('{Escape}');
