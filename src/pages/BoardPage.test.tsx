@@ -785,6 +785,23 @@ describe('while forge has yet to answer', () => {
     expect(comment.closest('[inert]')).toBeNull();
   });
 
+  it('says what a rejection does, not why the decision before it was refused', async () => {
+    const user = userEvent.setup();
+    reply = TICKETS[3]!;
+    answering((_, method) =>
+      method === 'PATCH' ? json({ description: 'Not now' }, 409) : undefined,
+    );
+    renderBoard('/?ticket=GM-004');
+    const panel = await openTicket();
+    await user.click(panel.getByRole('button', { name: 'Approve and merge' }));
+    expect(await panel.findByRole('alert')).toHaveTextContent('Not now');
+    await user.click(panel.getByRole('button', { name: 'Reject' }));
+    expect(panel.getByText('This cancels the ticket.')).toBeInTheDocument();
+    expect(panel.queryByText('Not now')).toBeNull();
+    await user.click(panel.getByRole('button', { name: 'Yes, reject' }));
+    expect(await panel.findByRole('alert')).toHaveTextContent('Not now');
+  });
+
   it('keeps saying why a ticket cannot be read while it asks again', async () => {
     const user = userEvent.setup();
     const again = held();

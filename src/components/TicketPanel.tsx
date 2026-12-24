@@ -358,20 +358,31 @@ function Decision({
 }: Deciding & { ticket: TicketSummary; gate: OpenGate }) {
   const { send, problem, pending } = useDecision(ticket, gate, onDecided);
   const [armed, setArmed] = useState(false);
+  // NOTE: a refusal was about the choice before this one, unless this one was sent too.
+  const [isRefusalOld, setRefusalOld] = useState(false);
   const [asking, setAsking] = useState(!!changes);
   const status: GateDecision = statusOf(armed, asking);
   // NOTE: a plan takes its comments in the reader, when there is a plan to open.
   const canAskHere: boolean = !isPlanGate(gate) || !onPlan;
+  const wrong: string | undefined = isRefusalOld ? undefined : problem;
   const tip: string = armed ? rejectTip(ticket) : APPROVE_TIP[gate.kind](ticket, unsent);
+  const arm = () => {
+    setArmed(!armed);
+    setRefusalOld(true);
+  };
+  const decide = () => {
+    setRefusalOld(false);
+    send(status, status === 'changes_requested' ? changes.trim() : undefined);
+  };
 
   return (
     <div className={cx(FOOTER, 'bg-(--tk-ask-bg)')}>
       <p
-        role={problem ? 'alert' : undefined}
+        role={wrong ? 'alert' : undefined}
         aria-live="polite"
-        className={cx('text-[12.5px]', armed || problem ? 'text-bad' : 'text-muted')}
+        className={cx('text-[12.5px]', armed || wrong ? 'text-bad' : 'text-muted')}
       >
-        {problem ?? tip}
+        {wrong ?? tip}
       </p>
       {asking && !armed && (
         <textarea
@@ -391,7 +402,7 @@ function Decision({
           type="button"
           disabled={pending || (status === 'changes_requested' && !changes.trim())}
           className="tk-btn tk-pri"
-          onClick={() => send(status, status === 'changes_requested' ? changes.trim() : undefined)}
+          onClick={decide}
         >
           {SEND_LABEL[status] ?? APPROVE[gate.kind]}
         </button>
@@ -408,7 +419,7 @@ function Decision({
           type="button"
           disabled={pending}
           className="tk-btn text-muted ml-auto px-2.5"
-          onClick={() => setArmed(!armed)}
+          onClick={arm}
         >
           {armed ? 'Keep it' : 'Reject'}
         </button>
