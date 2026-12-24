@@ -179,6 +179,9 @@ it('opens a ticket beside the board, by click or Enter, and Escape goes back to 
   expect(address()).toBe('');
   expect(card).toHaveFocus();
   await user.keyboard('{Enter}');
+  await user.click((await openTicket()).getByRole('button', { name: 'Close' }));
+  expect(card).toHaveFocus();
+  await user.keyboard('{Enter}');
   expect(address()).toBe('?ticket=GM-004');
 });
 
@@ -1641,6 +1644,7 @@ describe('dragging by keyboard', () => {
       ),
     );
     await user.keyboard('{Enter}');
+    await user.keyboard('n');
     expect(address()).toBe('');
     expect(writes()).toEqual([]);
     await user.keyboard('{Escape}');

@@ -1076,26 +1076,31 @@ function useBeside(tickets: TicketSummary[], { ticketId, isNew, isReading }: Boa
 
 type Beside = ReturnType<typeof useBeside>;
 
-/** The board's keys: N, V, and Escape, which gives the focus back to the open ticket's card. */
+/** Gives the focus to a ticket's card, for when what was open beside it closes. */
+function focusCard(page: HTMLElement | null, id: string): void {
+  page
+    ?.querySelector<HTMLElement>(`[data-card="${globalThis.CSS.escape(id)}"]`)
+    ?.focus({ preventScroll: true });
+}
+
+/** The board's keys: N, V, and Escape, which closes what is open. */
 function useBoardKeys(
   page: RefObject<HTMLElement | null>,
   { beside, isReaderOpen }: Beside,
   view: BoardView,
   isDragged: boolean,
+  close: () => void,
   onNew?: () => void,
 ): void {
-  useShortcut('n', () => !isReaderOpen && onNew?.());
-  // NOTE: switching the view unmounts the columns, so it waits for a drag to end.
+  // NOTE: a panel moves the columns and the other view unmounts them, so both wait for a drag to end.
+  useShortcut('n', () => !isDragged && !isReaderOpen && onNew?.());
   useShortcut('v', () => !isDragged && !isReaderOpen && view.setPipeline(!view.pipeline));
 
   useEscape(() => {
     if (!beside || isDragged || isReaderOpen) return;
     // NOTE: the filter menu closes itself first.
     if (page.current?.querySelector('[role="dialog"]')) return;
-    view.show();
-    page.current
-      ?.querySelector<HTMLElement>(`[data-card="${globalThis.CSS.escape(beside)}"]`)
-      ?.focus({ preventScroll: true });
+    close();
   });
 }
 
@@ -1129,13 +1134,14 @@ function SidePanel({
   beside: { beside, lingering, panel, read },
   answers: { onDecided, creating },
   show,
+  onClose,
 }: {
   beside: Beside;
   answers: Answers;
   show: BoardView['show'];
+  onClose: () => void;
 }) {
   const { ticket: draft, plans, changes } = useDrafts();
-  const close = () => show();
   if (!panel && lingering !== NEW) return null;
 
   return (
@@ -1150,13 +1156,13 @@ function SidePanel({
           onChanges={(text) => panel.gate && writeChanges(panel.gate.id, text)}
           onPlan={() => show({ ticket: panel.id, plan: '1' })}
           onDecided={(rejected) => onDecided(panel.id, rejected)}
-          onClose={close}
+          onClose={onClose}
         />
       ) : (
         <NewTicketPanel
           draft={draft}
           onDraft={editTicketDraft}
-          onClose={close}
+          onClose={onClose}
           creating={creating}
         />
       )}
@@ -1190,9 +1196,14 @@ function TicketBoard() {
   const byId: ById = useMemo(() => new Map(tickets.map((t) => [t.id, t])), [tickets]);
   const board: BoardDrag = { ...drag, byId };
   const onNew: (() => void) | undefined = canWrite ? () => show({ new: '1' }) : undefined;
+  const close = () => {
+    show();
+    if (beside.beside) focusCard(page.current, beside.beside);
+  };
+
   useHighlight(body, filter.q);
   useCardMotion(page, sky, !!drag.active);
-  useBoardKeys(page, beside, view, !!drag.active, onNew);
+  useBoardKeys(page, beside, view, !!drag.active, close, onNew);
 
   return (
     <div ref={page} className={FRAME}>
@@ -1229,7 +1240,7 @@ function TicketBoard() {
               />
             )}
           </div>
-          <SidePanel beside={beside} answers={answers} show={show} />
+          <SidePanel beside={beside} answers={answers} show={show} onClose={close} />
         </div>
       </div>
       {isReaderOpen && open && plan && (
