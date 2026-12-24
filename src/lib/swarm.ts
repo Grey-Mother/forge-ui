@@ -1,308 +1,363 @@
 import { isStill } from './media';
 
-/** The width the agent is drawn at here; on the card it is as much bigger as the whole UI. */
-const AGENT_PX: number = 14;
-
 /** Draws one moment, in ms since the poke. */
 type Draw = (t: number) => void;
 
-/**
- * Poke a working agent and it calls an armed crew: they charge out of the card on the right and come
- * back in on the left. False when nothing may move.
- */
-export function swarm(b: HTMLElement): boolean {
-  const card = b.closest<HTMLElement>('[data-card]'),
-    sky = card?.querySelector<HTMLElement>('[data-swarm]'),
-    live = b.firstElementChild,
-    word = b.nextElementSibling;
-  if (
-    !card ||
-    !sky ||
-    !(live instanceof HTMLElement) ||
-    !(word instanceof HTMLElement) ||
-    typeof b.animate !== 'function' ||
-    isStill()
-  )
-    return false;
-  if (sky.firstChild) return true;
-  const R = card.getBoundingClientRect(),
-    c = b.getBoundingClientRect(),
-    k = c.width / AGENT_PX || 1,
-    x = (c.left - R.left) / k + 7,
-    y = (c.top - R.top) / k + 7,
-    w = R.width / k,
-    T = 5600;
-  sky.style.zoom = String(b.offsetWidth / AGENT_PX || 1);
-  /* in ms: they line up and stand still until GO, take OUT to leave on the right, come back in at IN for BACK, and go home at HOME */
-  const GO = 1000,
-    OUT = 1700,
-    IN = 2850,
-    BACK = 1500,
-    HOME = 4650;
-  const at = (t: number, a: number, d: number): number => Math.max(0, Math.min(1, (t - a) / d)),
-    soft = (u: number): number => u * u * (3 - 2 * u),
-    pop = (u: number): number => 1 + 2.7 * Math.pow(u - 1, 3) + 1.7 * Math.pow(u - 1, 2);
-  /* where each one lines up in front of him, its size, and how late it starts to run; the first is the agent himself.
-       One tight file, front runner first, with barely a gap between bodies; all of it stays under the line at the bottom of the ticket */
-  const breath = () => new DOMMatrix(getComputedStyle(live).transform).a || 1;
-  const crew: [number, number, number, number][] = [
-    [0, 0, 14, 50],
-    [25, 0, 12, 40],
-    [43, 0, 12, 30],
-    [61, 0, 12, 20],
-    [79, 0, 12, 10],
-    [97, 0, 12, 0],
-  ];
-  /* how far someone has run from his place in the line at time t */
-  const dash = (t: number, lag: number): number =>
-    t < GO + lag + OUT
-      ? (w - x + 60) * Math.pow(at(t, GO + lag, OUT), 1.35)
-      : -(x + 160) * Math.pow(1 - at(t, IN + lag, BACK), 1.6);
-  /* smoke hangs where they passed and thins out: flat puffs kicked up at their feet, thickest behind the last one.
-       It sits behind the crew, in its own layer that ends under the line */
-  const haze = document.createElement('span'),
-    roof = y - 18;
+/** What the show plays on. Its sizes are the drawing's own: `sky` is zoomed to the card's. */
+interface Stage {
+  sky: HTMLElement;
+  /** The agent on the card, away while his double runs. */
+  live: HTMLElement;
+  /** What the card says he does, away as well. */
+  word: HTMLElement;
+  /** The middle of the agent on the card. */
+  x: number;
+  y: number;
+  /** The card's width. */
+  w: number;
+}
+
+/** The width the agent is drawn at here; on the card it is as much bigger as the whole UI. */
+const AGENT_PX: number = 14;
+
+/* In ms: they line up and stand still until GO, take OUT to leave on the right, come back in at IN
+   for BACK, go home at HOME, and it is over at END. */
+const GO: number = 1000;
+const OUT: number = 1700;
+const IN: number = 2850;
+const BACK: number = 1500;
+const HOME: number = 4650;
+const END: number = 5600;
+
+interface Runner {
+  /** How far in front of the agent he lines up. */
+  ahead: number;
+  size: number;
+  /** How late he starts to run. */
+  lag: number;
+}
+
+// NOTE: the agent, then the front runner last; one tight file, with barely a gap between bodies.
+const CREW: Runner[] = [
+  { ahead: 0, size: AGENT_PX, lag: 50 },
+  { ahead: 25, size: 12, lag: 40 },
+  { ahead: 43, size: 12, lag: 30 },
+  { ahead: 61, size: 12, lag: 20 },
+  { ahead: 79, size: 12, lag: 10 },
+  { ahead: 97, size: 12, lag: 0 },
+];
+const isAgent = (i: number): boolean => i === 0;
+
+/** How much of `d` ms from `a` on has passed at `t`, 0 to 1. */
+const at = (t: number, a: number, d: number): number => Math.max(0, Math.min(1, (t - a) / d));
+const soft = (u: number): number => u * u * (3 - 2 * u);
+const pop = (u: number): number => 1 + 2.7 * Math.pow(u - 1, 3) + 1.7 * Math.pow(u - 1, 2);
+
+/** How far someone has run from his place in the line at time t. */
+function dash({ x, w }: Stage, t: number, lag: number): number {
+  const isLeaving: boolean = t < GO + lag + OUT;
+
+  return isLeaving
+    ? (w - x + 60) * Math.pow(at(t, GO + lag, OUT), 1.35)
+    : -(x + 160) * Math.pow(1 - at(t, IN + lag, BACK), 1.6);
+}
+
+/** How far above the crew the smoke's layer starts; it ends under the line, behind them. */
+const HAZE_ABOVE: number = 18;
+
+function hazeOf({ y }: Stage): HTMLElement {
+  const haze: HTMLElement = document.createElement('span');
   Object.assign(haze.style, {
     position: 'absolute',
     left: '0',
     right: '0',
-    top: roof + 'px',
+    top: `${y - HAZE_ABOVE}px`,
     bottom: '0',
     overflow: 'hidden',
     zIndex: '0',
   });
-  sky.appendChild(haze);
-  const smoke: Draw[] = [],
-    men: Draw[] = [];
-  for (let n = 0, t = 600; t < IN + BACK - 150; n++, t += 30) {
-    const i = [0, 1, 4][n % 3] ?? 0,
-      [ox, , , lag] = crew[i] ?? [0, 0, 0, 0],
-      dust = !i;
-    if (t < GO + lag + 60) continue;
-    const wob = Math.sin(n * 12.9),
-      px = x + ox + dash(t, lag) + (dust ? -6 : -3),
-      size = (dust ? 19 : 15) + wob * 2.5;
-    if (px < -12 || px > w + 12) continue;
-    const puff = document.createElement('span');
-    Object.assign(puff.style, {
-      position: 'absolute',
-      left: px - size / 2 + 'px',
-      top: y - roof + 7 + wob * 0.5 - size * 0.28 + 'px',
-      width: size + 'px',
-      height: size * 0.56 + 'px',
-      borderRadius: '50%',
-      background: 'radial-gradient(closest-side,var(--color-muted),transparent)',
-      opacity: '0',
-    });
-    haze.appendChild(puff);
-    const up = dust ? 3 : 2,
-      drift = 9 + wob * 4;
-    puff.style.display = 'none';
-    const born = t,
-      life = 1150 + wob * 100,
-      thick = dust ? 0.5 : 0.6;
-    smoke.push((now) => {
-      const r = (now - born) / life,
-        on = r > 0 && r < 1;
-      puff.style.display = on ? 'block' : 'none';
-      if (!on) return;
-      const u = 1 - (1 - r) * (1 - r),
-        a = Math.min(1, u / 0.18),
-        z = Math.max(0, (u - 0.18) / 0.82);
-      puff.style.opacity = (thick * a * (1 - z)).toFixed(3);
-      puff.style.transform =
-        'translate(' +
-        (-drift * (0.25 * a + 0.75 * z)).toFixed(2) +
-        'px,' +
-        (-up * (0.3 * a + 0.7 * z)).toFixed(2) +
-        'px) scale(' +
-        (0.35 + 0.5 * a + 0.95 * z).toFixed(3) +
-        ')';
-    });
-  }
-  /* what they carry, drawn around a body of radius 5 in the middle of a 24 box, facing right: tall, fat silhouettes in one ink,
-       with a cut or two in the ticket's own colour */
-  const ink = 'var(--color-ink)',
-    glow = 'var(--tk-card)';
-  const line = (d: string, c: string, sw: number): string =>
-    '<path d="' +
-    d +
-    '" fill="none" stroke="' +
-    c +
-    '" stroke-width="' +
-    sw +
-    '" stroke-linecap="round" stroke-linejoin="round"></path>';
-  const solid = (d: string): string =>
-      '<path d="' +
-      d +
-      '" fill="' +
-      ink +
-      '" stroke="' +
-      ink +
-      '" stroke-width=".7" stroke-linejoin="round"></path>',
-    cut = (d: string, sw: number = 1): string => line(d, glow, sw),
-    pole = (d: string): string => line(d, ink, 1.6);
-  const flame = (c: string): string =>
-    '<path d="M20.300 2.700C21.500 4.600 22.900 5.500 22.900 7.300A2.800 2.800 0 0 1 17.300 7.300C17.300 5.700 19.500 4.900 20.300 2.700Z" fill="' +
-    c +
-    '"></path>';
-  const banner =
-    '<g transform="translate(0 1.500)">' +
-    pole('M20 20.500 20 -.6M15 .9 25 .9') +
-    '<g data-flag="" style="transform-box:fill-box;transform-origin:50% 0">' +
-    solid(
-      'M15.600 1H24.400L24 5 25 8.200 24.600 13.200 22.400 11.200 20 13.600 17.800 11.300 15.300 13.400 15.800 8Z',
-    ) +
-    flame('var(--color-claude)') +
-    '</g></g>';
-  const torch =
-    pole('M18.600 18.500 18.600 7') +
-    solid('M16.300 5.200H20.900L19.900 8H17.300Z') +
-    '<g data-fire="" style="transform-box:fill-box;transform-origin:50% 100%"><path d="M18.600 -1.200C20 1 21.400 2 21.400 3.500A2.800 2.300 0 0 1 15.800 3.500C15.800 2.200 17.600 1.200 18.600 -1.200Z" fill="var(--color-human)" stroke="' +
-    ink +
-    '" stroke-width=".9" stroke-linejoin="round"></path></g>';
-  const spear =
-    pole('M18.600 20 18.600 6') +
-    solid(
-      'M18.600 -1.400C21.600 1.600 21.600 4 18.600 7.200 15.600 4 15.600 1.600 18.600 -1.400Z',
-    ) +
-    cut('M18.600 1.600V4.600');
-  const hammer =
-    pole('M18.600 19.500 18.600 5') +
-    solid('M14.400 0 23.200 .8 22.800 6.600 14 5.800Z') +
-    cut('M16.400 1.700 16.100 4.500M21.200 2.100 20.900 4.900');
-  const axe =
-    pole('M18.600 20 18.600 -.6') +
-    solid(
-      'M18.900 1.200C21.200 1.400 22.800 .4 24 -1 25.200 2.600 24.800 6.400 23 9 21.800 7.400 20.600 6.800 18.900 6.900Z',
-    ) +
-    solid('M18.400 2.400 14.800 4 18.400 5.700Z') +
-    cut('M22 2.900C22.500 4 22.400 5.200 21.900 6.200');
-  const shield =
-    solid(
-      'M20.300 9.500C20.300 5.600 21.400 2.400 23.800 -.2 25.200 3.200 24.600 6.800 22.800 10Z',
-    ) +
-    '<path d="M19.400 6.200 24.200 8.200C24.400 13.200 23 17.200 19.400 19.600 15.800 17.200 14.400 13.200 14.600 8.200Z" fill="' +
-    ink +
-    '" stroke="' +
-    glow +
-    '" stroke-width=".9" stroke-linejoin="round"></path>' +
-    cut('M17 10.600 19.400 12.800 21.800 10.600M17.400 14 19.400 15.900 21.400 14', 1.2);
-  const gear = [banner, axe, torch, hammer, spear, shield];
-  crew.forEach(([ox, oy, size, lag], i) => {
-    const dot = document.createElement('span');
-    dot.className = 'tk-blob';
-    Object.assign(dot.style, {
-      position: 'absolute',
-      left: x - size / 2 + 'px',
-      top: y - size / 2 + 'px',
-      width: size + 'px',
-      height: size + 'px',
-      animation: 'orbit-morph 2.8s ease-in-out infinite',
-      zIndex: String(crew.length - i),
-    });
-    sky.appendChild(dot);
-    /* his double takes over mid-breath, in the very shape he has right now */
-    if (!i) {
-      const was = live.getAnimations();
-      dot.getAnimations().forEach((a, n) => {
-        a.currentTime = was[n]?.currentTime ?? a.currentTime;
-      });
-    }
-    const box = size * 2.4;
-    dot.innerHTML =
-      '<svg viewBox="0 0 24 24" width="' +
-      box +
-      '" height="' +
-      box +
-      '" style="position:absolute;left:' +
-      (size - box) / 2 +
-      'px;top:' +
-      (size - box) / 2 +
-      'px;overflow:visible"><g data-arm="" style="transform-origin:12px 12px">' +
-      gear[i] +
-      '</g></svg>';
-    const fire = dot.querySelector<SVGElement>('[data-fire]'),
-      cloth = dot.querySelector<SVGElement>('[data-flag]');
-    /* the agent draws his own once the crew is called; everyone sways theirs a little while running */
-    const held = dot.querySelector<SVGElement>('[data-arm]'),
-      wave = (t: number): void => {
-        const g = i ? 1 : Math.max(0, pop(at(t, 250, 400))) * (1 - soft(at(t, HOME, 320))),
-          sway = soft(at(t, GO - 100, 300)) * (1 - soft(at(t, IN + BACK - 200, 300)));
-        if (held)
-          held.style.transform =
-            'rotate(' +
-            (Math.sin(t / 95 + i * 0.8) * 5 * sway).toFixed(2) +
-            'deg) scale(' +
-            g.toFixed(3) +
-            ')';
-        if (cloth)
-          cloth.style.transform =
-            'skewX(' + (Math.sin(t / 150) * (3 + 6 * sway) + 5 * sway).toFixed(2) + 'deg)';
-        if (fire) {
-          const f = Math.sin(t / 110 + i);
-          fire.style.transform =
-            'scale(' +
-            (0.96 - f * 0.08).toFixed(3) +
-            ',' +
-            (1 + f * 0.1).toFixed(3) +
-            ') skewX(' +
-            (Math.sin(t / 150 + i) * 7).toFixed(2) +
-            'deg)';
-        }
-      };
-    men.push((t) => {
-      const come = i ? Math.max(0, pop(at(t, 230 + i * 70, 320))) : 1,
-        run = at(t, GO + lag, OUT),
-        back = at(t, IN + lag, BACK),
-        home = i ? soft(at(t, HOME, 400)) : 0;
-      /* each one pops up in his own place in the line, one after the other, once the words are gone */
-      const fx = ox * (1 - home),
-        fy = oy * (1 - home),
-        step =
-          Math.pow(Math.sin((run < 1 ? run * 7 : back * 6) * Math.PI + i * 0.9), 2) *
-          2.5 *
-          Math.min(1, (run < 1 ? run : 1 - back) * 6);
-      const dx = fx + dash(t, lag),
-        hop = i ? 0 : Math.sin(at(t, 0, 260) * Math.PI) * 7;
-      const s = i
-        ? Math.max(0, come * (1 - home))
-        : 1 +
-          (breath() - 1) * (1 - soft(at(t, 0, 260)) + soft(at(t, HOME + 500, 450))) +
-          Math.sin(at(t, HOME + 250, 450) * Math.PI) * 0.12;
-      /* he takes his breathing back at the end, so the real agent returns at exactly this size */
-      wave(t);
-      dot.style.transform =
-        'translate(' +
-        dx.toFixed(2) +
-        'px,' +
-        (fy - step - hop).toFixed(2) +
-        'px) scale(' +
-        s.toFixed(3) +
-        ')';
-    });
+
+  return haze;
+}
+
+/** One puff of smoke: when it was born, how long it lasts, and how it looks on its way. */
+interface Puff {
+  born: number;
+  life: number;
+  thick: number;
+  up: number;
+  drift: number;
+}
+
+function drawPuff(puff: HTMLElement, { born, life, thick, up, drift }: Puff, now: number): void {
+  const r: number = (now - born) / life;
+  const isOn: boolean = r > 0 && r < 1;
+  puff.style.display = isOn ? 'block' : 'none';
+  if (!isOn) return;
+  const u: number = 1 - (1 - r) * (1 - r);
+  const a: number = Math.min(1, u / 0.18);
+  const z: number = Math.max(0, (u - 0.18) / 0.82);
+  const x: string = (-drift * (0.25 * a + 0.75 * z)).toFixed(2);
+  const y: string = (-up * (0.3 * a + 0.7 * z)).toFixed(2);
+  const scale: string = (0.35 + 0.5 * a + 0.95 * z).toFixed(3);
+  puff.style.opacity = (thick * a * (1 - z)).toFixed(3);
+  puff.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
+}
+
+/** Who kicks up the smoke, in turn: the agent, last in the file, makes the most of it. */
+const SMOKERS: number[] = [0, 1, 4];
+const SMOKE_FROM: number = 600;
+const SMOKE_EVERY: number = 30;
+const SMOKE_END: number = IN + BACK - 150;
+
+/** The nth puff, hung where its runner passes at `born`; none while he stands or is off the card. */
+function puffOf(stage: Stage, haze: HTMLElement, n: number, born: number): Draw | undefined {
+  const smoker: number = SMOKERS[n % SMOKERS.length] ?? 0;
+  const { ahead, lag }: Runner = CREW[smoker] ?? { ahead: 0, size: 0, lag: 0 };
+  if (born < GO + lag + 60) return undefined;
+  const isDust: boolean = isAgent(smoker);
+  const wobble: number = Math.sin(n * 12.9);
+  const x: number = stage.x + ahead + dash(stage, born, lag) + (isDust ? -6 : -3);
+  const size: number = (isDust ? 19 : 15) + wobble * 2.5;
+  if (x < -12 || x > stage.w + 12) return undefined;
+  const puff: HTMLElement = document.createElement('span');
+  Object.assign(puff.style, {
+    position: 'absolute',
+    left: `${x - size / 2}px`,
+    top: `${HAZE_ABOVE + 7 + wobble * 0.5 - size * 0.28}px`,
+    width: `${size}px`,
+    height: `${size * 0.56}px`,
+    borderRadius: '50%',
+    background: 'radial-gradient(closest-side,var(--color-muted),transparent)',
+    opacity: '0',
+    display: 'none',
   });
-  /* one clock draws everything in the same frame: separate animations (one per puff, body and weapon) start and end a frame apart, which flickers */
-  let from = 0;
+  haze.append(puff);
+  const look: Pick<Puff, 'up' | 'thick'> = isDust ? { up: 3, thick: 0.5 } : { up: 2, thick: 0.6 };
+  const smoke: Puff = { ...look, born, life: 1150 + wobble * 100, drift: 9 + wobble * 4 };
+
+  return (now) => drawPuff(puff, smoke, now);
+}
+
+/** Smoke hangs where they passed and thins out: flat puffs kicked up at their feet. */
+function smokeOf(stage: Stage): Draw[] {
+  const haze: HTMLElement = hazeOf(stage);
+  stage.sky.append(haze);
+  const count: number = Math.ceil((SMOKE_END - SMOKE_FROM) / SMOKE_EVERY);
+  const puffs: (Draw | undefined)[] = Array.from({ length: count }, (_, n) =>
+    puffOf(stage, haze, n, SMOKE_FROM + n * SMOKE_EVERY),
+  );
+
+  return puffs.filter((puff) => puff !== undefined);
+}
+
+/* What they carry, drawn around a body of radius 5 in the middle of a 24 box, facing right: tall, fat
+   silhouettes in one ink, with a cut or two in the ticket's own colour. */
+const INK: string = 'var(--color-ink)';
+const GLOW: string = 'var(--tk-card)';
+const line = (d: string, color: string, width: number): string =>
+  `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"></path>`;
+const solid = (d: string): string =>
+  `<path d="${d}" fill="${INK}" stroke="${INK}" stroke-width=".7" stroke-linejoin="round"></path>`;
+const cut = (d: string, width: number = 1): string => line(d, GLOW, width);
+const pole = (d: string): string => line(d, INK, 1.6);
+
+const BANNER: string = [
+  '<g transform="translate(0 1.500)">',
+  pole('M20 20.500 20 -.6M15 .9 25 .9'),
+  '<g data-flag="" style="transform-box:fill-box;transform-origin:50% 0">',
+  solid(
+    'M15.600 1H24.400L24 5 25 8.200 24.600 13.200 22.400 11.200 20 13.600 17.800 11.300 15.300 13.400 15.800 8Z',
+  ),
+  '<path d="M20.300 2.700C21.500 4.600 22.900 5.500 22.900 7.300A2.800 2.800 0 0 1 17.300 7.300C17.300 5.700 19.500 4.900 20.300 2.700Z" fill="var(--color-claude)"></path>',
+  '</g></g>',
+].join('');
+const TORCH: string = [
+  pole('M18.600 18.500 18.600 7'),
+  solid('M16.300 5.200H20.900L19.900 8H17.300Z'),
+  '<g data-fire="" style="transform-box:fill-box;transform-origin:50% 100%">',
+  `<path d="M18.600 -1.200C20 1 21.400 2 21.400 3.500A2.800 2.300 0 0 1 15.800 3.500C15.800 2.200 17.600 1.200 18.600 -1.200Z" fill="var(--color-human)" stroke="${INK}" stroke-width=".9" stroke-linejoin="round"></path>`,
+  '</g>',
+].join('');
+const SPEAR: string = [
+  pole('M18.600 20 18.600 6'),
+  solid('M18.600 -1.400C21.600 1.600 21.600 4 18.600 7.200 15.600 4 15.600 1.600 18.600 -1.400Z'),
+  cut('M18.600 1.600V4.600'),
+].join('');
+const HAMMER: string = [
+  pole('M18.600 19.500 18.600 5'),
+  solid('M14.400 0 23.200 .8 22.800 6.600 14 5.800Z'),
+  cut('M16.400 1.700 16.100 4.500M21.200 2.100 20.900 4.900'),
+].join('');
+const AXE: string = [
+  pole('M18.600 20 18.600 -.6'),
+  solid(
+    'M18.900 1.200C21.200 1.400 22.800 .4 24 -1 25.200 2.600 24.800 6.400 23 9 21.800 7.400 20.600 6.800 18.900 6.900Z',
+  ),
+  solid('M18.400 2.400 14.800 4 18.400 5.700Z'),
+  cut('M22 2.900C22.500 4 22.400 5.200 21.900 6.200'),
+].join('');
+const SHIELD: string = [
+  solid('M20.300 9.500C20.300 5.600 21.400 2.400 23.800 -.2 25.200 3.200 24.600 6.800 22.800 10Z'),
+  `<path d="M19.400 6.200 24.200 8.200C24.400 13.200 23 17.200 19.400 19.600 15.800 17.200 14.400 13.200 14.600 8.200Z" fill="${INK}" stroke="${GLOW}" stroke-width=".9" stroke-linejoin="round"></path>`,
+  cut('M17 10.600 19.400 12.800 21.800 10.600M17.400 14 19.400 15.900 21.400 14', 1.2),
+].join('');
+/** What each of the crew carries, in their order. */
+const GEAR: string[] = [BANNER, AXE, TORCH, HAMMER, SPEAR, SHIELD];
+
+/** The nth runner's body, with what he carries. */
+function bodyOf({ x, y }: Stage, size: number, i: number): HTMLElement {
+  const body: HTMLElement = document.createElement('span');
+  body.className = 'tk-blob';
+  Object.assign(body.style, {
+    position: 'absolute',
+    left: `${x - size / 2}px`,
+    top: `${y - size / 2}px`,
+    width: `${size}px`,
+    height: `${size}px`,
+    animation: 'orbit-morph 2.8s ease-in-out infinite',
+    zIndex: String(CREW.length - i),
+  });
+  const box: number = size * 2.4;
+  const corner: number = (size - box) / 2;
+  body.innerHTML = `<svg viewBox="0 0 24 24" width="${box}" height="${box}" style="position:absolute;left:${corner}px;top:${corner}px;overflow:visible"><g data-arm="" style="transform-origin:12px 12px">${GEAR[i]}</g></svg>`;
+
+  return body;
+}
+
+/** The agent's double takes over mid-breath, in the very shape he has right now. */
+function takeShape(body: HTMLElement, live: HTMLElement): void {
+  const was: Animation[] = live.getAnimations();
+  body.getAnimations().forEach((animation, n) => {
+    animation.currentTime = was[n]?.currentTime ?? animation.currentTime;
+  });
+}
+
+/** How big what he carries is: the agent draws his own once the crew is called. */
+function armScale(t: number, i: number): number {
+  if (!isAgent(i)) return 1;
+
+  return Math.max(0, pop(at(t, 250, 400))) * (1 - soft(at(t, HOME, 320)));
+}
+
+/** Everyone sways theirs a little while running, and a flag and a fire move on their own. */
+function waveOf(body: HTMLElement, i: number): Draw {
+  const held: SVGElement | null = body.querySelector<SVGElement>('[data-arm]');
+  const cloth: SVGElement | null = body.querySelector<SVGElement>('[data-flag]');
+  const fire: SVGElement | null = body.querySelector<SVGElement>('[data-fire]');
+
+  return (t) => {
+    const sway: number = soft(at(t, GO - 100, 300)) * (1 - soft(at(t, IN + BACK - 200, 300)));
+    const turn: string = (Math.sin(t / 95 + i * 0.8) * 5 * sway).toFixed(2);
+    held?.style.setProperty('transform', `rotate(${turn}deg) scale(${armScale(t, i).toFixed(3)})`);
+    const skew: string = (Math.sin(t / 150) * (3 + 6 * sway) + 5 * sway).toFixed(2);
+    cloth?.style.setProperty('transform', `skewX(${skew}deg)`);
+    const lick: number = Math.sin(t / 110 + i);
+    const size: string = `${(0.96 - lick * 0.08).toFixed(3)},${(1 + lick * 0.1).toFixed(3)}`;
+    const lean: string = (Math.sin(t / 150 + i) * 7).toFixed(2);
+    fire?.style.setProperty('transform', `scale(${size}) skewX(${lean}deg)`);
+  };
+}
+
+/** How high his step takes him, on the way out and on the way back. */
+function stepOf(t: number, i: number, lag: number): number {
+  const run: number = at(t, GO + lag, OUT);
+  const back: number = at(t, IN + lag, BACK);
+  const isLeaving: boolean = run < 1;
+  const steps: number = isLeaving ? run * 7 : back * 6;
+  const left: number = isLeaving ? run : 1 - back;
+
+  return Math.pow(Math.sin(steps * Math.PI + i * 0.9), 2) * 2.5 * Math.min(1, left * 6);
+}
+
+const breathOf = (live: HTMLElement): number =>
+  new DOMMatrix(getComputedStyle(live).transform).a || 1;
+
+/** The agent holds his breath, and takes it back at the end, so the real one returns at this size. */
+function agentScale(t: number, live: HTMLElement): number {
+  const breath: number =
+    (breathOf(live) - 1) * (1 - soft(at(t, 0, 260)) + soft(at(t, HOME + 500, 450)));
+
+  return 1 + breath + Math.sin(at(t, HOME + 250, 450) * Math.PI) * 0.12;
+}
+
+/** The others pop up in their own places, one after the other, once the words are gone. */
+const crewScale = (t: number, i: number, home: number): number =>
+  Math.max(0, Math.max(0, pop(at(t, 230 + i * 70, 320))) * (1 - home));
+
+function runnerOf(stage: Stage, { ahead, size, lag }: Runner, i: number): Draw {
+  const body: HTMLElement = bodyOf(stage, size, i);
+  stage.sky.append(body);
+  if (isAgent(i)) takeShape(body, stage.live);
+  const wave: Draw = waveOf(body, i);
+
+  return (t) => {
+    const home: number = isAgent(i) ? 0 : soft(at(t, HOME, 400));
+    const hop: number = isAgent(i) ? Math.sin(at(t, 0, 260) * Math.PI) * 7 : 0;
+    const x: string = (ahead * (1 - home) + dash(stage, t, lag)).toFixed(2);
+    const y: string = (-stepOf(t, i, lag) - hop).toFixed(2);
+    const scale: number = isAgent(i) ? agentScale(t, stage.live) : crewScale(t, i, home);
+    wave(t);
+    body.style.transform = `translate(${x}px,${y}px) scale(${scale.toFixed(3)})`;
+  };
+}
+
+/** The parts of the card the show needs, or nothing when it is no card with an agent at work. */
+function stageOf(agent: HTMLElement): Stage | undefined {
+  const card = agent.closest<HTMLElement>('[data-card]');
+  const sky = card?.querySelector<HTMLElement>('[data-swarm]');
+  const [live, word] = [agent.firstElementChild, agent.nextElementSibling];
+  if (!card || !sky || !(live instanceof HTMLElement) || !(word instanceof HTMLElement))
+    return undefined;
+  const [from, home] = [card.getBoundingClientRect(), agent.getBoundingClientRect()];
+  const zoom: number = home.width / AGENT_PX || 1;
+  const x: number = (home.left - from.left) / zoom + AGENT_PX / 2;
+  const y: number = (home.top - from.top) / zoom + AGENT_PX / 2;
+
+  return { sky, live, word, x, y, w: from.width / zoom };
+}
+
+/**
+ * Plays the show and tidies up after it. One clock draws everything in the same frame: separate
+ * animations, one per puff, body and weapon, start and end a frame apart, which flickers.
+ */
+function play({ sky, live, word }: Stage, draws: Draw[]): void {
+  let from: number = 0;
   const draw: Draw = (t) => {
-    men.forEach((f) => f(t));
-    smoke.forEach((f) => f(t));
-    word.style.opacity = (1 - at(t, 0, 200) + at(t, T - 560, 560)).toFixed(3);
+    draws.forEach((drawOne) => drawOne(t));
+    word.style.opacity = (1 - at(t, 0, 200) + at(t, END - 560, 560)).toFixed(3);
   };
   const tick = (now: number): void => {
-    if (!from) from = now;
-    const t = now - from;
-    if (t >= T || !sky.isConnected) {
+    from ||= now;
+    const t: number = now - from;
+    if (t >= END || !sky.isConnected) {
       sky.textContent = '';
       live.style.opacity = '';
       word.style.opacity = '';
       return;
     }
+
     draw(t);
     requestAnimationFrame(tick);
   };
+
   live.style.opacity = '0';
   draw(0);
   requestAnimationFrame(tick);
+}
+
+/**
+ * Poke a working agent and it calls an armed crew: they charge out of the card on the right and come
+ * back in on the left. False when nothing may move.
+ */
+export function swarm(agent: HTMLElement): boolean {
+  const stage: Stage | undefined = stageOf(agent);
+  if (!stage || typeof agent.animate !== 'function' || isStill()) return false;
+  if (stage.sky.firstChild) return true;
+  stage.sky.style.zoom = String(agent.offsetWidth / AGENT_PX || 1);
+  const smoke: Draw[] = smokeOf(stage);
+  const crew: Draw[] = CREW.map((runner, i) => runnerOf(stage, runner, i));
+  play(stage, [...crew, ...smoke]);
+
   return true;
 }

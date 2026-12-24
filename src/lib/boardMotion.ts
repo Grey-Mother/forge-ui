@@ -48,19 +48,25 @@ function placesOn(board: HTMLElement, was?: Places): Places {
   return places;
 }
 
-/** Flies a copy of the card from its old lane to its new one, in one arc over the board. */
-function fly(sky: HTMLElement, from: Place, to: Place): void {
-  const { card } = to;
-  const copy: Node = card.cloneNode(true);
-  if (!(copy instanceof HTMLElement)) return;
-  copy.removeAttribute('data-card');
-  copy.inert = true;
-  Object.assign(copy.style, {
-    position: 'absolute',
-    left: `${to.x}px`,
-    top: `${to.y}px`,
-    width: `${to.width}px`,
+const FLIGHT_MS: number = 900;
+/** How many steps the arc of a flight is drawn in, and how high it goes. */
+const FLIGHT_STEPS: number = 24;
+const FLIGHT_LIFT: number = 22;
+
+/** The way from `from` to where the copy is, up and down again. */
+function arcOf(from: Place, to: Place): Keyframe[] {
+  const [dx, dy] = [from.x - to.x, from.y - to.y];
+
+  return Array.from({ length: FLIGHT_STEPS + 1 }, (_, i) => {
+    const p: number = i / FLIGHT_STEPS;
+    const lift: number = FLIGHT_LIFT * Math.sin(Math.PI * p);
+
+    return { transform: `translate(${dx * (1 - p)}px, ${dy * (1 - p) - lift}px)` };
   });
+}
+
+/** A shadow under the copy that comes and goes with its height. */
+function castShadow(copy: HTMLElement): void {
   const shadow: HTMLElement = document.createElement('span');
   Object.assign(shadow.style, {
     position: 'absolute',
@@ -71,21 +77,42 @@ function fly(sky: HTMLElement, from: Place, to: Place): void {
     opacity: '0',
   });
   copy.append(shadow);
-  sky.append(copy);
-  card.style.visibility = 'hidden';
-  const [dx, dy] = [from.x - to.x, from.y - to.y];
-  const path: Keyframe[] = Array.from({ length: 25 }, (_, i) => {
-    const p: number = i / 24;
-    const lift: number = 22 * Math.sin(Math.PI * p);
-    return { transform: `translate(${dx * (1 - p)}px, ${dy * (1 - p) - lift}px)` };
-  });
-  const flight: Animation = copy.animate(path, {
-    duration: 900,
-    easing: 'cubic-bezier(.45,0,.2,1)',
-  });
   shadow.animate([{ opacity: 0 }, { opacity: 1, offset: 0.35 }, { opacity: 0 }], {
-    duration: 900,
+    duration: FLIGHT_MS,
     easing: 'ease-in-out',
+  });
+}
+
+/** Puts a copy of `element`, out of reach, on the layer over the board. */
+function copyTo(
+  sky: HTMLElement,
+  element: HTMLElement,
+  style: Partial<CSSStyleDeclaration>,
+): HTMLElement | undefined {
+  const copy: Node = element.cloneNode(true);
+  if (!(copy instanceof HTMLElement)) return undefined;
+  copy.removeAttribute('data-card');
+  copy.inert = true;
+  Object.assign(copy.style, { position: 'absolute', ...style });
+  sky.append(copy);
+
+  return copy;
+}
+
+/** Flies a copy of the card from its old lane to its new one, in one arc over the board. */
+function fly(sky: HTMLElement, from: Place, to: Place): void {
+  const { card } = to;
+  const copy: HTMLElement | undefined = copyTo(sky, card, {
+    left: `${to.x}px`,
+    top: `${to.y}px`,
+    width: `${to.width}px`,
+  });
+  if (!copy) return;
+  castShadow(copy);
+  card.style.visibility = 'hidden';
+  const flight: Animation = copy.animate(arcOf(from, to), {
+    duration: FLIGHT_MS,
+    easing: 'cubic-bezier(.45,0,.2,1)',
   });
   const land = () => {
     copy.remove();
@@ -131,60 +158,67 @@ export function useCardMotion(
   });
 }
 
+const TEETH: number = 22;
+
+/** One ragged line across a paper that wide, around `middle`: the edge both halves share. */
+const ragOf = (width: number, middle: number): string[] =>
+  Array.from({ length: TEETH + 1 }, (_, i) => {
+    const y: number = middle + (i % 2 ? 5 : -4) + Math.sin(i * 2.3) * 4 - i * 0.7;
+
+    return `${(width * i) / TEETH}px ${y}px`;
+  });
+
+const FALL_MS: number = 900;
+/** Both halves are first pulled apart, then they drop. */
+const DROP: Keyframe = { opacity: 1, offset: 0.32, easing: 'cubic-bezier(.5,0,.85,.5)' };
+const FLAT: Keyframe = { transform: 'none', opacity: 1, easing: 'cubic-bezier(.3,0,.3,1)' };
+const TOP_FALLS: Keyframe[] = [
+  FLAT,
+  { ...DROP, transform: 'translateY(-6px) rotate(1.5deg)' },
+  { transform: 'translate(70px,150px) rotate(9deg)', opacity: 0 },
+];
+const BOTTOM_FALLS: Keyframe[] = [
+  FLAT,
+  { ...DROP, transform: 'translateY(6px) rotate(-5deg)' },
+  { transform: 'translate(-30px,380px) rotate(-16deg)', opacity: 0 },
+];
+
+/** Drops one half of the receipt, a copy of it that `style` clips and places. */
+function dropHalf(
+  sky: HTMLElement,
+  receipt: HTMLElement,
+  style: Partial<CSSStyleDeclaration>,
+  falls: Keyframe[],
+): void {
+  const half: HTMLElement | undefined = copyTo(sky, receipt, style);
+  if (!half) return;
+  const fall: Animation = half.animate(falls, { duration: FALL_MS, fill: 'forwards' });
+  const land = () => {
+    half.remove();
+    delete receipt.dataset.torn;
+  };
+  fall.onfinish = land;
+  fall.oncancel = land;
+}
+
 /** Tears the open ticket's receipt in two, for a ticket that was rejected. */
 export function tear(board: HTMLElement | null, sky: HTMLElement | null): void {
   const receipt = board?.querySelector<HTMLElement>('.tk-receipt');
-  if (!board || !receipt || !sky || typeof receipt.animate !== 'function' || isStill()) return;
+  if (!receipt || !sky || typeof receipt.animate !== 'function' || isStill()) return;
   const at: DOMRect = receipt.getBoundingClientRect();
   const origin: DOMRect = sky.getBoundingClientRect();
-  const [width, height] = [at.width, at.height];
-  const middle: number = Math.round(height * 0.46);
-  /* One ragged line across the paper, shared by both halves. */
-  const TEETH: number = 22;
-  const rag: string[] = Array.from({ length: TEETH + 1 }, (_, i) => {
-    const y: number = middle + (i % 2 ? 5 : -4) + Math.sin(i * 2.3) * 4 - i * 0.7;
-    return `${(width * i) / TEETH}px ${y}px`;
+  const middle: number = Math.round(at.height * 0.46);
+  const rag: string[] = ragOf(at.width, middle);
+  const styleOf = (clip: string[]): Partial<CSSStyleDeclaration> => ({
+    left: `${at.left - origin.left}px`,
+    top: `${at.top - origin.top}px`,
+    width: `${at.width}px`,
+    height: `${at.height}px`,
+    clipPath: `polygon(${clip.join(', ')})`,
+    transformOrigin: `100% ${middle}px`,
   });
-  const half = (clip: string[], frames: Keyframe[]) => {
-    const paper: Node = receipt.cloneNode(true);
-    if (!(paper instanceof HTMLElement)) return;
-    paper.inert = true;
-    Object.assign(paper.style, {
-      position: 'absolute',
-      left: `${at.left - origin.left}px`,
-      top: `${at.top - origin.top}px`,
-      width: `${width}px`,
-      height: `${height}px`,
-      clipPath: `polygon(${clip.join(', ')})`,
-      transformOrigin: `100% ${middle}px`,
-    });
-    sky.append(paper);
-    const fall: Animation = paper.animate(frames, { duration: 900, fill: 'forwards' });
-    const land = () => {
-      paper.remove();
-      delete receipt.dataset.torn;
-    };
-    fall.onfinish = land;
-    fall.oncancel = land;
-  };
-  const pull: string = 'cubic-bezier(.3,0,.3,1)';
-  const drop: string = 'cubic-bezier(.5,0,.85,.5)';
-  const flat: Keyframe = { transform: 'none', opacity: 1, easing: pull };
-  half(
-    ['0 0', '100% 0', ...rag.toReversed()],
-    [
-      flat,
-      { transform: 'translateY(-6px) rotate(1.5deg)', opacity: 1, offset: 0.32, easing: drop },
-      { transform: 'translate(70px,150px) rotate(9deg)', opacity: 0 },
-    ],
-  );
-  half(
-    [...rag, '100% 100%', '0 100%'],
-    [
-      flat,
-      { transform: 'translateY(6px) rotate(-5deg)', opacity: 1, offset: 0.32, easing: drop },
-      { transform: 'translate(-30px,380px) rotate(-16deg)', opacity: 0 },
-    ],
-  );
+
+  dropHalf(sky, receipt, styleOf(['0 0', '100% 0', ...rag.toReversed()]), TOP_FALLS);
+  dropHalf(sky, receipt, styleOf([...rag, '100% 100%', '0 100%']), BOTTOM_FALLS);
   receipt.dataset.torn = '';
 }
