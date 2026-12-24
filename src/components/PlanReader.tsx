@@ -604,7 +604,7 @@ function Reading({
               ))}
             </div>
           </div>
-          <Decide key={gate.id} ticket={ticket} gate={gate} onDraft={edit} {...judged} />
+          <Decide ticket={ticket} gate={gate} onDraft={edit} {...judged} />
         </aside>
       )}
     </div>
