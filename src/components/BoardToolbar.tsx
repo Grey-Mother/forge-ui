@@ -20,6 +20,7 @@ const FACET_LABEL: Record<Board.Facet, string> = {
   tag: 'tag',
   priority: 'priority',
   risk: 'risk',
+  org: 'organization',
 };
 
 /** Changes the filter, given as it is at that moment. */
@@ -264,7 +265,7 @@ async function copyView(): Promise<void> {
   }
 }
 
-/** Creator, tag, priority, risk and closed tickets, in a popover that F opens too. */
+/** Creator, tag, priority, risk, organization and closed tickets, in a popover that F opens too. */
 function FilterMenu({
   tickets,
   filter,
@@ -354,12 +355,14 @@ function FacetGroup({
   const counted: [string, number][] = Board.countBy(tickets, Board.FACET_VALUES[facet]);
   const counts: Map<string, number> = new Map(counted);
   const options: readonly string[] = FACET_OPTIONS[facet] ?? counted.map(([value]) => value);
-  if (!options.length) return null;
+  // NOTE: one organization narrows nothing, so it is offered only once the tickets have two.
+  const isPointless: boolean = facet === 'org' && options.length < 2 && !filter.org.length;
+  if (!options.length || isPointless) return null;
   return (
     <div
       role="group"
       aria-label={FACET_LABEL[facet]}
-      className="grid grid-cols-[74px_minmax(0,1fr)] items-start"
+      className="grid grid-cols-[88px_minmax(0,1fr)] items-start"
     >
       <span className="text-muted leading-[26px] first-letter:uppercase">{FACET_LABEL[facet]}</span>
       <span className="flex flex-wrap gap-0.5">

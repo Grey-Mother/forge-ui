@@ -63,6 +63,15 @@ describe('filters', () => {
     expect(Board.matchesFilter(t, { user: ['theo', 'maya'], tag: ['web'] })).toBe(false);
   });
 
+  it("narrows by a ticket's organization, and never matches one that has none", () => {
+    const acme = ticket({ organization: 'acme' });
+    expect(Board.matchesFilter(acme, { org: ['acme', 'acme-labs'] })).toBe(true);
+    expect(Board.matchesFilter(acme, { org: ['acme-labs'] })).toBe(false);
+    // A forge that works with one organization names none on its tickets.
+    expect(Board.matchesFilter(ticket({}), { org: ['acme'] })).toBe(false);
+    expect(Board.matchesFilter(ticket({}), { org: [] })).toBe(true);
+  });
+
   it('reads back the filter it wrote to the URL, and keeps the other params', () => {
     const filter: Board.TicketFilter = {
       q: 'rate limit',
@@ -72,6 +81,7 @@ describe('filters', () => {
       tag: ['a&b'],
       priority: ['high'],
       risk: [],
+      org: ['acme'],
     };
     const params = Board.writeFilter(new URLSearchParams('view=pipeline&tag=old'), filter);
     expect(Board.readFilter(new URLSearchParams(params.toString()))).toEqual(filter);

@@ -476,6 +476,46 @@ it.each([
   await waitFor(() => expect(toastText()).toBe(said));
 });
 
+const ORGANIZATIONS = [
+  { login: 'acme', name: 'Acme', default: true },
+  { login: 'acme-labs', name: 'acme-labs', default: false },
+];
+const isOrganizations = (url: unknown): boolean => String(url).endsWith('/v1/organizations');
+
+/** A forge that works with `organizations`, whose tickets are `tickets`. */
+function forgeWith(organizations: unknown, tickets: TicketSummary[] = TICKETS) {
+  const list = { metadata: { limit: 50, page: 1, total: tickets.length }, data: tickets };
+  vi.mocked(fetch).mockImplementation((url: unknown) => {
+    if (isOrganizations(url)) return Promise.resolve(new Response(JSON.stringify(organizations)));
+    return Promise.resolve(new Response(JSON.stringify(isList(url) ? list : reply)));
+  });
+}
+
+describe('with several organizations', () => {
+  beforeEach(() => forgeWith({ data: ORGANIZATIONS }));
+
+  it("shows each card's organization, and filters the board by it", async () => {
+    const user = userEvent.setup();
+    forgeWith({ data: ORGANIZATIONS }, [
+      ticket({ key: 'GM-001', title: 'Dark theme', organization: 'acme' }),
+      ticket({ key: 'GM-002', title: 'Retry webhooks', organization: 'acme-labs' }),
+    ]);
+    renderBoard();
+    const backlog = await column('Backlog');
+    expect(await backlog.findByText('acme-labs')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Filter/ }));
+    const organization = within(screen.getByRole('group', { name: 'organization' }));
+    await user.click(organization.getByRole('button', { name: /acme-labs/ }));
+    expect(screen.getByText('Retry webhooks')).toBeInTheDocument();
+    expect(screen.queryByText('Dark theme')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Remove the organization filter acme-labs' }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(screen.getByText('Dark theme')).toBeInTheDocument();
+  });
+});
+
 it("shows forge's refusal, and keeps what was typed when the panel closes", async () => {
   const user = userEvent.setup();
   renderBoard();

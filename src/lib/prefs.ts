@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
-type Pref = 'theme';
+/** `organization` is the one the last new ticket was given, offered again for the next. */
+type Pref = 'theme' | 'organization';
 const key = (p: Pref) => `forge-ui:${p}`;
 const listeners = new Set<() => void>();
 /** What storage did not take: it lasts until reload. */
@@ -22,7 +23,7 @@ export function setPref(p: Pref, value: string) {
   } catch {
     unsaved[p] = value;
   }
-  document.documentElement.classList.toggle('dark', value === 'dark');
+  if (p === 'theme') document.documentElement.classList.toggle('dark', value === 'dark');
   listeners.forEach((l) => l());
 }
 

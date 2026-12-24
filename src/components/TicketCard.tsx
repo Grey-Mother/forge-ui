@@ -1,5 +1,5 @@
 import type { SyntheticEvent } from 'react';
-import { useCan, useNameOf } from '../api/queries';
+import { useCan, useNameOf, useSeveralOrganizations } from '../api/queries';
 import type { GateKind, Priority, TicketSummary } from '../api/types';
 import { isClosed, isWaiting } from '../lib/board';
 import { cx, dateTime, shortDay } from '../lib/format';
@@ -144,6 +144,9 @@ function aboutOf({ key, title, description, status }: TicketSummary, q: string):
 export function TicketCard({ ticket, q = '' }: { ticket: TicketSummary; q?: string }) {
   const nameOf = useNameOf();
   const about: string = aboutOf(ticket, q);
+  // NOTE: with one organization every card would say the same, so it shows only once forge has several.
+  const several: boolean = useSeveralOrganizations();
+  const organization: string | undefined = several ? ticket.organization : undefined;
   return (
     <>
       <CardTop ticket={ticket} />
@@ -159,12 +162,15 @@ export function TicketCard({ ticket, q = '' }: { ticket: TicketSummary; q?: stri
         </p>
       )}
       <span
-        title={`Created by ${ticket.user_id} on ${dateTime(ticket.created)}`}
-        className="text-muted mt-auto inline-flex h-[18px] items-center gap-[7px] text-[12.5px] whitespace-nowrap"
+        title={`${organization ? `In ${organization}. ` : ''}Created by ${ticket.user_id} on ${dateTime(ticket.created)}`}
+        className="text-muted mt-auto flex h-[18px] min-w-0 items-center gap-[7px] text-[12.5px] whitespace-nowrap"
       >
         <Avatar name={ticket.user_id} label={nameOf(ticket.user_id)} size={18} initials />
         <span className="sr-only">by {nameOf(ticket.user_id)},</span>
         <time dateTime={ticket.created}>{shortDay(ticket.created)}</time>
+        {organization && (
+          <span className="ml-auto truncate font-mono text-[11.5px]">{organization}</span>
+        )}
       </span>
       <CardFoot ticket={ticket} />
     </>
