@@ -22,7 +22,7 @@ interface Stage {
 /** The width the agent is drawn at here; on the card it is as much bigger as the whole UI. */
 const AGENT_PX: number = 14;
 
-// NOTE: in ms. They run out from GO for OUT, back in from IN for BACK, go home at HOME; END is the end.
+// NOTE: in ms: they run out from GO for OUT, back in from IN for BACK, and go home at HOME.
 const GO: number = 1000;
 const OUT: number = 1700;
 const IN: number = 2850;

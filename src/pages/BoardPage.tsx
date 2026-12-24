@@ -802,6 +802,33 @@ const BESIDE = ['ticket', 'plan', 'new'] as const;
 /** What stands for a new ticket where another would be named by its id. */
 const NEW = 'new';
 
+type Opened = Partial<Record<(typeof BESIDE)[number], string>>;
+
+/** The URL with `beside` in it, and the rest of `ticket`, `plan` and `new` taken away. */
+function withBeside(params: URLSearchParams, beside: Opened): URLSearchParams {
+  const next: URLSearchParams = new URLSearchParams(params);
+  for (const key of BESIDE) next.delete(key);
+  for (const [key, value] of Object.entries(beside)) next.set(key, value);
+
+  return next;
+}
+
+/** The URL for the pipeline view, or for the board. */
+function withPipeline(params: URLSearchParams, on: boolean): URLSearchParams {
+  const next: URLSearchParams = new URLSearchParams(params);
+  if (on) next.set('view', 'pipeline');
+  else next.delete('view');
+
+  return next;
+}
+
+/** How much is open: a ticket over the board is one, and a plan over its ticket two. */
+const depthOf = (params: URLSearchParams): number => BESIDE.filter((key) => params.has(key)).length;
+
+/** Whether that ticket, or `new`, is what the URL has beside the board. */
+const hasBeside = (params: URLSearchParams, beside: string): boolean =>
+  beside === NEW ? params.has(NEW) : params.get('ticket') === beside;
+
 /** What the board shows, kept in the URL: a view can be shared, and Back brings it back. */
 function useBoardView() {
   const [params, setParams] = useSearchParams();
@@ -818,26 +845,15 @@ function useBoardView() {
 
   const setFilter: EditFilter = (edit) =>
     change(Board.writeFilter(latest.current, edit(Board.readFilter(latest.current))));
-  /** Writes what is given and takes the rest of `ticket`, `plan` and `new` away. */
-  const show = (beside: Partial<Record<(typeof BESIDE)[number], string>> = {}) => {
-    const next: URLSearchParams = new URLSearchParams(latest.current);
-    const was: number = BESIDE.filter((key) => next.has(key)).length;
-    for (const key of BESIDE) next.delete(key);
-    for (const [key, value] of Object.entries(beside)) next.set(key, value);
+  const show = (beside: Opened = {}) => {
+    const next: URLSearchParams = withBeside(latest.current, beside);
     // NOTE: what opens is a step of its own, so Back closes it; from ticket to ticket is none.
-    change(next, Object.keys(beside).length <= was);
+    change(next, depthOf(next) <= depthOf(latest.current));
   };
 
-  const setPipeline = (on: boolean) => {
-    const next: URLSearchParams = new URLSearchParams(latest.current);
-    if (on) next.set('view', 'pipeline');
-    else next.delete('view');
-    change(next);
-  };
-
-  /** Whether that ticket, or `new`, is beside the board now: right also long after a render. */
-  const isOpen = (beside: string): boolean =>
-    beside === NEW ? latest.current.has(NEW) : latest.current.get('ticket') === beside;
+  const setPipeline = (on: boolean) => change(withPipeline(latest.current, on));
+  /** Right also long after a render, as it asks what is open now. */
+  const isOpen = (beside: string): boolean => hasBeside(latest.current, beside);
 
   return {
     filter: Board.readFilter(params),

@@ -412,6 +412,7 @@ it('checks a new ticket against the contract before it is sent', () => {
   expect(toCreateTicket({ ...form, tags: `${longest}a` })).toEqual({
     problems: { tags: 'A tag can be at most 100 characters.' },
   });
+
   expect(toCreateTicket({ ...form, title: ' ' })).toEqual({
     problems: { title: 'Give the ticket a title.' },
   });
@@ -684,6 +685,7 @@ describe('while forge has yet to answer', () => {
       status: 'waiting',
       gate: { ...TICKETS[3]!.gate!, id: 'g5' },
     };
+
     const patch = held();
     reply = TICKETS[3]!;
     answering((url, method) => {
@@ -715,6 +717,7 @@ describe('while forge has yet to answer', () => {
       url: '',
       merge_error: 'It has conflicts',
     };
+
     reply = { ...TICKETS[3]!, pull_requests: [failed] };
     await user.click(panel.getByRole('button', { name: 'Approve and merge' }));
     await waitFor(() => expect(toastText()).toMatch(/It has conflicts$/));
@@ -791,6 +794,7 @@ describe('while forge has yet to answer', () => {
     answering((_, method) =>
       method === 'PATCH' ? json({ description: 'Not now' }, 409) : undefined,
     );
+
     renderBoard('/?ticket=GM-004');
     const panel = await openTicket();
     await user.click(panel.getByRole('button', { name: 'Approve and merge' }));
@@ -947,6 +951,7 @@ describe('while forge has yet to answer', () => {
       name: 'The older plan',
       created: '2026-12-01T10:15:00.000Z',
     };
+
     answering((url) => {
       if (isList(url)) return listOf(PLANNED);
 

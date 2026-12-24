@@ -82,6 +82,16 @@ function roomFor(commentsEnd: number, plan: HTMLElement, rail: HTMLElement): num
   return commentsEnd + form - text.offsetTop - text.offsetHeight;
 }
 
+/** Puts a comment level with its words but not above `least`, and says where the next one may go. */
+function placeCard(card: HTMLElement, words: Range, box: HTMLElement, least: number): number {
+  const at: number =
+    words.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - CARD_PAD;
+  const top: number = Math.max(least, at);
+  card.style.top = `${top}px`;
+
+  return top + card.offsetHeight + GAP;
+}
+
 /** Keeps each comment beside the plan level with its words, one under the other when they are close. */
 function useLevel(
   plan: RefObject<HTMLElement | null>,
@@ -89,32 +99,26 @@ function useLevel(
   comments: Plan.PlanComment[],
   beside: boolean,
 ): () => void {
+  /** Places every comment, and answers where the last one ends. */
+  const placeAll = (box: HTMLElement, list: HTMLElement): number =>
+    comments.reduce((next, comment) => {
+      const card = list.querySelector<HTMLElement>(`[data-comment="${comment.id}"]`);
+      const words: Range | undefined = Plan.rangeOf(box, comment);
+      if (card && words && beside) return placeCard(card, words, box, next);
+      card?.style.removeProperty('top');
+
+      return next;
+    }, RAIL_TOP);
+
   const level = () => {
     const [box, list] = [plan.current, rail.current];
     if (!box || !list) return;
-    let next: number = RAIL_TOP;
-    for (const comment of comments) {
-      const card = list.querySelector<HTMLElement>(`[data-comment="${comment.id}"]`);
-      const words: Range | undefined = Plan.rangeOf(box, comment);
-      if (!card || !words || !beside) {
-        card?.style.removeProperty('top');
-        continue;
-      }
-      const at: number =
-        words.getBoundingClientRect().top -
-        box.getBoundingClientRect().top +
-        box.scrollTop -
-        CARD_PAD;
-
-      const top: number = Math.max(next, at);
-      card.style.top = `${top}px`;
-      next = top + card.offsetHeight + GAP;
-    }
-
-    const room: number = beside ? roomFor(next, box, list) : 0;
+    const end: number = placeAll(box, list);
+    const room: number = beside ? roomFor(end, box, list) : 0;
     box.style.paddingBottom = room > 0 ? `max(${rem(PLAN_END)}, ${room}px)` : '';
     list.style.transform = beside ? `translateY(${-box.scrollTop}px)` : '';
   };
+
   // NOTE: no dependencies, since a comment grows as it is typed.
   useLayoutEffect(level);
 

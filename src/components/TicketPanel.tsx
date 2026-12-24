@@ -338,10 +338,12 @@ function statusOf(armed: boolean, asking: boolean): GateDecision {
   return status;
 }
 
-const SEND_LABEL: Partial<Record<GateDecision, string>> = {
+/** What the main button says for each decision; an approval names what it is for. */
+const sendLabels = (kind: GateKind): Record<GateDecision, string> => ({
+  approved: APPROVE[kind],
   changes_requested: 'Send',
   rejected: 'Yes, reject',
-};
+});
 
 const isPlanGate = ({ kind }: OpenGate): boolean => kind === 'plan_approval';
 const canAskChanges = ({ kind }: OpenGate): boolean => !!CHOICES[kind].changes_requested;
@@ -404,7 +406,7 @@ function Decision({
           className="tk-btn tk-pri"
           onClick={decide}
         >
-          {SEND_LABEL[status] ?? APPROVE[gate.kind]}
+          {sendLabels(gate.kind)[status]}
         </button>
         {!armed && canAskChanges(gate) && (
           <button
