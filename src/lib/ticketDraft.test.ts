@@ -1,17 +1,17 @@
 import { expect, it } from 'vitest';
+import { toCreateTicket } from '../components/NewTicketDialog';
 import { BLANK_DRAFT, nextStep, withTags } from './ticketDraft';
 
-it('makes tags of what a comma ends, and keeps a wrong one to fix', () => {
-  const typed = withTags(BLANK_DRAFT, '#Release Notes, ui, wh');
-  expect(typed).toMatchObject({ tags: ['release-notes', 'ui'], tag: 'wh', tagProblem: '' });
-  expect(withTags(typed, 'UI', true)).toMatchObject({
-    tags: ['release-notes', 'ui'],
+it('makes the same tags as the other new-ticket form, of any text forge takes', () => {
+  const text = 'Release Notes, a/b, ui, ui';
+  const typed = withTags(BLANK_DRAFT, `${text}, wh`);
+  expect(typed).toMatchObject({ tags: ['Release Notes', 'a/b', 'ui'], tag: 'wh', tagProblem: '' });
+  const form = { title: 'T', description: 'D', dod: 'one', tags: text };
+  expect(toCreateTicket(form)).toMatchObject({ tags: typed.tags });
+  expect(withTags(typed, 'ui', true)).toMatchObject({
+    tags: typed.tags,
     tag: '',
     tagProblem: '“ui” is already added',
-  });
-  expect(withTags(typed, 'a/b,')).toMatchObject({
-    tag: 'a/b',
-    tagProblem: 'Use letters, numbers and dashes',
   });
 });
 

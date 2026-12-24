@@ -31,16 +31,21 @@ export const BLANK_DRAFT: TicketDraft = {
 
 /** The longest tag forge's contract takes. */
 export const TAG_MAX: number = 100;
-const TAG = /^[\p{L}\p{M}\p{N}]+(-[\p{L}\p{M}\p{N}]+)*$/u;
+export const isTagTooLong = (tag: string): boolean => tag.length > TAG_MAX;
 
-function tagProblem(tag: string): string {
-  if (!TAG.test(tag)) return 'Use letters, numbers and dashes';
-  return tag.length > TAG_MAX ? `Keep a tag to ${TAG_MAX} characters` : '';
-}
+/** The tags in what a person typed, each once. Forge takes any text as a tag, and finds it as it is. */
+export const tagsIn = (text: string): string[] => [
+  ...new Set(
+    text
+      .split(/[\n,]/)
+      .map((tag) => tag.trim())
+      .filter(Boolean),
+  ),
+];
 
 /**
- * The draft after `text` was typed in its tag field. What a comma ends becomes a tag, lowercase with
- * dashes for spaces, and with `all` the rest does too; a wrong one stays in the field to be fixed.
+ * The draft after `text` was typed in its tag field. What a comma ends becomes a tag, and with `all`
+ * the rest does too; one that is too long stays in the field to be fixed.
  */
 export function withTags(draft: TicketDraft, text: string, all: boolean = false): TicketDraft {
   const parts: string[] = text.split(',');
@@ -48,14 +53,13 @@ export function withTags(draft: TicketDraft, text: string, all: boolean = false)
   const tags: string[] = [...draft.tags];
   const wrong: string[] = [];
   let problem: string = '';
-  for (const part of parts.map((p) => p.trim()).filter(Boolean)) {
-    const tag: string = part.replace(/^#+/, '').toLowerCase().replace(/\s+/g, '-');
-    const isWrong: string = tagProblem(tag);
-    if (isWrong) wrong.push(part);
+  for (const tag of tagsIn(parts.join(','))) {
+    if (isTagTooLong(tag)) wrong.push(tag);
     else if (tags.includes(tag)) problem ||= `“${tag}” is already added`;
     else tags.push(tag);
-    problem = isWrong || problem;
   }
+
+  if (wrong.length) problem = `Keep a tag to ${TAG_MAX} characters`;
 
   return { ...draft, tags, tag: [...wrong, rest].filter(Boolean).join(', '), tagProblem: problem };
 }

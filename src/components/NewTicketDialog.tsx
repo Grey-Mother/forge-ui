@@ -6,7 +6,7 @@ import type { Organization } from '../api/types';
 import { PRIORITIES, RISK_LEVELS, TICKET_TYPES } from '../api/types';
 import { nudge } from '../lib/nudge';
 import { getPref, setPref } from '../lib/prefs';
-import { TAG_MAX } from '../lib/ticketDraft';
+import { TAG_MAX, isTagTooLong, tagsIn } from '../lib/ticketDraft';
 import { toast } from '../lib/toast';
 import { Field, invalidIf, isInvalid, useProblems, type Invalid, type Problems } from './Field';
 import { Dialog } from './Dialog';
@@ -20,13 +20,6 @@ const isRiskLevel = (value?: string): value is RiskLevel => RISK_LEVELS.some((r)
 export const TITLE_MAX: number = 300;
 /** In forge's own pipeline this level has no gates: it merges with nobody's approval. */
 export const isUngated = (level: RiskLevel): boolean => level === 'R0';
-const isTagTooLong = (tag: string): boolean => tag.length > TAG_MAX;
-
-const lines = (s: string) =>
-  s
-    .split(/[\n,]/)
-    .map((l) => l.trim())
-    .filter(Boolean);
 
 /** Done criteria, one per line, without the bullets a person may type. */
 const criteria = (s: string): string[] =>
@@ -50,7 +43,7 @@ function textOf(form: FormText): TicketText {
     title: form.title?.trim() ?? '',
     description: form.description?.trim() ?? '',
     dod: criteria(form.dod ?? ''),
-    tags: lines(form.tags ?? ''),
+    tags: tagsIn(form.tags ?? ''),
   };
 
   return text;
