@@ -15,6 +15,8 @@ interface Stage {
   y: number;
   /** The card's width. */
   w: number;
+  /** How much bigger the card is than the drawing. */
+  zoom: number;
 }
 
 /** The width the agent is drawn at here; on the card it is as much bigger as the whole UI. */
@@ -314,7 +316,7 @@ function stageOf(agent: HTMLElement): Stage | undefined {
   const x: number = (home.left - from.left) / zoom + AGENT_PX / 2;
   const y: number = (home.top - from.top) / zoom + AGENT_PX / 2;
 
-  return { sky, live, word, x, y, w: from.width / zoom };
+  return { sky, live, word, x, y, w: from.width / zoom, zoom };
 }
 
 /**
@@ -354,7 +356,7 @@ export function swarm(agent: HTMLElement): boolean {
   const stage: Stage | undefined = stageOf(agent);
   if (!stage || typeof agent.animate !== 'function' || isStill()) return false;
   if (stage.sky.firstChild) return true;
-  stage.sky.style.zoom = String(agent.offsetWidth / AGENT_PX || 1);
+  stage.sky.style.zoom = String(stage.zoom);
   const smoke: Draw[] = smokeOf(stage);
   const crew: Draw[] = CREW.map((runner, i) => runnerOf(stage, runner, i));
   play(stage, [...crew, ...smoke]);
