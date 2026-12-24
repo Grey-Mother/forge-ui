@@ -809,9 +809,32 @@ describe('the ••• menu', () => {
     );
     const pipeline = within(await screen.findByRole('region', { name: 'Pipeline' }));
     expect(pipeline.getByText('Waiting for checks')).toBeInTheDocument();
-    // The pipeline's headline, and the status under the title.
-    expect(screen.getAllByText('Waiting for checks')).toHaveLength(2);
+    // The pipeline's headline, the status under the title, and the one in the summary.
+    expect(screen.getAllByText('Waiting for checks')).toHaveLength(3);
     expect(await pipeline.findByRole('link', { name: 'example/api#99' })).toBeInTheDocument();
+  });
+
+  it('waits for checks, not merging, after a build that reported no pull request', async () => {
+    renderTicket({
+      status: 'in_progress',
+      runs: [{ id: 'run-build-1', station: 'build', status: 'succeeded', attempt: 1 }],
+      pull_requests: [],
+    });
+    const pipeline = within(await screen.findByRole('region', { name: 'Pipeline' }));
+    expect(pipeline.getByText('Waiting for checks')).toBeInTheDocument();
+  });
+
+  it('says at the review gate that no review ran, when forge opened it for the checks', async () => {
+    renderTicket({
+      station: 'review',
+      status: 'waiting',
+      runs: [{ id: 'run-build-1', station: 'build', status: 'succeeded', attempt: 1 }],
+      gate: { id: 'g1', kind: 'code_review', created: '2026-12-08T10:15:00.000Z' },
+      gates: [
+        { id: 'g1', kind: 'code_review', status: 'open', created: '2026-12-08T10:15:00.000Z' },
+      ],
+    });
+    expect(await screen.findByText(/^No review ran:/)).toBeInTheDocument();
   });
 
   it('says at the gate why the merge failed, and what to do', async () => {

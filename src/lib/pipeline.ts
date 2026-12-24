@@ -50,6 +50,9 @@ export function stationSteps(
     else if (station === 'intake' && t.status === 'ready') state = 'succeeded';
     // NOTE: no agent works while forge waits for the checks: the build is done.
     else if (!run && isWaitingForChecks(t)) state = 'succeeded';
+    // NOTE: a review's run is asked for as the ticket gets there; without one, forge is merging.
+    else if (t.runs && !run && station === 'review' && t.status === 'in_progress')
+      state = 'succeeded';
     else if (!run || t.status !== 'in_progress') state = FROM_STATUS[t.status];
     else state = run.status;
     return { station, state, attempt };

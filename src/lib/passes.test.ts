@@ -167,6 +167,70 @@ describe('passNodes', () => {
     expect(loopReason(review, next)).toBe('Back to Build');
   });
 
+  // Forge opens the review gate itself when the checks still fail after its fix runs.
+  describe('a review gate with no review run', () => {
+    const minute = (m: number): string => new Date(Date.UTC(2026, 11, 20, 10, m)).toISOString();
+    const createdOf = (id: string): string => minute(Number(id.slice(1)) * 10);
+    const gateAt = (m: number, status: Gate['status']): Gate => ({
+      id: `g${m}`,
+      kind: 'code_review',
+      status,
+      created: minute(m),
+    });
+    const built = runs(['plan', 'succeeded'], ['build', 'succeeded'], ['build', 'succeeded']);
+    const tail = (nodes: ReturnType<typeof walk>, n: number) =>
+      nodes
+        .slice(-n)
+        .map((x) => `${x.pass + 1} ${x.label}: ${x.state} [${x.gates.map((g) => g.id).join()}]`);
+
+    it('shows a person sending the build back as changes requested, not as failed checks', () => {
+      const nodes = passNodes(
+        {
+          station: 'build',
+          status: 'in_progress',
+          runs: [...built, { id: 'r3', station: 'build', status: 'running', attempt: 3 }],
+          gates: [gateAt(25, 'changes_requested')],
+        },
+        createdOf,
+      );
+      expect(tail(nodes, 6)).toEqual([
+        '1 Build #1: succeeded []',
+        '2 Build #2: succeeded []',
+        '2 Review: changes [g25]',
+        '3 Build #3: running []',
+        '3 Review: pending []',
+        '3 Deploy: pending []',
+      ]);
+      expect(loopReason(nodes[2]!, nodes[3]!)).toBe('Checks did not pass, back to Build');
+      expect(loopReason(nodes[4]!, nodes[5]!)).toBe('Changes requested, back to Build');
+    });
+
+    it.each([
+      ['open', 'review', 'waiting', 'waiting'],
+      ['approved', 'review', 'in_progress', 'succeeded'],
+      ['approved', 'deploy', 'done', 'succeeded'],
+      ['rejected', 'review', 'cancelled', 'rejected'],
+    ] as const)(
+      'puts the %s gate on the review, ticket at %s %s',
+      (gate, station, status, state) => {
+        const nodes = passNodes(
+          { station, status, runs: built, gates: [gateAt(25, gate)] },
+          createdOf,
+        );
+        const review = nodes.findIndex((n) => n.station === 'review');
+        expect(tail(nodes.slice(0, review + 1), 2)).toEqual([
+          '2 Build #2: succeeded []',
+          `2 Review: ${state} [g25]`,
+        ]);
+      },
+    );
+  });
+
+  it('keeps a plan sent back by a person as changes requested', () => {
+    const nodes = walk('plan', 'in_progress', runs(['plan', 'succeeded'], ['plan', 'running']));
+    expect(loopReason(nodes[1]!, nodes[2]!)).toBe('Changes requested, back to Plan');
+  });
+
   it('shows what a person rejected at its gate as rejected', () => {
     const gates: Gate[] = [{ id: 'g', kind: 'plan_approval', status: 'rejected', created: '' }];
     const ran = runs(['plan', 'succeeded']);

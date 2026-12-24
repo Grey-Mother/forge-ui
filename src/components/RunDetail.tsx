@@ -312,6 +312,13 @@ function NoRun({ node, ticket }: { node: PassNode; ticket: Ticket }) {
   const pulls = ticket.pull_requests ?? [];
   if (node.state === 'skipped')
     return <p className="text-muted text-body">This station was skipped, so it has no run.</p>;
+  if (node.station === 'review' && node.gates.length)
+    return (
+      <p className="text-muted text-body">
+        No review ran: the checks did not pass or did not finish, or a pull request was closed. A
+        person decides instead.
+      </p>
+    );
   if (node.station !== 'intake' && node.station !== 'deploy')
     return (
       <p className="text-muted text-body">

@@ -328,7 +328,9 @@ function headline(ticket: Ticket, nodes: PassNode[]): string {
       if (!ticket.gate) return `${STATION_LABEL[at.station]} needs a person`;
       return `Waiting for ${GATE_LABEL[ticket.gate.kind].toLowerCase()}, opened ${ago(ticket.gate.created)}`;
     case 'in_progress':
-      if (isWaitingForChecks(ticket)) return WAITING_FOR_CHECKS;
+      // NOTE: also a build with no pull request to check: forge moves on after a short wait.
+      if (isWaitingForChecks(ticket) || (ticket.station === 'build' && at.state === 'succeeded'))
+        return WAITING_FOR_CHECKS;
       if (at.state === 'requested') return `${at.label}: waiting for an agent`;
       return at.state === 'running' ? `${at.label}: agent at work` : 'Forge is merging';
     default:
