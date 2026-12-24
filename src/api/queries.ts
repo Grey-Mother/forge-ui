@@ -11,7 +11,7 @@ import {
   useQueries,
   useQuery,
 } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { moveOutcome, plainReason } from '../lib/board';
 import type { ColumnId, TicketAction } from '../lib/board';
 import { NO_REASON, isTaken, namesByEmail, type InviteOutcome } from '../lib/people';
@@ -196,9 +196,15 @@ export function useTicketQuietly(id?: string): TicketRead {
     ...refetching,
   });
 
+  const [last, setLast] = useState<{ id?: string; error: Error }>();
+  // NOTE: a query that never had data drops its error each time it asks again, so it is kept here.
+  if (!data && error && error !== last?.error) setLast({ id, error });
+  if (data && last) setLast(undefined);
+  const lastError: Error | undefined = last?.id === id ? last?.error : undefined;
+
   return {
     ticket: data,
-    error: error ?? undefined,
+    error: error ?? lastError,
     trying: isFetching,
     retry: () => void refetch(),
   };

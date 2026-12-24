@@ -739,6 +739,28 @@ describe('while forge has yet to answer', () => {
     expect(description.closest('[inert]')).toBeNull();
   });
 
+  it('keeps saying why a ticket cannot be read while it asks again', async () => {
+    const user = userEvent.setup();
+    const again = held();
+    let isAsked = false;
+    answering((url) => {
+      if (!isTicket(url, 'GM-001')) return undefined;
+
+      return isAsked ? again.response : json({ description: 'Forge is down' }, 500);
+    });
+
+    renderBoard('/?ticket=GM-001');
+    const panel = await openTicket();
+    const problem = await panel.findByText('Forge is down', {}, LONG_ENOUGH_TO_RETRY);
+    isAsked = true;
+    await user.click(panel.getByRole('button', { name: 'Try again' }));
+    expect(panel.getByRole('button', { name: 'Trying…' })).toBeDisabled();
+    // NOTE: the same element with the button outside it, so a screen reader says it once.
+    expect(panel.getByRole('alert')).toBe(problem);
+    await again.answer(json({ ...TICKETS[0]!, runs: [] }));
+    await waitFor(() => expect(panel.queryByRole('alert')).toBeNull());
+  });
+
   it('says in the plan that its ticket cannot be read again, with a retry', async () => {
     const user = userEvent.setup();
     let isDown = false;
