@@ -759,6 +759,24 @@ describe('while forge has yet to answer', () => {
     await waitFor(() => expect(reader.queryByRole('alert')).toBeNull());
   });
 
+  it('reads a plan again when it was edited in place', async () => {
+    let plan = { ...PLAN, content: PLAN_TEXT };
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+      if (url.includes('/v1/artifacts/')) return json(plan);
+
+      return isTicket(url, 'GM-002') ? json({ ...READ_PLANNED, artifacts: [plan] }) : undefined;
+    });
+
+    const client = renderBoard('/?ticket=GM-002&plan=1');
+    const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+    expect(await reader.findByText('One per wait.')).toBeInTheDocument();
+    plan = { ...plan, content: '# Tests\n\nTwo per wait.', modified: '2026-12-09T10:15:00.000Z' };
+    await act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
+    expect(await reader.findByText('Two per wait.')).toBeInTheDocument();
+    expect(reader.queryByText('One per wait.')).toBeNull();
+  });
+
   it('says a ticket cannot be read, with a retry, and offers no decision on its plan', async () => {
     const user = userEvent.setup();
     let isDown = true;

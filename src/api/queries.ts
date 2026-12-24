@@ -691,9 +691,16 @@ export function useUpdateUser() {
   });
 }
 
-/** One artifact with its content. Forge never changes one behind the UI's back but by an edit. */
-export const useArtifact = (id: string) =>
-  useQuery({ queryKey: ['artifact', id], queryFn: () => api.getArtifact(id), staleTime: 60_000 });
+/**
+ * One artifact with its content. Forge changes one only by an edit: with `modified`, as its ticket
+ * was last read, an edited one is read again at once.
+ */
+export const useArtifact = (id: string, modified?: string) =>
+  useQuery({
+    queryKey: ['artifact', id, modified],
+    queryFn: () => api.getArtifact(id),
+    staleTime: 60_000,
+  });
 
 export function useCreateArtifact() {
   const qc = useQueryClient();

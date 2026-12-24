@@ -555,10 +555,10 @@ function Reading({
 }
 
 function Content({
-  artifact,
+  artifact: { id, modified },
   ...reading
 }: { artifact: ArtifactSummary } & Omit<Parameters<typeof Reading>[0], 'content'>) {
-  const { data, error } = useArtifact(artifact.id);
+  const { data, error } = useArtifact(id, modified);
   const isText: boolean = !!data && !isLink(data.content);
   // NOTE: over its text Escape first lets go of what is picked or open there, so Reading takes it.
   useEscape((e) => {
@@ -572,7 +572,7 @@ function Content({
 
   return (
     <div className="mx-auto w-full max-w-[680px] py-7">
-      {data ? <ArtifactContent id={artifact.id} /> : <ContentSkeleton />}
+      {data ? <ArtifactContent id={id} modified={modified} /> : <ContentSkeleton />}
     </div>
   );
 }
