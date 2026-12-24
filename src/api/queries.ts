@@ -17,6 +17,7 @@ import { leaveEverywhere } from '../lib/signIn';
 import { toast } from '../lib/toast';
 import * as api from './index';
 import type {
+  AiProvider,
   CreateToken,
   DecideGate,
   InviteUser,
@@ -39,6 +40,7 @@ const LIST_KEY = ['tickets'] as const;
 const ME_KEY = ['me'] as const;
 const USERS_KEY = ['users'] as const;
 const TOKENS_KEY = ['tokens'] as const;
+const AI_CREDENTIALS_KEY = ['ai-credentials'] as const;
 /** How old what we know of the signed-in person may get before a page asks again. */
 const ME_STALE_MS: number = 60_000;
 const MAX_RETRIES: number = 1;
@@ -489,14 +491,13 @@ export function useUpdateMe() {
   });
 }
 
-/** The signed-in person's tokens. A 409, forge without sign-in, is an answer: asking again changes nothing. */
+/** A 409, such as from forge without sign-in, is an answer: asking again changes nothing. */
+const retryUnlessOff = (failures: number, error: Error): boolean =>
+  failures < MAX_RETRIES && !api.isConflict(error) && !isSessionError(error);
+
+/** The signed-in person's tokens. */
 export const useTokens = () =>
-  useQuery({
-    queryKey: TOKENS_KEY,
-    queryFn: api.listTokens,
-    retry: (failures, error) =>
-      failures < MAX_RETRIES && !api.isConflict(error) && !isSessionError(error),
-  });
+  useQuery({ queryKey: TOKENS_KEY, queryFn: api.listTokens, retry: retryUnlessOff });
 
 export function useCreateToken() {
   const qc = useQueryClient();
@@ -521,6 +522,49 @@ export function useRevokeToken() {
       }
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: TOKENS_KEY }),
+  });
+}
+
+export const useMyAiCredentials = () =>
+  useQuery({
+    queryKey: AI_CREDENTIALS_KEY,
+    queryFn: api.listMyAiCredentials,
+    retry: retryUnlessOff,
+  });
+
+// NOTE: the list of people says who has a plan.
+function refreshPlans(qc: QueryClient): void {
+  void qc.invalidateQueries({ queryKey: AI_CREDENTIALS_KEY });
+  void qc.invalidateQueries({ queryKey: USERS_KEY });
+}
+
+export function useSaveMyAiCredential() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ provider, token }: { provider: AiProvider; token: string }) =>
+      api.saveMyAiCredential(provider, { token }),
+    // NOTE: the variables have the token, so they go as soon as nothing on the page needs them.
+    gcTime: 0,
+    // NOTE: not returned: the new list unmounts the form, which first has to say that it is saved.
+    onSettled: () => refreshPlans(qc),
+  });
+}
+
+/** Removes the token of someone's AI plan, or without a `userId` the signed-in person's own. */
+export function useRemoveAiCredential() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ provider, userId }: { provider: AiProvider; userId?: string }) => {
+      try {
+        await (userId
+          ? api.deleteAiCredential(userId, provider)
+          : api.deleteMyAiCredential(provider));
+      } catch (error) {
+        // NOTE: already removed, in another tab perhaps, which is what was asked for.
+        if (!api.isNotFound(error)) throw error;
+      }
+    },
+    onSettled: () => refreshPlans(qc),
   });
 }
 

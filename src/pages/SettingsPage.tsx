@@ -3,6 +3,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { API_BASE, isInvalidRequest } from '../api';
 import { useHealth, useMe, useUpdateMe } from '../api/queries';
 import type { Me } from '../api/types';
+import { AiPlans } from '../components/AiPlans';
 import { RoleMark } from '../components/Engraving';
 import { Field, useProblems } from '../components/Field';
 import { Figure } from '../components/Figure';
@@ -175,7 +176,7 @@ export function Component() {
       <PageHeader
         title="Your"
         accent="settings."
-        lede="Your name, how it looks, your AI clients, and how forge is."
+        lede="Your name, how it looks, your AI plans and clients, and how forge is."
       />
       <div className="mt-2 max-w-[920px] px-6 pb-10">
         {me && (
@@ -186,6 +187,11 @@ export function Component() {
         <Section title="Appearance" note="Only in this browser.">
           <ThemePicker />
         </Section>
+        {me && (
+          <Section title="AI plans" note="Runs of the tickets you create use your own Claude plan.">
+            <AiPlans />
+          </Section>
+        )}
         {me && (
           <Section
             title="MCP"

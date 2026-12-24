@@ -1,5 +1,7 @@
-import type { Gate, GateKind, Station, RunSummary, Ticket } from '../api/types';
+import type { GateKind, Station, Ticket, Payer, Gate } from '../api/types';
+import type { FallbackReason, RunSummary, RunUsage } from '../api/types';
 import { STATIONS } from '../api/types';
+import { tokens, money } from './format';
 import { STATION_LABEL, STEP_LABEL, stationSteps, type StepState } from './pipeline';
 
 /** A station's state in a pass. `changes` and `rejected`: what a person decided on what it made. */
@@ -31,6 +33,17 @@ export const PASS_LABEL: Record<PassState, string> = {
   changes: 'changes requested',
   rejected: 'rejected',
 };
+
+type TokenField = Exclude<keyof RunUsage, 'model' | 'cost'>;
+
+/** The kinds of tokens a run uses. None is counted in another. */
+export const TOKEN_FIELDS: [TokenField, string][] = [
+  ['input_tokens', 'input'],
+  ['output_tokens', 'output'],
+  ['reasoning_tokens', 'reasoning'],
+  ['cache_read_tokens', 'cache read'],
+  ['cache_write_tokens', 'cache write'],
+];
 
 /** An agent has it, or is about to. */
 export const isAgentOn = (state: PassState): boolean =>
@@ -150,6 +163,14 @@ export function loopReason(from: PassNode, to: PassNode, error?: string): string
 
 export const passCount = (nodes: PassNode[]): number => nodes.at(-1)!.pass + 1;
 
+/** All the tokens of a run, cached ones included; undefined when forge has no count of any kind. */
+function tokenCount(usage: RunUsage = {}): number | undefined {
+  const counts: number[] = TOKEN_FIELDS.flatMap(([field]) => usage[field] ?? []);
+  const total: number | undefined = counts.length ? counts.reduce((a, b) => a + b, 0) : undefined;
+
+  return total;
+}
+
 /** What a station's runs cost together; undefined while none has a cost. */
 export function stationCost(runs: RunSummary[]): number | undefined {
   const costs = runs.flatMap((r) => r.cost_usd ?? []);
@@ -168,6 +189,60 @@ export function ticketCost({
   return unknown ? undefined : cost_usd;
 }
 
-/** How many runs ended without a cost, so no total has them. */
+const PAYER_LABEL: Record<Payer, string> = { plan: 'Claude plan', gateway: 'LiteLLM' };
+const NOBODY_PAID: string = 'The plan could not pay';
+const REASON_LABEL: Record<FallbackReason, string> = {
+  no_token: 'the ticket’s creator has no Claude token',
+  refused: 'Claude refused the creator’s token',
+  limit: 'the creator’s plan reached its limit',
+};
+
+export const isOnPlan = ({ paid_by }: RunSummary): boolean => paid_by === 'plan';
+
+/** The run was on the plan and failed for it; the run after it is on LiteLLM. */
+const couldNotPay = (run: RunSummary): boolean => isOnPlan(run) && !!run.fallback_reason;
+
+/** Who paid for a run, and why its creator's plan did not. */
+export interface Payment {
+  payer: string;
+  reason?: string;
+}
+
+/** Undefined for a run from before forge took AI plans. */
+export function paymentOf(run: RunSummary): Payment | undefined {
+  const { paid_by, fallback_reason }: RunSummary = run;
+  const payer: string | undefined = couldNotPay(run)
+    ? NOBODY_PAID
+    : paid_by && PAYER_LABEL[paid_by];
+
+  if (!payer) return undefined;
+  const payment: Payment = {
+    payer,
+    ...(fallback_reason && { reason: REASON_LABEL[fallback_reason] }),
+  };
+
+  return payment;
+}
+
+/** What a run used up: the tokens of a run on a plan, which costs nothing here, or else its cost. */
+export function spentOn(run: RunSummary, usage?: RunUsage): string | undefined {
+  if (couldNotPay(run)) return undefined;
+  const used: number | undefined = isOnPlan(run) ? tokenCount(usage) : run.cost_usd;
+  if (used === undefined) return undefined;
+  const spent: string = isOnPlan(run) ? tokens(used) : money(used);
+
+  return spent;
+}
+
+/** What runs cost together, or that the plan paid for all of them. */
+export function costLabel(cost: number | undefined, runs: RunSummary[]): string {
+  const isPaidByPlan = (run: RunSummary): boolean => isOnPlan(run) && !couldNotPay(run);
+  const isAllOnPlan: boolean = !cost && runs.length > 0 && runs.every(isPaidByPlan);
+  const label: string = isAllOnPlan ? PAYER_LABEL.plan : money(cost);
+
+  return label;
+}
+
+/** How many runs ended without a cost they should have, so no total has them. */
 export const uncosted = (runs: RunSummary[]): number =>
-  runs.filter((r) => !isAgentOn(r.status) && r.cost_usd === undefined).length;
+  runs.filter((r) => !isAgentOn(r.status) && r.cost_usd === undefined && !isOnPlan(r)).length;
