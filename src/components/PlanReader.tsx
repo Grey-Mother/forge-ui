@@ -14,6 +14,7 @@ import { isAtSameGate } from '../lib/board';
 import { cx } from '../lib/format';
 import { isStill, useMedia } from '../lib/media';
 import * as Plan from '../lib/planComments';
+import { rem } from '../lib/scale';
 import { useEscape } from '../lib/shortcut';
 import { ArtifactContent, ContentSkeleton } from './ArtifactLink';
 import { Markdown } from './Markdown';
@@ -64,6 +65,8 @@ function useMarks(
 /** The least room above a comment in the rail: its title, then the comment before it. */
 const RAIL_TOP: number = 56;
 const GAP: number = 6;
+/** The room under a plan's text, as its `pb-20`. */
+const PLAN_END: number = 80;
 
 /** Keeps each comment beside the plan level with its words, one under the other when they are close. */
 function useLevel(
@@ -88,6 +91,13 @@ function useLevel(
       const top: number = Math.max(next, at);
       card.style.top = `${top}px`;
       next = top + card.offsetHeight + GAP;
+    }
+    const [text, view] = [box.firstElementChild, list.parentElement];
+    if (text instanceof HTMLElement && view) {
+      // NOTE: the rail is shorter than the plan by the form under it, and may reach further down.
+      const end: number = next - view.clientHeight + box.clientHeight;
+      const room: number = end - text.offsetTop - text.offsetHeight;
+      box.style.paddingBottom = beside && room > 0 ? `max(${rem(PLAN_END)}, ${room}px)` : '';
     }
     list.style.transform = beside ? `translateY(${-box.scrollTop}px)` : '';
   };
@@ -300,6 +310,15 @@ function scrollToLine(box: HTMLElement | null, line: number): void {
   box.scrollTo({ top, behavior: isStill() ? 'auto' : 'smooth' });
 }
 
+/** Scrolls the plan until the open comment is above the form under the rail. */
+function showComment(plan: HTMLElement | null, rail: HTMLElement | null, id?: number): void {
+  const card = rail?.querySelector(`[data-comment="${id}"]`);
+  const view: HTMLElement | null | undefined = rail?.parentElement;
+  if (!plan || !card || !view) return;
+  const hidden: number = card.getBoundingClientRect().bottom - view.getBoundingClientRect().bottom;
+  if (hidden > 0) plan.scrollBy({ top: hidden + GAP, behavior: isStill() ? 'auto' : 'smooth' });
+}
+
 const newId = (comments: Plan.PlanComment[]): number =>
   Math.max(0, ...comments.map(({ id }) => id)) + 1;
 
@@ -333,6 +352,9 @@ function Reading({
     : [];
   useMarks(plan, comments, open);
   const level = useLevel(plan, rail, comments, isBeside);
+  useEffect(() => {
+    if (isBeside) showComment(plan.current, rail.current, open);
+  }, [isBeside, open]);
 
   const add = (words: Plan.PickedWords) => {
     const id: number = newId(draft.comments);
@@ -428,7 +450,7 @@ function Reading({
           aria-label="Comments on the plan"
           className="border-line flex w-[330px] min-h-0 flex-none flex-col border-l max-[899px]:max-h-[46%] max-[899px]:w-full max-[899px]:border-t max-[899px]:border-l-0"
         >
-          <div className="min-h-0 flex-auto overflow-x-hidden max-[899px]:overflow-y-auto min-[900px]:overflow-hidden">
+          <div className="min-h-0 flex-auto overflow-x-hidden max-[899px]:overflow-y-auto min-[900px]:overflow-clip">
             <div ref={rail} className="relative flex flex-col gap-1.5 px-5 pt-6 pb-4">
               <h3 className="flex items-baseline gap-2 text-[15px] font-semibold">
                 Comments
