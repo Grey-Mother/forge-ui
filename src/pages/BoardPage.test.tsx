@@ -589,6 +589,59 @@ describe('while forge has yet to answer', () => {
     expect(panel.queryByText('Forge is down')).toBeNull();
   });
 
+  it.each([
+    { what: 'is on its way', shown: 'Plan', content: () => new Promise<Response>(() => {}) },
+    { what: 'could not be read', shown: 'Gone', content: () => json({ description: 'Gone' }, 404) },
+    {
+      what: 'is a link',
+      shown: 'Plan',
+      content: () => json({ ...PLAN, content: 'https://example.com/plan' }),
+    },
+  ])(
+    'closes the plan on Escape when it $what, and gives the focus back',
+    async ({ shown, content }) => {
+      const user = userEvent.setup();
+      answering((url) => {
+        if (isList(url)) return listOf(PLANNED);
+        if (url.includes('/v1/artifacts/')) return content();
+
+        return isTicket(url, 'GM-002') ? json(READ_PLANNED) : undefined;
+      });
+      renderBoard('/?ticket=GM-002');
+      const opener = await (await openTicket()).findByRole('button', { name: 'The plan' });
+      await user.click(opener);
+      const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+      expect(await reader.findByText(shown, {}, LONG_ENOUGH_TO_RETRY)).toBeInTheDocument();
+      await user.keyboard('{Escape}');
+      expect(address()).toBe('?ticket=GM-002');
+      await waitFor(() => expect(opener).toHaveFocus());
+    },
+  );
+
+  it('keeps the board still under an open plan, and the plan open under a dialog', async () => {
+    const user = userEvent.setup();
+    answering((url) => {
+      if (isList(url)) return listOf(PLANNED);
+
+      return isTicket(url, 'GM-002') ? json(READ_PLANNED) : undefined;
+    });
+    renderBoard('/?ticket=GM-002&plan=1');
+    const reader = await screen.findByRole('region', { name: 'Plan for GM-002' });
+    expect(screen.getByRole('searchbox', { hidden: true }).closest('[inert]')).not.toBeNull();
+    expect(reader.closest('[inert]')).toBeNull();
+    await user.keyboard('f');
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
+    await user.keyboard('/');
+    expect(screen.getByRole('searchbox', { hidden: true })).not.toHaveFocus();
+    const dialog = document.body.appendChild(document.createElement('dialog'));
+    dialog.showModal();
+    await user.keyboard('{Escape}');
+    expect(address()).toBe('?ticket=GM-002&plan=1');
+    dialog.remove();
+    await user.keyboard('{Escape}');
+    expect(address()).toBe('?ticket=GM-002');
+  });
+
   it('offers no decision on a plan that was read before its gate opened', async () => {
     const rewritten: TicketSummary = { ...PLANNED, gate: { ...GATE, id: 'g3' } };
     let read: Ticket = READ_PLANNED;

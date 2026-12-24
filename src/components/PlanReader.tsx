@@ -1,7 +1,6 @@
 import {
   memo,
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -15,6 +14,7 @@ import { isAtSameGate } from '../lib/board';
 import { cx } from '../lib/format';
 import { isStill, useMedia } from '../lib/media';
 import * as Plan from '../lib/planComments';
+import { useEscape } from '../lib/shortcut';
 import { ArtifactContent, ContentSkeleton } from './ArtifactLink';
 import { Markdown } from './Markdown';
 import { ReadProblem, useDecision } from './TicketPanel';
@@ -350,18 +350,12 @@ function Reading({
   const write = (id: number, text: string) =>
     onDraft((d) => ({ ...d, comments: d.comments.map((c) => (c.id === id ? { ...c, text } : c)) }));
 
-  const onEscape = useEffectEvent((e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || e.defaultPrevented) return;
+  useEscape((e) => {
     e.preventDefault();
     if (spot) drop();
     else if (open !== undefined) setOpen(undefined);
     else onClose();
   });
-  useEffect(() => {
-    const listener = (e: KeyboardEvent) => onEscape(e);
-    document.addEventListener('keydown', listener);
-    return () => document.removeEventListener('keydown', listener);
-  }, []);
 
   /** A press on words that have a comment opens it. */
   const onPress = (x: number, y: number) => {
@@ -488,12 +482,31 @@ function Content({
   ...reading
 }: { artifact: ArtifactSummary } & Omit<Parameters<typeof Reading>[0], 'content'>) {
   const { data, error } = useArtifact(artifact.id);
+  const isText: boolean = !!data && !isLink(data.content);
+  // NOTE: over its text Escape first lets go of what is picked or open there, so Reading takes it.
+  useEscape((e) => {
+    if (isText) return;
+    e.preventDefault();
+    reading.onClose();
+  });
   if (error && !data) return <p className="text-bad p-7">{error.message}</p>;
-  if (data && !isLink(data.content)) return <Reading content={data.content} {...reading} />;
+  if (data && isText) return <Reading content={data.content} {...reading} />;
+
   return (
     <div className="mx-auto w-full max-w-[680px] py-7">
       {data ? <ArtifactContent id={artifact.id} /> : <ContentSkeleton />}
     </div>
+  );
+}
+
+/** Gives the focus back on closing to what had it: the board under the reader takes none meanwhile. */
+function useFocusBack(): void {
+  const [opener] = useState(() => document.activeElement);
+  useEffect(
+    () => () => {
+      if (opener instanceof HTMLElement) opener.focus({ preventScroll: true });
+    },
+    [opener],
   );
 }
 
@@ -522,6 +535,7 @@ export function PlanReader({
   onClose: () => void;
 }) {
   const canDecide: boolean = useCan('gates:decide');
+  useFocusBack();
   const waits: boolean = ticket.gate?.kind === 'plan_approval';
   // NOTE: a gate newer than the read is for a plan that is not the one on screen.
   const isCurrent: boolean = isAtSameGate(ticket, read.ticket);

@@ -30,6 +30,11 @@ interface Filtering {
   onFilter: EditFilter;
 }
 
+interface Covered {
+  /** Whether a plan is open over the board, so its keys must do nothing. */
+  covered: boolean;
+}
+
 /** The board's header: how the tickets are spread, and what to show of them. */
 export function BoardToolbar({
   tickets,
@@ -39,14 +44,16 @@ export function BoardToolbar({
   onPipeline,
   onNew,
   counts,
-}: Filtering & {
-  tickets: TicketSummary[];
-  pipeline: boolean;
-  onPipeline: (on: boolean) => void;
-  /** Left out for someone who can only read. */
-  onNew?: () => void;
-  counts: Record<Board.ColumnId, number>;
-}) {
+  covered,
+}: Filtering &
+  Covered & {
+    tickets: TicketSummary[];
+    pipeline: boolean;
+    onPipeline: (on: boolean) => void;
+    /** Left out for someone who can only read. */
+    onNew?: () => void;
+    counts: Record<Board.ColumnId, number>;
+  }) {
   return (
     <header className="flex flex-none flex-wrap items-end justify-between gap-x-5 gap-y-3.5">
       <div className="flex max-w-[560px] min-w-0 flex-auto flex-col gap-[9px]">
@@ -57,7 +64,7 @@ export function BoardToolbar({
         <Spread counts={counts} />
       </div>
       <div className="flex max-w-full min-w-0 items-center gap-2 max-[1179px]:flex-wrap max-[699px]:flex-[1_1_100%]">
-        <Search filter={filter} onFilter={onFilter} />
+        <Search filter={filter} onFilter={onFilter} covered={covered} />
         {onNew && (
           <button
             type="button"
@@ -78,7 +85,7 @@ export function BoardToolbar({
         )}
         <ScopeSwitch tickets={tickets} filter={filter} onFilter={onFilter} />
         <div className="relative inline-flex gap-0.5">
-          <FilterMenu tickets={tickets} filter={filter} onFilter={onFilter} />
+          <FilterMenu tickets={tickets} filter={filter} onFilter={onFilter} covered={covered} />
           <button
             type="button"
             title={`Show the ${pipeline ? 'board' : 'pipeline'} (V)`}
@@ -149,9 +156,9 @@ function ScopeSwitch({ tickets, filter, onFilter }: Filtering & { tickets: Ticke
 }
 
 /** The board's search. "/" jumps to it; Escape clears it, and leaves it once it is empty. */
-function Search({ filter, onFilter }: Filtering) {
+function Search({ filter, onFilter, covered }: Filtering & Covered) {
   const input = useRef<HTMLInputElement>(null);
-  useShortcut('/', () => input.current?.focus());
+  useShortcut('/', () => !covered && input.current?.focus());
 
   // NOTE: while you type the input leads, since the URL lags a key behind; otherwise it follows.
   useEffect(() => {
@@ -258,12 +265,17 @@ async function copyView(): Promise<void> {
 }
 
 /** Creator, tag, priority, risk and closed tickets, in a popover that F opens too. */
-function FilterMenu({ tickets, filter, onFilter }: Filtering & { tickets: TicketSummary[] }) {
+function FilterMenu({
+  tickets,
+  filter,
+  onFilter,
+  covered,
+}: Filtering & Covered & { tickets: TicketSummary[] }) {
   const [open, setOpen] = useState(false);
   const [close] = useState(() => () => setOpen(false));
   const box = useDismiss(open, close);
   const isOn: boolean = Board.filterCount(filter) > 0 || filter.closed;
-  useShortcut('f', () => setOpen(!open));
+  useShortcut('f', () => !covered && setOpen(!open));
 
   return (
     <div ref={box}>

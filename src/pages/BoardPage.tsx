@@ -47,7 +47,7 @@ import { useHighlight } from '../lib/highlight';
 import { isStill, useMedia } from '../lib/media';
 import { doingOf } from '../lib/pipeline';
 import { NO_DRAFT, countOf, type PlanDraft } from '../lib/planComments';
-import { hasOpenDialog, useShortcut } from '../lib/shortcut';
+import { useEscape, useShortcut } from '../lib/shortcut';
 import { useStaysTrue } from '../lib/staysTrue';
 import { BLANK_DRAFT, type TicketDraft } from '../lib/ticketDraft';
 import { toast } from '../lib/toast';
@@ -1058,9 +1058,8 @@ function TicketBoard() {
   // NOTE: switching the view unmounts the columns, so it waits for a drag to end.
   useShortcut('v', () => !drag.active && !isReaderOpen && setPipeline(!pipeline));
 
-  const onEscape = useEffectEvent((e: KeyboardEvent) => {
-    const isTaken: boolean = e.defaultPrevented || !!drag.active || isReaderOpen;
-    if (e.key !== 'Escape' || !beside || isTaken || hasOpenDialog()) return;
+  useEscape(() => {
+    if (!beside || drag.active || isReaderOpen) return;
     // NOTE: the filter menu closes itself first.
     if (page.current?.querySelector('[role="dialog"]')) return;
     close();
@@ -1068,11 +1067,6 @@ function TicketBoard() {
       ?.querySelector<HTMLElement>(`[data-card="${globalThis.CSS.escape(beside)}"]`)
       ?.focus({ preventScroll: true });
   });
-  useEffect(() => {
-    const listener = (e: KeyboardEvent) => onEscape(e);
-    document.addEventListener('keydown', listener);
-    return () => document.removeEventListener('keydown', listener);
-  }, []);
 
   // NOTE: forge can answer long after the person went on, to another ticket or off the board.
   const isStillOpen = (id: string): boolean => !!page.current && view.isOpen(id);
@@ -1088,57 +1082,60 @@ function TicketBoard() {
 
   return (
     <div ref={page} className={FRAME}>
-      <BoardToolbar
-        tickets={tickets}
-        filter={filter}
-        onFilter={setFilter}
-        pipeline={pipeline}
-        onPipeline={setPipeline}
-        onNew={onNew}
-        counts={counts}
-      />
-      <div className="relative flex min-h-0 flex-1 gap-6">
-        <div ref={body} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {pipeline && filtered && !shown.length ? (
-            <NoMatches onClear={() => setFilter(() => Board.NO_FILTER)} />
-          ) : pipeline ? (
-            <PipelineTable tickets={shown} selected={open?.id} onOpen={toggle} />
-          ) : (
-            <Lanes
-              board={board}
-              filter={filter}
-              filtered={filtered}
-              counts={counts}
-              selected={open?.id}
-              openColumn={isWriting ? 'new' : open && Board.columnOf(open)}
-              onOpen={toggle}
-              onNew={onNew}
-              canDrag={canWrite}
-            />
-          )}
-        </div>
-        {lingering && (lingering === 'new' || panel) && (
-          <Side leaving={!beside}>
-            {panel ? (
-              <TicketPanel
-                key={panel.id}
-                ticket={panel}
-                read={read}
-                unsent={countOf(drafts.planOf(plan?.id))}
-                onPlan={() => show({ ticket: panel.id, plan: '1' })}
-                onDecided={(rejected) => onDecided(panel.id, rejected)}
-                onClose={close}
-              />
+      <div inert={isReaderOpen} className="flex min-h-0 flex-1 flex-col gap-4">
+        <BoardToolbar
+          covered={isReaderOpen}
+          tickets={tickets}
+          filter={filter}
+          onFilter={setFilter}
+          pipeline={pipeline}
+          onPipeline={setPipeline}
+          onNew={onNew}
+          counts={counts}
+        />
+        <div className="relative flex min-h-0 flex-1 gap-6">
+          <div ref={body} className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {pipeline && filtered && !shown.length ? (
+              <NoMatches onClear={() => setFilter(() => Board.NO_FILTER)} />
+            ) : pipeline ? (
+              <PipelineTable tickets={shown} selected={open?.id} onOpen={toggle} />
             ) : (
-              <NewTicketPanel
-                draft={drafts.ticket}
-                onDraft={drafts.setTicket}
-                onClose={close}
-                creating={creating}
+              <Lanes
+                board={board}
+                filter={filter}
+                filtered={filtered}
+                counts={counts}
+                selected={open?.id}
+                openColumn={isWriting ? 'new' : open && Board.columnOf(open)}
+                onOpen={toggle}
+                onNew={onNew}
+                canDrag={canWrite}
               />
             )}
-          </Side>
-        )}
+          </div>
+          {lingering && (lingering === 'new' || panel) && (
+            <Side leaving={!beside}>
+              {panel ? (
+                <TicketPanel
+                  key={panel.id}
+                  ticket={panel}
+                  read={read}
+                  unsent={countOf(drafts.planOf(plan?.id))}
+                  onPlan={() => show({ ticket: panel.id, plan: '1' })}
+                  onDecided={(rejected) => onDecided(panel.id, rejected)}
+                  onClose={close}
+                />
+              ) : (
+                <NewTicketPanel
+                  draft={drafts.ticket}
+                  onDraft={drafts.setTicket}
+                  onClose={close}
+                  creating={creating}
+                />
+              )}
+            </Side>
+          )}
+        </div>
       </div>
       {isReaderOpen && open && plan && (
         <PlanReader
