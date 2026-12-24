@@ -122,8 +122,9 @@
 
 @layer base {
   html {
-    /* What a rem is. Every px here is scaled in the build, by UI_SCALE (src/lib/scale.ts). */
-    font-size: 16px;
+    /* What a rem is: the text size set in the browser, made bigger by UI_SCALE (src/lib/scale.ts),
+       which has to be the same 1.1. The build scales every px here by it too. */
+    font-size: 110%;
     color-scheme: light;
     /* What takes the focus stays clear of the sticky header. */
     scroll-padding-top: 70px;
@@ -1882,6 +1883,10 @@ dialog.orbit-sheet::backdrop {
 /* A receipt: hairline all round and a torn edge at the bottom. */
 .tk-receipt {
   filter: drop-shadow(0 0 0.6px var(--color-muted)) drop-shadow(0 14px 18px rgb(0 0 0 / 0.14));
+}
+/* Its two halves fall over the board instead. Opened again meanwhile, it is whole. */
+.tk-side[inert] .tk-receipt[data-torn] {
+  visibility: hidden;
 }
 .tk-paper {
   border-radius: 6px 6px 0 0;

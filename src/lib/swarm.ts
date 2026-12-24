@@ -1,5 +1,8 @@
 import { isStill } from './media';
 
+/** The width the agent is drawn at here; on the card it is as much bigger as the whole UI. */
+const AGENT_PX: number = 14;
+
 /** Draws one moment, in ms since the poke. */
 type Draw = (t: number) => void;
 
@@ -23,12 +26,13 @@ export function swarm(b: HTMLElement): boolean {
     return false;
   if (sky.firstChild) return true;
   const R = card.getBoundingClientRect(),
-    k = R.width / card.offsetWidth || 1,
     c = b.getBoundingClientRect(),
+    k = c.width / AGENT_PX || 1,
     x = (c.left - R.left) / k + 7,
     y = (c.top - R.top) / k + 7,
-    w = card.offsetWidth,
+    w = R.width / k,
     T = 5600;
+  sky.style.zoom = String(b.offsetWidth / AGENT_PX || 1);
   /* in ms: they line up and stand still until GO, take OUT to leave on the right, come back in at IN for BACK, and go home at HOME */
   const GO = 1000,
     OUT = 1700,

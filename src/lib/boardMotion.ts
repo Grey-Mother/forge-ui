@@ -160,8 +160,12 @@ export function tear(board: HTMLElement | null, sky: HTMLElement | null): void {
     });
     sky.append(paper);
     const fall: Animation = paper.animate(frames, { duration: 900, fill: 'forwards' });
-    fall.onfinish = () => paper.remove();
-    fall.oncancel = () => paper.remove();
+    const land = () => {
+      paper.remove();
+      delete receipt.dataset.torn;
+    };
+    fall.onfinish = land;
+    fall.oncancel = land;
   };
   const pull: string = 'cubic-bezier(.3,0,.3,1)';
   const drop: string = 'cubic-bezier(.5,0,.85,.5)';
@@ -182,5 +186,5 @@ export function tear(board: HTMLElement | null, sky: HTMLElement | null): void {
       { transform: 'translate(-30px,380px) rotate(-16deg)', opacity: 0 },
     ],
   );
-  receipt.style.visibility = 'hidden';
+  receipt.dataset.torn = '';
 }
