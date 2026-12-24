@@ -13,8 +13,9 @@ import {
 } from '../lib/pipeline';
 import { Avatar, ColumnIcon, Icon } from './ui';
 
+// NOTE: by the table's own width, which an open ticket beside it takes from.
 const GRID =
-  'grid items-center gap-x-5 gap-y-2 px-2.5 grid-cols-[minmax(0,1fr)_410px_24px_118px_70px_72px] max-[1099px]:grid-cols-[minmax(0,1fr)_300px_24px_118px] max-[1099px]:[&>[data-extra]]:hidden max-[699px]:grid-cols-[minmax(0,1fr)_118px]';
+  'grid items-center gap-x-5 gap-y-2 px-2.5 grid-cols-[minmax(0,1fr)_410px_24px_118px_70px_72px] @max-[985px]:grid-cols-[minmax(0,1fr)_300px_24px_118px] @max-[985px]:[&>[data-extra]]:hidden @max-[680px]:grid-cols-[minmax(0,1fr)_118px]';
 const PAGE: number = 8;
 
 function StepMark({ state }: Step) {
@@ -48,7 +49,7 @@ function Track({ ticket }: { ticket: TicketSummary }) {
       aria-label={steps
         .map((s) => `${STATION_LABEL[s.station]}: ${STEP_LABEL[s.state]}`)
         .join(', ')}
-      className="grid h-6 grid-cols-5 max-[699px]:order-3 max-[699px]:col-span-2"
+      className="grid h-6 grid-cols-5 @max-[680px]:order-3 @max-[680px]:col-span-2"
     >
       {steps.map((step, i) => (
         <span
@@ -89,7 +90,7 @@ function Row({ ticket, selected, onOpen }: Opening & { ticket: TicketSummary }) 
       onClick={() => onOpen(ticket.id)}
       className={cx(
         GRID,
-        'hover:bg-panel2 aria-expanded:bg-panel2 min-h-[46px] w-full rounded-lg text-left transition-colors duration-160 max-[699px]:py-2.5',
+        'hover:bg-panel2 aria-expanded:bg-panel2 min-h-[46px] w-full rounded-lg text-left transition-colors duration-160 @max-[680px]:py-2.5',
       )}
     >
       <span className="flex min-w-0 items-baseline gap-2.5">
@@ -101,7 +102,7 @@ function Row({ ticket, selected, onOpen }: Opening & { ticket: TicketSummary }) 
       <Track ticket={ticket} />
       <span
         title={ticket.risk ? RISK_MEANS[ticket.risk.level] : 'Risk not set, treated as R3'}
-        className="text-muted font-mono text-[11.5px] max-[699px]:hidden"
+        className="text-muted font-mono text-[11.5px] @max-[680px]:hidden"
       >
         {ticket.risk?.level}
       </span>
@@ -146,13 +147,13 @@ export function PipelineTable({ tickets, ...opening }: Opening & { tickets: Tick
   return (
     <section
       aria-label="All tickets by station"
-      className="min-h-0 flex-1 overflow-y-auto pb-6 [scrollbar-gutter:stable]"
+      className="@container min-h-0 flex-1 overflow-y-auto pb-6 [scrollbar-gutter:stable]"
     >
       <div
         aria-hidden="true"
         className={cx(
           GRID,
-          'bg-bg text-muted sticky top-0 z-2 h-[34px] text-caption max-[699px]:hidden',
+          'bg-bg text-muted sticky top-0 z-2 h-[34px] text-caption @max-[680px]:hidden',
         )}
       >
         <span />
