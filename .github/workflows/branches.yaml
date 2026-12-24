@@ -276,16 +276,20 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Start forge and the UI container
-        # A change to both repos has the same branch name in both, and is tested as a pair. Everything
-        # else, main included, runs against forge's latest release.
+        # A change to both repos has the same branch name in both, and is tested as a pair. Any other
+        # branch runs against forge's main, which the UI's main may already need. Only the UI's main
+        # runs against forge's latest release: it fails until the forge it needs is released.
         # The image by digest, not tag: always this run's image
         env:
           BRANCH: ${{ github.ref_name }}
           UI_REF: ${{ needs.build-merge.outputs.ref }}
         run: |
-          if [ "$BRANCH" != main ] && [ -n "$(git ls-remote https://github.com/Grey-Mother/forge.git "refs/heads/$BRANCH")" ]; then
-            export FORGE_BRANCH="$BRANCH"
-            echo "::notice::Tested against forge's unreleased branch $BRANCH. Release forge before you merge this."
+          if [ "$BRANCH" != main ]; then
+            export FORGE_BRANCH=main
+            if [ -n "$(git ls-remote https://github.com/Grey-Mother/forge.git "refs/heads/$BRANCH")" ]; then
+              export FORGE_BRANCH="$BRANCH"
+            fi
+            echo "::notice::Tested against forge's branch $FORGE_BRANCH, not a release. Release forge before you merge a change that needs it."
           fi
           pnpm devstack --app-image "$UI_REF"
       - run: pnpm integration-tests
@@ -295,6 +299,7 @@ jobs:
           docker ps -a
           for name in $(docker ps -a --format '{{.Names}}'); do
             echo "::group::$name"
-            docker logs "$name" 2>&1 || true
+            # Cut: forge logs the 2 MB ticket of a test as one line, which takes the runner minutes to print
+            docker logs "$name" 2>&1 | cut -c1-2000
             echo "::endgroup::"
           done
