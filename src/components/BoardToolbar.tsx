@@ -3,7 +3,7 @@ import { useNameOf } from '../api/queries';
 import { PRIORITIES, RISK_LEVELS, type TicketSummary } from '../api/types';
 import * as Board from '../lib/board';
 import { useDismiss } from '../lib/dismiss';
-import { cx } from '../lib/format';
+import { capital, cx } from '../lib/format';
 import { useShortcut } from '../lib/shortcut';
 import { toast } from '../lib/toast';
 import { Icon } from './ui';
@@ -200,7 +200,7 @@ function useFacetText(): (facet: Board.Facet, value: string) => string {
   const nameOf = useNameOf();
   return (facet, value) => {
     if (facet === 'user') return nameOf(value);
-    if (facet === 'priority') return value.charAt(0).toUpperCase() + value.slice(1);
+    if (facet === 'priority') return capital(value);
 
     return value;
   };

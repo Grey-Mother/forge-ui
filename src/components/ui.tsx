@@ -127,7 +127,7 @@ const PATHS: Record<IconName, ReactNode> = {
       />
     </>
   ),
-  // The one filled icon: a person's turn, always in the agents' orange.
+  // NOTE: the one filled icon: a person's turn, always in the agents' orange.
   person: (
     <path
       d="M8 2.2a2.9 2.9 0 1 1 0 5.8 2.9 2.9 0 1 1 0-5.8ZM2.8 12.8c0-2.2 2.3-3.6 5.2-3.6s5.2 1.4 5.2 3.6c0 .7-.5 1.2-1.2 1.2H4c-.7 0-1.2-.5-1.2-1.2Z"

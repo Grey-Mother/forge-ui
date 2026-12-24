@@ -40,7 +40,7 @@ it('knows the lines of picked words, and finds the words again', () => {
   const words = Plan.wordsIn(plan, range)!;
   expect(words).toMatchObject({ line: 3, to: 4, quote: 'line\ntwo' });
   expect(Plan.rangeOf(plan, words)?.toString()).toBe('line\ntwo');
-  // The first line of a code block is its fence.
+  // NOTE: the first line of a code block is its fence.
   expect(Plan.wholePart(plan, plan.querySelector('pre')!)).toMatchObject({ line: 7, to: 8 });
 });
 

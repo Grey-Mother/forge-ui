@@ -290,6 +290,13 @@ function useDragPreview(tickets: TicketSummary[], byId: ById, base: Board.Column
   return { columns, active, ticketOf, endDrag, settle, onDragStart, onDragOver };
 }
 
+/** Whether a drop on `overId` would merge the ticket. */
+function isMergeDrop(map: Board.ColumnMap, ticket: TicketSummary, overId: string): boolean {
+  const target: Board.ColumnId | undefined = Board.columnAt(map, overId);
+
+  return !!target && Board.mergesOnMove({ to: target }) && Board.dropsOn(ticket, target);
+}
+
 /** Drag and drop on the board: the preview while dragging, and what a drop asks forge. */
 function useBoardDrag(
   tickets: TicketSummary[],
@@ -307,10 +314,8 @@ function useBoardDrag(
     if (!over || !ticket) return;
     const board: DragBoard = { tickets, base, map: drag.columns };
     const overId: string = String(over.id);
-    const target: Board.ColumnId | undefined = Board.columnAt(board.map, overId);
     // NOTE: a merge cannot be undone, so a drop only opens the ticket, with the button for it.
-    if (target && Board.mergesOnMove({ to: target }) && Board.dropsOn(ticket, target))
-      return onMerge(ticket.id);
+    if (isMergeDrop(board.map, ticket, overId)) return onMerge(ticket.id);
     const settled: Board.ColumnMap = settleOn(board.map, ticket.id, overId);
     const change: TicketChange | string | undefined = changeOf(board, ticket, settled, overId);
     if (isRefusal(change)) return toast(change);
@@ -448,6 +453,13 @@ function DropHint({ hint, takes }: { hint: string; takes: boolean }) {
   );
 }
 
+/** How near its end a lane counts as scrolled to it. */
+const FOLD_PX: number = 30;
+/** How much of a card must show for it not to be under the fold. */
+const CARD_SHOWN: number = 0.6;
+/** What a press on "more" leaves in view of what showed before. */
+const MORE_OVERLAP_PX: number = 110;
+
 /** The cards of a lane that are under its fold, kept current as it scrolls and as `cards` change. */
 function useBelow(lane: RefObject<HTMLDivElement | null>, cards: string) {
   const [below, setBelow] = useState<string[]>([]);
@@ -456,9 +468,9 @@ function useBelow(lane: RefObject<HTMLDivElement | null>, cards: string) {
     if (!box) return;
     const end: number = box.scrollTop + box.clientHeight;
     const inLane: HTMLElement[] =
-      box.scrollHeight - end < 30 ? [] : [...box.querySelectorAll<HTMLElement>('[data-card]')];
+      box.scrollHeight - end < FOLD_PX ? [] : [...box.querySelectorAll<HTMLElement>('[data-card]')];
     const ids: string[] = inLane
-      .filter((card) => card.offsetTop + card.offsetHeight * 0.6 > end - 30)
+      .filter((card) => card.offsetTop + card.offsetHeight * CARD_SHOWN > end - FOLD_PX)
       .map((card) => card.dataset.card ?? '');
     setBelow((was) => (was.join() === ids.join() ? was : ids));
   };
@@ -541,7 +553,7 @@ function LaneCards({
   const { below, measure } = useBelow(lane, `${ids.join()} ${older > 0}`);
   const total: number = Object.values(counts).reduce((sum, n) => sum + n, 0);
   const onMore = () => {
-    const top: number = (lane.current?.clientHeight ?? 0) - 110;
+    const top: number = (lane.current?.clientHeight ?? 0) - MORE_OVERLAP_PX;
     lane.current?.scrollBy({ top, behavior: isStill() ? 'auto' : 'smooth' });
   };
 
@@ -785,6 +797,8 @@ function Lanes({ openColumn, ...view }: LanesView & { openColumn?: Board.ColumnI
 
 /** What can be open beside the board or over it. */
 const BESIDE = ['ticket', 'plan', 'new'] as const;
+/** What stands for a new ticket where another would be named by its id. */
+const NEW = 'new';
 
 /** What the board shows, kept in the URL: a view can be shared, and Back brings it back. */
 function useBoardView() {
@@ -819,7 +833,7 @@ function useBoardView() {
 
   /** Whether that ticket, or `new`, is beside the board now: right also long after a render. */
   const isOpen = (beside: string): boolean =>
-    beside === 'new' ? latest.current.has('new') : latest.current.get('ticket') === beside;
+    beside === NEW ? latest.current.has(NEW) : latest.current.get('ticket') === beside;
 
   return {
     filter: Board.readFilter(params),
@@ -906,7 +920,7 @@ function Trouble() {
   );
 }
 
-// Clipped, not hidden: a new ticket's title takes the focus while its panel is still coming in from
+// NOTE: clipped, not hidden: a new ticket's title takes the focus while its panel is still coming in from
 // outside, and a hidden overflow would scroll the whole board to it.
 const FRAME =
   'relative -mb-6 flex h-dvh min-h-[480px] flex-col gap-4 overflow-clip px-7 pt-[22px] max-[699px]:h-[calc(100dvh-3.5rem)] max-[699px]:px-4 max-[699px]:pt-4';
@@ -1006,32 +1020,17 @@ function useDrafts() {
 
   return { ticket, setTicket, planOf, editPlan, changesOf, writeChanges };
 }
+type Drafts = ReturnType<typeof useDrafts>;
 
-function TicketBoard() {
-  const tickets: TicketSummary[] = useTickets();
+/** What the filter leaves of the tickets, and how many each column holds without it. */
+function useShown(tickets: TicketSummary[], filter: Board.TicketFilter) {
   const me: string = useMe()?.email ?? '';
   const nameOf = useNameOf();
-  const canWrite: boolean = useCan('tickets:write');
-  const couldWrite: boolean = useStaysTrue(canWrite);
-  const canDecide: boolean = useCan('gates:decide');
-  // NOTE: kept between renders: a dropped order shows only as long as the list is the same one.
-  const movable: TicketSummary[] = useMemo(
-    () => (canDecide ? tickets : tickets.map(Board.withoutGate)),
-    [tickets, canDecide],
-  );
-  const view = useBoardView();
-  const { filter, pipeline, ticketId, isReading, isNew, setFilter, setPipeline, show } = view;
-  const drafts = useDrafts();
-  const page = useRef<HTMLDivElement>(null);
-  const body = useRef<HTMLDivElement>(null);
-  const sky = useRef<HTMLDivElement>(null);
-
-  const isShown = (t: TicketSummary): boolean =>
-    Board.inScope(t, filter.scope, me) && Board.matchesFilter(t, filter, nameOf);
   const isOnBoard = (t: TicketSummary): boolean => filter.closed || !Board.isClosed(t);
+  const isShown = (t: TicketSummary): boolean =>
+    isOnBoard(t) && Board.inScope(t, filter.scope, me) && Board.matchesFilter(t, filter, nameOf);
   const onBoard: TicketSummary[] = tickets.filter(isOnBoard);
   const shown: TicketSummary[] = onBoard.filter(isShown);
-  const filtered: boolean = shown.length !== onBoard.length;
   const columns: Board.ColumnMap = Board.toColumns(onBoard);
   const counts: Record<Board.ColumnId, number> = {
     backlog: columns.backlog.length,
@@ -1041,54 +1040,145 @@ function TicketBoard() {
     done: columns.done.length,
   };
 
+  return { isShown, shown, filtered: shown.length !== onBoard.length, counts };
+}
+
+type BoardView = ReturnType<typeof useBoardView>;
+
+/** What is open beside the board, or was a moment ago and is on its way out. */
+function useBeside(tickets: TicketSummary[], { ticketId, isNew, isReading }: BoardView) {
+  const couldWrite: boolean = useStaysTrue(useCan('tickets:write'));
   const open: TicketSummary | undefined = tickets.find((t) => t.id === ticketId);
   const isWriting: boolean = isNew && couldWrite;
-  const beside: string | undefined = isWriting ? 'new' : open?.id;
+  const beside: string | undefined = isWriting ? NEW : open?.id;
   const lingering: string | undefined = useLinger(beside);
   const panel: TicketSummary | undefined = tickets.find((t) => t.id === lingering);
   const read: TicketRead = useTicketQuietly(panel?.id);
   const plan: ArtifactSummary | undefined = latestPlan(read.ticket);
-
-  const close = () => show();
-  const toggle = (id: string) => (id === ticketId ? close() : show({ ticket: id }));
-  const drag = useBoardDrag(
-    movable,
-    movable.filter((t) => isOnBoard(t) && isShown(t)),
-    (id) => show({ ticket: id }),
-  );
-  // NOTE: the drag works on tickets without the gates this person cannot decide; the cards show all.
-  const byId = useMemo(() => new Map(tickets.map((t) => [t.id, t])), [tickets]);
-  const board: BoardDrag = { ...drag, byId };
-
-  useHighlight(body, filter.q);
-  useCardMotion(page, sky, !!drag.active);
   const isReaderOpen: boolean = isReading && !!open && !!plan;
-  const onNew: (() => void) | undefined = canWrite ? () => show({ new: '1' }) : undefined;
+
+  return { open, isWriting, beside, lingering, panel, read, plan, isReaderOpen };
+}
+
+type Beside = ReturnType<typeof useBeside>;
+
+/** The board's keys: N, V, and Escape, which gives the focus back to the open ticket's card. */
+function useBoardKeys(
+  page: RefObject<HTMLElement | null>,
+  { beside, isReaderOpen }: Beside,
+  view: BoardView,
+  isDragged: boolean,
+  onNew?: () => void,
+): void {
   useShortcut('n', () => !isReaderOpen && onNew?.());
   // NOTE: switching the view unmounts the columns, so it waits for a drag to end.
-  useShortcut('v', () => !drag.active && !isReaderOpen && setPipeline(!pipeline));
+  useShortcut('v', () => !isDragged && !isReaderOpen && view.setPipeline(!view.pipeline));
 
   useEscape(() => {
-    if (!beside || drag.active || isReaderOpen) return;
+    if (!beside || isDragged || isReaderOpen) return;
     // NOTE: the filter menu closes itself first.
     if (page.current?.querySelector('[role="dialog"]')) return;
-    close();
+    view.show();
     page.current
       ?.querySelector<HTMLElement>(`[data-card="${globalThis.CSS.escape(beside)}"]`)
       ?.focus({ preventScroll: true });
   });
+}
 
+/** What the board does once forge has taken a decision or a new ticket. */
+function useAnswers(
+  page: RefObject<HTMLElement | null>,
+  sky: RefObject<HTMLElement | null>,
+  view: BoardView,
+  drafts: Drafts,
+) {
   // NOTE: forge can answer long after the person went on, to another ticket or off the board.
-  const isStillOpen = (id: string): boolean => !!page.current && view.isOpen(id);
+  const isStillOpen = (beside: string): boolean => !!page.current && view.isOpen(beside);
   const onDecided = (id: string, rejected: boolean) => {
     if (!isStillOpen(id)) return;
     if (rejected) tear(page.current, sky.current);
-    close();
+    view.show();
   };
   const creating = useCreate({ draft: drafts.ticket, onDraft: drafts.setTicket }, () => {
     drafts.setTicket(BLANK_DRAFT);
-    if (isStillOpen('new')) close();
+    if (isStillOpen(NEW)) view.show();
   });
+
+  return { onDecided, creating };
+}
+
+type Answers = ReturnType<typeof useAnswers>;
+
+/** The open ticket or the new one being written, in its place beside the board. */
+function SidePanel({
+  beside: { beside, lingering, panel, read, plan },
+  drafts,
+  answers: { onDecided, creating },
+  show,
+}: {
+  beside: Beside;
+  drafts: Drafts;
+  answers: Answers;
+  show: BoardView['show'];
+}) {
+  const close = () => show();
+  if (!panel && lingering !== NEW) return null;
+
+  return (
+    <Side leaving={!beside}>
+      {panel ? (
+        <TicketPanel
+          key={panel.id}
+          ticket={panel}
+          read={read}
+          unsent={countOf(drafts.planOf(plan?.id))}
+          changes={drafts.changesOf(panel.gate?.id)}
+          onChanges={(text) => panel.gate && drafts.writeChanges(panel.gate.id, text)}
+          onPlan={() => show({ ticket: panel.id, plan: '1' })}
+          onDecided={(rejected) => onDecided(panel.id, rejected)}
+          onClose={close}
+        />
+      ) : (
+        <NewTicketPanel
+          draft={drafts.ticket}
+          onDraft={drafts.setTicket}
+          onClose={close}
+          creating={creating}
+        />
+      )}
+    </Side>
+  );
+}
+
+function TicketBoard() {
+  const tickets: TicketSummary[] = useTickets();
+  const canWrite: boolean = useCan('tickets:write');
+  const canDecide: boolean = useCan('gates:decide');
+  // NOTE: kept between renders: a dropped order shows only as long as the list is the same one.
+  const movable: TicketSummary[] = useMemo(
+    () => (canDecide ? tickets : tickets.map(Board.withoutGate)),
+    [tickets, canDecide],
+  );
+  const view: BoardView = useBoardView();
+  const { filter, pipeline, setFilter, show } = view;
+  const drafts: Drafts = useDrafts();
+  const page = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const sky = useRef<HTMLDivElement>(null);
+  const { isShown, shown, filtered, counts } = useShown(tickets, filter);
+  const beside: Beside = useBeside(tickets, view);
+  const { open, plan, isReaderOpen } = beside;
+  const answers: Answers = useAnswers(page, sky, view, drafts);
+
+  const toggle = (id: string) => (id === view.ticketId ? show() : show({ ticket: id }));
+  const drag = useBoardDrag(movable, movable.filter(isShown), (id) => show({ ticket: id }));
+  // NOTE: the drag works on tickets without the gates this person cannot decide; the cards show all.
+  const byId: ById = useMemo(() => new Map(tickets.map((t) => [t.id, t])), [tickets]);
+  const board: BoardDrag = { ...drag, byId };
+  const onNew: (() => void) | undefined = canWrite ? () => show({ new: '1' }) : undefined;
+  useHighlight(body, filter.q);
+  useCardMotion(page, sky, !!drag.active);
+  useBoardKeys(page, beside, view, !!drag.active, onNew);
 
   return (
     <div ref={page} className={FRAME}>
@@ -1099,67 +1189,46 @@ function TicketBoard() {
           filter={filter}
           onFilter={setFilter}
           pipeline={pipeline}
-          onPipeline={setPipeline}
+          onPipeline={view.setPipeline}
           onNew={onNew}
           counts={counts}
         />
         <div className="relative flex min-h-0 flex-1 gap-6">
           <div ref={body} className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {pipeline && filtered && !shown.length ? (
+            {pipeline && filtered && !shown.length && (
               <NoMatches onClear={() => setFilter(() => Board.NO_FILTER)} />
-            ) : pipeline ? (
+            )}
+            {pipeline && (!filtered || shown.length > 0) && (
               <PipelineTable tickets={shown} selected={open?.id} onOpen={toggle} />
-            ) : (
+            )}
+            {!pipeline && (
               <Lanes
                 board={board}
                 filter={filter}
                 filtered={filtered}
                 counts={counts}
                 selected={open?.id}
-                openColumn={isWriting ? 'new' : open && Board.columnOf(open)}
+                openColumn={beside.isWriting ? NEW : open && Board.columnOf(open)}
                 onOpen={toggle}
                 onNew={onNew}
                 canDrag={canWrite}
               />
             )}
           </div>
-          {lingering && (lingering === 'new' || panel) && (
-            <Side leaving={!beside}>
-              {panel ? (
-                <TicketPanel
-                  key={panel.id}
-                  ticket={panel}
-                  read={read}
-                  unsent={countOf(drafts.planOf(plan?.id))}
-                  changes={drafts.changesOf(panel.gate?.id)}
-                  onChanges={(text) => panel.gate && drafts.writeChanges(panel.gate.id, text)}
-                  onPlan={() => show({ ticket: panel.id, plan: '1' })}
-                  onDecided={(rejected) => onDecided(panel.id, rejected)}
-                  onClose={close}
-                />
-              ) : (
-                <NewTicketPanel
-                  draft={drafts.ticket}
-                  onDraft={drafts.setTicket}
-                  onClose={close}
-                  creating={creating}
-                />
-              )}
-            </Side>
-          )}
+          <SidePanel beside={beside} drafts={drafts} answers={answers} show={show} />
         </div>
       </div>
       {isReaderOpen && open && plan && (
         <PlanReader
           key={plan.id}
           ticket={open}
-          read={read}
+          read={beside.read}
           artifact={plan}
           draft={drafts.planOf(plan.id)}
           onDraft={drafts.editPlan(plan.id)}
           onDecided={() => {
             drafts.editPlan(plan.id)(() => NO_DRAFT);
-            onDecided(open.id, false);
+            answers.onDecided(open.id, false);
           }}
           onClose={() => show({ ticket: open.id })}
         />

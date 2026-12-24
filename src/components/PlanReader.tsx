@@ -65,8 +65,22 @@ function useMarks(
 /** The least room above a comment in the rail: its title, then the comment before it. */
 const RAIL_TOP: number = 56;
 const GAP: number = 6;
+/** From the top of a comment to its first line, which goes level with the words. */
+const CARD_PAD: number = 9;
 /** The room under a plan's text, as its `pb-20`. */
 const PLAN_END: number = 80;
+
+/**
+ * The room the plan needs under its text so that it scrolls as far as the comments reach. The rail
+ * is shorter than the plan, by the form under it, and its last comment can end below the last line.
+ */
+function roomFor(commentsEnd: number, plan: HTMLElement, rail: HTMLElement): number {
+  const text: Element | null = plan.firstElementChild;
+  if (!(text instanceof HTMLElement) || !rail.parentElement) return 0;
+  const form: number = plan.clientHeight - rail.parentElement.clientHeight;
+
+  return commentsEnd + form - text.offsetTop - text.offsetHeight;
+}
 
 /** Keeps each comment beside the plan level with its words, one under the other when they are close. */
 function useLevel(
@@ -87,18 +101,16 @@ function useLevel(
         continue;
       }
       const at: number =
-        words.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 9;
+        words.getBoundingClientRect().top -
+        box.getBoundingClientRect().top +
+        box.scrollTop -
+        CARD_PAD;
       const top: number = Math.max(next, at);
       card.style.top = `${top}px`;
       next = top + card.offsetHeight + GAP;
     }
-    const [text, view] = [box.firstElementChild, list.parentElement];
-    if (text instanceof HTMLElement && view) {
-      // NOTE: the rail is shorter than the plan by the form under it, and may reach further down.
-      const end: number = next - view.clientHeight + box.clientHeight;
-      const room: number = end - text.offsetTop - text.offsetHeight;
-      box.style.paddingBottom = beside && room > 0 ? `max(${rem(PLAN_END)}, ${room}px)` : '';
-    }
+    const room: number = beside ? roomFor(next, box, list) : 0;
+    box.style.paddingBottom = room > 0 ? `max(${rem(PLAN_END)}, ${room}px)` : '';
     list.style.transform = beside ? `translateY(${-box.scrollTop}px)` : '';
   };
   // NOTE: no dependencies, since a comment grows as it is typed.
@@ -113,6 +125,12 @@ interface Spot {
   y: number;
 }
 
+/** The room the button for picked words needs above them, at each side, and between the two. */
+const SPOT_ABOVE: number = 46;
+const SPOT_LIFT: number = 40;
+const SPOT_SIDE: number = 64;
+const SPOT_GAP: number = 8;
+
 /** The words picked in the plan now, and where the button for them goes. */
 function spotIn(box: HTMLElement): Spot | undefined {
   const selection: Selection | null = document.getSelection();
@@ -121,15 +139,18 @@ function spotIn(box: HTMLElement): Spot | undefined {
   const words: Plan.PickedWords | undefined = Plan.wordsIn(box, range);
   if (!words) return undefined;
   const [at, home] = [range.getBoundingClientRect(), box.getBoundingClientRect()];
-  const isBelow: boolean = at.top - home.top < 46 || matchMedia('(hover: none)').matches;
+  const isBelow: boolean = at.top - home.top < SPOT_ABOVE || matchMedia('(hover: none)').matches;
   const x: number = (at.left + at.right) / 2 - home.left;
 
   return {
     words,
-    x: Math.max(64, Math.min(box.clientWidth - 64, x)),
-    y: (isBelow ? at.bottom + 8 : at.top - 40) - home.top + box.scrollTop,
+    x: Math.max(SPOT_SIDE, Math.min(box.clientWidth - SPOT_SIDE, x)),
+    y: (isBelow ? at.bottom + SPOT_GAP : at.top - SPOT_LIFT) - home.top + box.scrollTop,
   };
 }
+
+/** How long a selection rests before it is read. */
+const PICK_REST_MS: number = 200;
 
 /** The words picked in the plan, read once the hand lets go of them. */
 function usePicked(plan: RefObject<HTMLElement | null>, on: boolean) {
@@ -140,7 +161,10 @@ function usePicked(plan: RefObject<HTMLElement | null>, on: boolean) {
     let held: boolean = false;
     const read = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => !held && plan.current && setSpot(spotIn(plan.current)), 200);
+      timer = setTimeout(
+        () => !held && plan.current && setSpot(spotIn(plan.current)),
+        PICK_REST_MS,
+      );
     };
     const onDown = () => (held = true);
     const onUp = () => {
@@ -302,11 +326,14 @@ function besideOf(e: ReactPointerEvent<HTMLElement>): Beside | undefined {
   return { part, top };
 }
 
+/** The room left above a line the plan scrolls to. */
+const LINE_ROOM: number = 14;
+
 function scrollToLine(box: HTMLElement | null, line: number): void {
   const part = box?.querySelector<HTMLElement>(`[data-line="${line}"]`);
   if (!box || !part) return;
   const top: number =
-    part.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 14;
+    part.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - LINE_ROOM;
   box.scrollTo({ top, behavior: isStill() ? 'auto' : 'smooth' });
 }
 
@@ -321,6 +348,45 @@ function showComment(plan: HTMLElement | null, rail: HTMLElement | null, id?: nu
 
 const newId = (comments: Plan.PlanComment[]): number =>
   Math.max(0, ...comments.map(({ id }) => id)) + 1;
+
+/** The comments on the plan: which one is open, and how each is added, written and taken away. */
+function useComments(draft: Plan.PlanDraft, onDraft: EditDraft) {
+  const [open, setOpen] = useState<number>();
+  const add = (words: Plan.PickedWords) => {
+    const id: number = newId(draft.comments);
+    onDraft((d) => ({
+      ...d,
+      comments: [...d.comments.filter((c) => c.text.trim()), { ...words, id, text: '' }],
+    }));
+    setOpen(id);
+  };
+  const remove = (id: number) => {
+    onDraft((d) => ({ ...d, comments: d.comments.filter((c) => c.id !== id) }));
+    setOpen(undefined);
+  };
+  const write = (id: number, text: string) =>
+    onDraft((d) => ({ ...d, comments: d.comments.map((c) => (c.id === id ? { ...c, text } : c)) }));
+
+  return { open, setOpen, add, remove, write };
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+const isIn = ({ left, right, top, bottom }: DOMRect, { x, y }: Point): boolean =>
+  x >= left && x <= right && y >= top && y <= bottom;
+
+/** The comment whose words are at that point of the screen. */
+const commentAt = (
+  box: HTMLElement,
+  comments: Plan.PlanComment[],
+  point: Point,
+): Plan.PlanComment | undefined =>
+  comments.find((c) =>
+    [...(Plan.rangeOf(box, c)?.getClientRects() ?? [])].some((rect) => isIn(rect, point)),
+  );
 
 /** The plan and, while it waits for this person, the comments on it. */
 function Reading({
@@ -343,10 +409,10 @@ function Reading({
 }) {
   const plan = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState<number>();
   const [beside, setBeside] = useState<Beside>();
   const isBeside: boolean = !useMedia('(max-width: 899px)');
   const { spot, drop } = usePicked(plan, !!gate);
+  const { open, setOpen, add, remove, write } = useComments(draft, onDraft);
   const comments: Plan.PlanComment[] = gate
     ? Plan.inPlanOrder(draft.comments).filter((c) => c.text.trim() || c.id === open)
     : [];
@@ -356,22 +422,6 @@ function Reading({
     if (isBeside) showComment(plan.current, rail.current, open);
   }, [isBeside, open]);
 
-  const add = (words: Plan.PickedWords) => {
-    const id: number = newId(draft.comments);
-    onDraft((d) => ({
-      ...d,
-      comments: [...d.comments.filter((c) => c.text.trim()), { ...words, id, text: '' }],
-    }));
-    setOpen(id);
-    drop();
-  };
-  const remove = (id: number) => {
-    onDraft((d) => ({ ...d, comments: d.comments.filter((c) => c.id !== id) }));
-    setOpen(undefined);
-  };
-  const write = (id: number, text: string) =>
-    onDraft((d) => ({ ...d, comments: d.comments.map((c) => (c.id === id ? { ...c, text } : c)) }));
-
   useEscape((e) => {
     e.preventDefault();
     if (spot) drop();
@@ -379,21 +429,21 @@ function Reading({
     else onClose();
   });
 
+  const comment = (words: Plan.PickedWords) => {
+    add(words);
+    drop();
+  };
+
   /** A press on words that have a comment opens it. */
-  const onPress = (x: number, y: number) => {
-    const box: HTMLElement | null = plan.current;
-    if (!box || !document.getSelection()?.isCollapsed) return;
-    const pressed: Plan.PlanComment | undefined = comments.find((c) =>
-      [...(Plan.rangeOf(box, c)?.getClientRects() ?? [])].some(
-        (r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom,
-      ),
-    );
+  const onPress = (point: Point) => {
+    if (!plan.current || !document.getSelection()?.isCollapsed) return;
+    const pressed: Plan.PlanComment | undefined = commentAt(plan.current, comments, point);
     setOpen(pressed?.id);
   };
 
   return (
     <div className="flex min-h-0 flex-1 max-[899px]:flex-col">
-      {/* The words themselves are read and picked here; the comments on them are the buttons beside. */}
+      {/* NOTE: the words themselves are read and picked here; the comments on them are the buttons beside. */}
       {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events */}
       <div
         ref={plan}
@@ -403,7 +453,7 @@ function Reading({
           const over: Beside | undefined = gate && besideOf(e);
           if (over) setBeside(over);
         }}
-        onClick={(e) => gate && onPress(e.clientX, e.clientY)}
+        onClick={(e) => gate && onPress({ x: e.clientX, y: e.clientY })}
       >
         <div className="mx-auto max-w-[680px] pr-9">
           <PlanText>{content}</PlanText>
@@ -421,7 +471,7 @@ function Reading({
                 className="tk-icon pointer-events-auto"
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (plan.current) add(Plan.wholePart(plan.current, beside.part));
+                  if (plan.current) comment(Plan.wholePart(plan.current, beside.part));
                 }}
               >
                 <Icon name="comment" size={15} strokeWidth="1.4" />
@@ -437,7 +487,7 @@ function Reading({
             onMouseDown={(e) => e.preventDefault()}
             onClick={(e) => {
               e.stopPropagation();
-              add(spot.words);
+              comment(spot.words);
             }}
           >
             <Icon name="comment" />

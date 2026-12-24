@@ -22,7 +22,7 @@ import type {
 } from '../api/types';
 import { openable } from '../lib/artifacts';
 import * as Board from '../lib/board';
-import { ago, cx, dateTime, money, shortDay } from '../lib/format';
+import { ago, capital, cx, dateTime, money, shortDay } from '../lib/format';
 import { RISK_MEANS, doingOf } from '../lib/pipeline';
 import { MAX_COMMENT } from '../lib/planComments';
 import { toast } from '../lib/toast';
@@ -149,29 +149,48 @@ function PullRow({ pr, children }: { pr: PullRequest; children: ReactNode }) {
   );
 }
 
+interface PullState {
+  icon: 'merged' | 'pr';
+  color: string;
+  says: string;
+}
+
+/** How forge's merge of a pull request went, or nothing yet. */
+function pullStateOf({ merged, merge_error }: PullRequest): PullState {
+  if (merged) return { icon: 'merged', color: 'text-ok', says: 'Merged' };
+  if (merge_error) return { icon: 'pr', color: 'text-bad', says: 'Couldn’t merge' };
+
+  return { icon: 'pr', color: 'text-muted', says: '' };
+}
+
+function PullStatus({ pr }: { pr: PullRequest }) {
+  const { icon, color, says }: PullState = pullStateOf(pr);
+
+  return (
+    <>
+      <Icon name={icon} className={color} />
+      <span className="min-w-0 truncate font-medium">
+        {pr.repository.split('/').pop()}{' '}
+        <span className="text-muted font-mono text-caption">#{pr.number}</span>
+      </span>
+      <span className={cx('ml-auto text-[12.5px]', pr.merge_error ? 'text-bad' : 'text-muted')}>
+        {says}
+      </span>
+    </>
+  );
+}
+
 function Pulls({ ticket }: { ticket: TicketSummary }) {
   return (
     <Cut title="Pull requests">
       {ticket.pull_requests?.map((pr) => (
         <PullRow key={pr.url} pr={pr}>
-          <Icon
-            name={pr.merged ? 'merged' : 'pr'}
-            className={pr.merged ? 'text-ok' : pr.merge_error ? 'text-bad' : 'text-muted'}
-          />
-          <span className="min-w-0 truncate font-medium">
-            {pr.repository.split('/').pop()}{' '}
-            <span className="text-muted font-mono text-caption">#{pr.number}</span>
-          </span>
-          <span className={cx('ml-auto text-[12.5px]', pr.merge_error ? 'text-bad' : 'text-muted')}>
-            {pr.merged ? 'Merged' : pr.merge_error ? 'Couldn’t merge' : ''}
-          </span>
+          <PullStatus pr={pr} />
         </PullRow>
       ))}
     </Cut>
   );
 }
-
-const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 function Details({ ticket }: { ticket: TicketSummary }) {
   const nameOf = useNameOf();
@@ -252,18 +271,24 @@ interface Deciding {
   onDecided: (rejected: boolean) => void;
 }
 
-/** What happens on an approve, said beside its button. */
-function approveTip(kind: GateKind, ticket: TicketSummary, unsent: number): string {
+function mergeTip(ticket: TicketSummary): string {
   const mergeError: string | undefined = Board.mergeErrorOf(ticket);
-  if (kind === 'budget')
-    return `It spent ${money(ticket.cost_usd)}, which is its limit. Approving lets it spend as much as its limit again.`;
-  if (kind === 'code_review' && mergeError)
-    return `The merge failed: ${mergeError}. Fix it on GitHub, then approve again.`;
-  if (kind === 'code_review') return 'A merge can’t be undone.';
-  if (unsent) return 'Your comments aren’t sent. Approving starts the build without them.';
 
-  return 'The build starts right away.';
+  return mergeError
+    ? `The merge failed: ${mergeError}. Fix it on GitHub, then approve again.`
+    : 'A merge can’t be undone.';
 }
+
+/** What happens on an approve, said beside its button. */
+const APPROVE_TIP: Record<GateKind, (ticket: TicketSummary, unsent: number) => string> = {
+  plan_approval: (_, unsent) =>
+    unsent
+      ? 'Your comments aren’t sent. Approving starts the build without them.'
+      : 'The build starts right away.',
+  code_review: mergeTip,
+  budget: ({ cost_usd }) =>
+    `It spent ${money(cost_usd)}, which is its limit. Approving lets it spend as much as its limit again.`,
+};
 
 const APPROVE: Record<GateKind, string> = {
   plan_approval: 'Approve',
@@ -305,6 +330,27 @@ export function useDecision(
   return { send, problem, pending };
 }
 
+const rejectTip = ({ pull_requests }: TicketSummary): string =>
+  pull_requests?.length
+    ? 'This cancels the ticket and closes its open pull requests.'
+    : 'This cancels the ticket.';
+
+/** What the main button sends as the footer is now: a rejection that was armed comes first. */
+function statusOf(armed: boolean, asking: boolean): GateDecision {
+  if (armed) return 'rejected';
+  const status: GateDecision = asking ? 'changes_requested' : 'approved';
+
+  return status;
+}
+
+const SEND_LABEL: Partial<Record<GateDecision, string>> = {
+  changes_requested: 'Send',
+  rejected: 'Yes, reject',
+};
+
+const isPlanGate = ({ kind }: OpenGate): boolean => kind === 'plan_approval';
+const canAskChanges = ({ kind }: OpenGate): boolean => !!CHOICES[kind].changes_requested;
+
 /** The open gate's decision. A rejection asks twice; changes to the code take a comment here. */
 function Decision({
   ticket,
@@ -318,12 +364,10 @@ function Decision({
   const { send, problem, pending } = useDecision(ticket, gate, onDecided);
   const [armed, setArmed] = useState(false);
   const [asking, setAsking] = useState(!!changes);
-  const canAskHere: boolean =
-    gate.kind === 'code_review' || (gate.kind === 'plan_approval' && !onPlan);
-  const cancels: string = ticket.pull_requests?.length
-    ? 'This cancels the ticket and closes its open pull requests.'
-    : 'This cancels the ticket.';
-  const tip: string = armed ? cancels : approveTip(gate.kind, ticket, unsent);
+  const status: GateDecision = statusOf(armed, asking);
+  // NOTE: a plan takes its comments in the reader, when there is a plan to open.
+  const canAskHere: boolean = !isPlanGate(gate) || !onPlan;
+  const tip: string = armed ? rejectTip(ticket) : APPROVE_TIP[gate.kind](ticket, unsent);
 
   return (
     <div className={cx(FOOTER, 'bg-(--tk-ask-bg)')}>
@@ -346,35 +390,15 @@ function Decision({
         />
       )}
       <div className="flex flex-wrap items-center gap-1.5">
-        {armed ? (
-          <button
-            type="button"
-            disabled={pending}
-            className="tk-btn tk-pri"
-            onClick={() => send('rejected')}
-          >
-            Yes, reject
-          </button>
-        ) : asking ? (
-          <button
-            type="button"
-            disabled={pending || !changes.trim()}
-            className="tk-btn tk-pri"
-            onClick={() => send('changes_requested', changes.trim())}
-          >
-            Send
-          </button>
-        ) : (
-          <button
-            type="button"
-            disabled={pending}
-            className="tk-btn tk-pri"
-            onClick={() => send('approved')}
-          >
-            {APPROVE[gate.kind]}
-          </button>
-        )}
-        {!armed && gate.kind !== 'budget' && (
+        <button
+          type="button"
+          disabled={pending || (status === 'changes_requested' && !changes.trim())}
+          className="tk-btn tk-pri"
+          onClick={() => send(status, status === 'changes_requested' ? changes.trim() : undefined)}
+        >
+          {SEND_LABEL[status] ?? APPROVE[gate.kind]}
+        </button>
+        {!armed && canAskChanges(gate) && (
           <button
             type="button"
             className="tk-btn tk-line"
@@ -427,8 +451,6 @@ export function ReadProblem({ error, trying, retry }: TicketRead) {
     </div>
   );
 }
-
-const isPlanGate = ({ kind }: OpenGate): boolean => kind === 'plan_approval';
 
 /** What this person can do about the ticket now. */
 function Footer({

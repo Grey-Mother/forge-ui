@@ -1,7 +1,7 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useCan, useCreateTicket } from '../api/queries';
 import { PRIORITIES, RISK_LEVELS, TICKET_TYPES, type RiskLevel } from '../api/types';
-import { cx } from '../lib/format';
+import { capital, cx } from '../lib/format';
 import { RISK_MEANS } from '../lib/pipeline';
 import { nextStep, withTags, type TicketDraft } from '../lib/ticketDraft';
 import { toast } from '../lib/toast';
@@ -24,7 +24,6 @@ interface Option {
   disabled?: boolean;
 }
 
-const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 // NOTE: forge calls a ticket without a type "triage", so that one is sent as none.
 const TYPES: Option[] = TICKET_TYPES.map((t) => ({
   value: t === 'triage' ? '' : t,

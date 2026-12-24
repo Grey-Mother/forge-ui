@@ -19,7 +19,7 @@ export const router = createBrowserRouter([
           { index: true, lazy: () => import('./pages/BoardPage') },
           // The pipeline is a view of the board.
           { path: 'pipeline', element: <Navigate to="/?view=pipeline" replace /> },
-          // The board shows all the tickets.
+          // NOTE: the board shows all the tickets.
           { path: 'tickets', element: <Navigate to="/" replace /> },
           { path: 'tickets/:id', lazy: () => import('./pages/TicketPage') },
           // Designs are artifacts of type design.
