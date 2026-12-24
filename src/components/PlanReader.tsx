@@ -8,15 +8,16 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
-import { useArtifact, useCan } from '../api/queries';
+import { useArtifact, useCan, type TicketRead } from '../api/queries';
 import type { ArtifactSummary, OpenGate, TicketSummary } from '../api/types';
 import { isLink } from '../lib/artifacts';
+import { isAtSameGate } from '../lib/board';
 import { cx } from '../lib/format';
 import { isStill, useMedia } from '../lib/media';
 import * as Plan from '../lib/planComments';
 import { ArtifactContent, ContentSkeleton } from './ArtifactLink';
 import { Markdown } from './Markdown';
-import { useDecision } from './TicketPanel';
+import { ReadProblem, useDecision } from './TicketPanel';
 import { Icon } from './ui';
 
 /** Changes what the person wrote about this plan, given as it is at that moment. */
@@ -496,13 +497,24 @@ function Content({
   );
 }
 
+/** Why the plan on screen takes no comments and no decision. */
+function whyNoGate(waits: boolean, canDecide: boolean): string {
+  if (!waits) return 'It is not waiting for approval, so it takes no comments.';
+  if (!canDecide) return 'It waits for an approver.';
+
+  return 'Reading the newest plan…';
+}
+
 /** A ticket's plan at full size over the board. While it waits for approval it takes comments. */
 export function PlanReader({
   ticket,
+  read,
   artifact,
   ...reading
 }: {
   ticket: TicketSummary;
+  /** The read of the ticket that the plan comes from. */
+  read: TicketRead;
   artifact: ArtifactSummary;
   draft: Plan.PlanDraft;
   onDraft: EditDraft;
@@ -511,7 +523,9 @@ export function PlanReader({
 }) {
   const canDecide: boolean = useCan('gates:decide');
   const waits: boolean = ticket.gate?.kind === 'plan_approval';
-  const gate: OpenGate | undefined = waits && canDecide ? ticket.gate : undefined;
+  // NOTE: a gate newer than the read is for a plan that is not the one on screen.
+  const isCurrent: boolean = isAtSameGate(ticket, read.ticket);
+  const gate: OpenGate | undefined = waits && canDecide && isCurrent ? ticket.gate : undefined;
   return (
     <section
       aria-label={`Plan for ${ticket.key}`}
@@ -537,13 +551,8 @@ export function PlanReader({
         <h2 className="line-clamp-2 text-[26px] leading-[1.15] font-semibold tracking-[-0.025em] [overflow-wrap:anywhere]">
           {ticket.title}
         </h2>
-        {!gate && (
-          <p className="text-muted">
-            {waits
-              ? 'It waits for an approver.'
-              : 'It is not waiting for approval, so it takes no comments.'}
-          </p>
-        )}
+        {!gate && <p className="text-muted">{whyNoGate(waits, canDecide)}</p>}
+        <ReadProblem {...read} />
       </header>
       <Content ticket={ticket} artifact={artifact} gate={gate} {...reading} />
     </section>

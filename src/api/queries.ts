@@ -3,6 +3,7 @@ import {
   useSuspenseQuery,
   useQueryClient,
   useIsMutating,
+  useMutationState,
   MutationCache,
   QueryClient,
   QueryCache,
@@ -178,14 +179,29 @@ export function useTicket(id: string) {
   }).data;
 }
 
-/** The same, beside the board: no suspense, and nothing until forge has answered. */
-export function useTicketQuietly(id?: string): Ticket | undefined {
+/** A ticket as last read, and why the newest read failed when it did. */
+export interface TicketRead {
+  ticket?: Ticket;
+  error?: Error;
+  trying: boolean;
+  retry: () => void;
+}
+
+/** The same, beside the board: no suspense, and no ticket until forge has answered. */
+export function useTicketQuietly(id?: string): TicketRead {
   const refetching: Refetching = useRefetching();
-  return useQuery({
+  const { data, error, isFetching, refetch } = useQuery({
     queryKey: ['tickets', id],
     queryFn: id ? () => api.getTicket(id) : skipToken,
     ...refetching,
-  }).data;
+  });
+
+  return {
+    ticket: data,
+    error: error ?? undefined,
+    trying: isFetching,
+    retry: () => void refetch(),
+  };
 }
 
 /** What forge has on one run. `missing` when it serves no such run, as a forge up to 1.3.0. */
@@ -237,12 +253,26 @@ export const useHealth = () =>
 
 const say = (error: Error) => toast(error.message);
 
+/**
+ * What to do once forge has answered. It runs also when what asked is no longer on the page, where
+ * `mutate`'s own callbacks do not, so what it does must fit whatever the page shows by then.
+ */
+export interface OnAnswer<Answer, Sent = unknown> {
+  onSuccess?: (answer: Answer, sent: Sent) => void;
+  onError?: (refusal: Error) => void;
+}
+
 /** Creates a ticket. The dialog shows forge's refusal itself: a toast would sit behind it. */
-export function useCreateTicket() {
+export function useCreateTicket({ onSuccess, onError }: OnAnswer<Ticket> = {}) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: api.createTicket,
-    onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
+    onSuccess: (ticket, body) => {
+      onSuccess?.(ticket, body);
+
+      return qc.invalidateQueries({ queryKey: LIST_KEY });
+    },
+    onError: (refusal) => onError?.(refusal),
   });
 }
 
@@ -381,7 +411,9 @@ function sayOutcome(sent: Sent, change: TicketChange): void {
  * A move, a new rank, a start or a cancel. The board shows the change before forge answers;
  * when forge refuses (a stale move is a 409) the ticket goes back and a toast says why.
  */
-export function useTicketAction() {
+export function useTicketAction({
+  onSuccess,
+}: Pick<OnAnswer<Sent, TicketChange>, 'onSuccess'> = {}) {
   const qc = useQueryClient();
   return useMutation<Sent, Error, TicketChange, TicketSummary | undefined>({
     mutationKey: TICKET_MUTATION,
@@ -394,7 +426,10 @@ export function useTicketAction() {
       const reason: string = plainReason(error.message, ticket);
       toast(reason);
     },
-    onSuccess: sayOutcome,
+    onSuccess: (sent, change) => {
+      sayOutcome(sent, change);
+      onSuccess?.(sent, change);
+    },
     onSettled: () => refreshAfterLast(qc),
   });
 }
@@ -402,21 +437,53 @@ export function useTicketAction() {
 /** `ticketId` when the caller wants the ticket read once it is decided. */
 type GateDecided = { ticketId?: string; gateId: string; body: DecideGate };
 
+const GATE_MUTATION = [...TICKET_MUTATION, 'gate'] as const;
+
 /**
  * Decides a ticket's open gate, and answers the ticket as it is then, when asked for and when it
  * can be read. The dialog shows forge's refusal itself, so there is no toast.
  */
-export function useDecideGate() {
+export function useDecideGate({
+  onSuccess,
+  onError,
+}: OnAnswer<Ticket | undefined, GateDecided> = {}) {
   const qc = useQueryClient();
   return useMutation({
-    mutationKey: TICKET_MUTATION,
+    mutationKey: GATE_MUTATION,
     mutationFn: async ({ ticketId, gateId, body }: GateDecided): Promise<Ticket | undefined> => {
       await api.decideGate(gateId, body);
 
       return ticketId ? readDecided(ticketId) : undefined;
     },
+    onSuccess: (now, sent) => onSuccess?.(now, sent),
+    onError: (refusal) => onError?.(refusal),
     onSettled: () => refreshAfterLast(qc),
   });
+}
+
+/** How the last decision sent for a gate stands. */
+export interface SentDecision {
+  pending: boolean;
+  refusal?: Error;
+}
+
+const isForGate = (variables: unknown, gateId: string): boolean =>
+  typeof variables === 'object' &&
+  variables !== null &&
+  'gateId' in variables &&
+  variables.gateId === gateId;
+
+/** Read from the client, not from who sent it: its ticket may have been closed and opened since. */
+export function useSentDecision(gateId: string): SentDecision {
+  const sent = useMutationState({
+    filters: {
+      mutationKey: GATE_MUTATION,
+      predicate: ({ state }) => isForGate(state.variables, gateId),
+    },
+    select: ({ state }) => state,
+  }).at(-1);
+
+  return { pending: sent?.status === 'pending', refusal: sent?.error ?? undefined };
 }
 
 /** Saves an edit. The dialog shows forge's refusal itself, so there is no toast. */

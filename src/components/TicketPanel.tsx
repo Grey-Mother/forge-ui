@@ -5,8 +5,9 @@ import {
   useDecideGate,
   useNameOf,
   useRuns,
+  useSentDecision,
   useTicketAction,
-  useTicketQuietly,
+  type TicketRead,
 } from '../api/queries';
 import type {
   ArtifactSummary,
@@ -250,37 +251,38 @@ const APPROVE: Record<GateKind, string> = {
   budget: 'Approve more budget',
 };
 
-/** Sends a person's decision to forge, and keeps its refusal to show. */
+/**
+ * Sends a person's decision to forge. A toast always says what came of it, since the ticket may be
+ * closed or lose its gate meanwhile; a refusal also shows beside the buttons.
+ */
 export function useDecision(
   ticket: TicketSummary,
   gate: OpenGate,
   onDecided: (rejected: boolean) => void,
 ) {
-  const decide = useDecideGate();
-  const [problem, setProblem] = useState<string>();
+  const { pending, refusal } = useSentDecision(gate.id);
+  const problem: string | undefined = refusal && Board.plainReason(refusal.message, ticket);
+  const decide = useDecideGate({
+    onSuccess: (now, { body: { status } }) => {
+      const said: string = `${ticket.key}: ${CHOICES[gate.kind][status]?.done}.`;
+      toast(now ? Board.moveOutcome(now, 'done') : said);
+      // NOTE: a failed merge can be tried again, so its ticket stays open.
+      if (!now || !Board.mergeErrorOf(now)) onDecided(status === 'rejected');
+    },
+    onError: ({ message }) => toast(`${ticket.key}: ${Board.plainReason(message, ticket)}`),
+  });
+
   const send = (status: GateDecision, comment?: string) => {
-    setProblem(undefined);
     // NOTE: forge takes an approve even when the merge then fails, so ask where the ticket is.
     const merges: boolean = gate.kind === 'code_review' && status === 'approved';
-    decide.mutate(
-      {
-        ...(merges && { ticketId: ticket.id }),
-        gateId: gate.id,
-        body: { status, ...(comment && { comment }) },
-      },
-      {
-        onSuccess: (now) => {
-          const said: string = `${ticket.key}: ${CHOICES[gate.kind][status]?.done}.`;
-          toast(now ? Board.moveOutcome(now, 'done') : said);
-          // NOTE: a failed merge can be tried again, so its ticket stays open.
-          if (!now || !Board.mergeErrorOf(now)) onDecided(status === 'rejected');
-        },
-        onError: (refusal: Error) => setProblem(Board.plainReason(refusal.message, ticket)),
-      },
-    );
+    decide.mutate({
+      ...(merges && { ticketId: ticket.id }),
+      gateId: gate.id,
+      body: { status, ...(comment && { comment }) },
+    });
   };
 
-  return { send, problem, pending: decide.isPending };
+  return { send, problem, pending };
 }
 
 /** The open gate's decision. A rejection asks twice; changes to the code take a comment here. */
@@ -374,7 +376,7 @@ function Decision({
 }
 
 function Start({ ticket, onStarted }: { ticket: TicketSummary; onStarted: () => void }) {
-  const act = useTicketAction();
+  const act = useTicketAction({ onSuccess: onStarted });
   const move: Board.Move | undefined = Board.moveOf(ticket);
   if (!move) return null;
   return (
@@ -383,7 +385,7 @@ function Start({ ticket, onStarted }: { ticket: TicketSummary; onStarted: () => 
         type="button"
         className="tk-btn tk-pri self-start"
         disabled={act.isPending}
-        onClick={() => act.mutate({ ticket, ...move }, { onSuccess: onStarted })}
+        onClick={() => act.mutate({ ticket, ...move })}
       >
         Start ticket
       </button>
@@ -391,11 +393,34 @@ function Start({ ticket, onStarted }: { ticket: TicketSummary; onStarted: () => 
   );
 }
 
+/** Says why forge did not let the ticket be read, with a way to ask again. */
+export function ReadProblem({ error, trying, retry }: TicketRead) {
+  if (!error) return null;
+
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2">
+      <p className="text-bad min-w-0 flex-1 [overflow-wrap:anywhere]">{error.message}</p>
+      <button type="button" disabled={trying} className="tk-btn tk-line" onClick={retry}>
+        {trying ? 'Trying…' : 'Try again'}
+      </button>
+    </div>
+  );
+}
+
+const isPlanGate = ({ kind }: OpenGate): boolean => kind === 'plan_approval';
+
 /** What this person can do about the ticket now. */
-function Footer({ ticket, ...deciding }: Deciding & { ticket: TicketSummary }) {
+function Footer({
+  ticket,
+  read,
+  ...deciding
+}: Deciding & { ticket: TicketSummary; read: TicketRead }) {
   const canDecide: boolean = useCan('gates:decide');
   const canWrite: boolean = useCan('tickets:write');
   const { gate } = ticket;
+  // NOTE: the plan comes from another read than the gate, and may still be the one before it.
+  if (gate && canDecide && isPlanGate(gate) && !Board.isAtSameGate(ticket, read.ticket))
+    return <p className={cx(FOOTER, 'text-muted')}>The plan has to be read before a decision.</p>;
   // NOTE: by gate, so what was armed for one never decides the next.
   if (gate && canDecide)
     return <Decision key={gate.id} ticket={ticket} gate={gate} {...deciding} />;
@@ -427,10 +452,18 @@ const DOT = 'mt-[7px] size-[5px] flex-none rounded-full bg-(--tk-faint)';
 /** The open ticket, beside the board: what it is, what it made, and what a person can do. */
 export function TicketPanel({
   ticket: listed,
+  read,
   onClose,
   ...deciding
-}: Deciding & { ticket: TicketSummary; onPlan: () => void; onClose: () => void }) {
-  const full: Ticket | undefined = useTicketQuietly(listed.id);
+}: Deciding & {
+  /** The ticket as the board's list has it. */
+  ticket: TicketSummary;
+  /** The same one read on its own, with its plan and its runs. */
+  read: TicketRead;
+  onPlan: () => void;
+  onClose: () => void;
+}) {
+  const full: Ticket | undefined = read.ticket;
   // NOTE: the board's copy leads, since a change shows there first.
   const ticket = { ...listed, gates: full?.gates };
   const column = Board.COLUMNS.find((c) => c.id === Board.columnOf(ticket));
@@ -462,6 +495,7 @@ export function TicketPanel({
         <Status ticket={ticket} />
       </header>
       <div className="mx-5 min-h-0 flex-auto overflow-x-hidden overflow-y-auto border-t border-dashed border-(--tk-faint) pb-3">
+        <ReadProblem {...read} />
         <Cut title="Ticket">
           <Markdown className="text-body leading-[1.5] text-(--tk-text)">
             {ticket.description}
@@ -497,6 +531,7 @@ export function TicketPanel({
       </div>
       <Footer
         ticket={listed}
+        read={read}
         {...deciding}
         // NOTE: without a plan to open, its changes are asked for right here.
         onPlan={plan && deciding.onPlan}

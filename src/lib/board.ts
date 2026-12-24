@@ -54,6 +54,12 @@ export const columnOf = (t: Pick<TicketSummary, 'station' | 'status'>): ColumnId
 /** Forge waits for a person to act on the ticket. */
 export const isWaiting = (t?: Pick<TicketSummary, 'status'>): boolean => t?.status === 'waiting';
 
+/** Whether two reads of a ticket show the same open gate, so what one has belongs to the other. */
+export const isAtSameGate = (
+  a: Pick<TicketSummary, 'gate'>,
+  b?: Pick<TicketSummary, 'gate'>,
+): boolean => !!a.gate && a.gate.id === b?.gate?.id;
+
 /** Cancelled, failed and rolled back: out of the factory without shipping. */
 export const isClosed = (t: Pick<TicketSummary, 'status'>) =>
   t.status === 'cancelled' || t.status === 'failed' || t.status === 'rolled_back';

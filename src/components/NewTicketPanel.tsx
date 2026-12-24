@@ -203,10 +203,29 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** Sends the draft to forge, unless a tag is wrong; what forge refuses stays to be fixed. */
-function useCreate({ draft, onDraft }: Editing, onCreated: () => void) {
-  const create = useCreateTicket();
+interface Creating {
+  submit: (status: 'ready' | 'in_progress') => void;
+  problem?: string;
+  pending: boolean;
+}
+
+/**
+ * Sends the draft to forge, unless a tag is wrong; what forge refuses stays to be fixed. The board
+ * keeps this with the draft, so a panel opened again knows of a ticket still on its way.
+ */
+export function useCreate({ draft, onDraft }: Editing, onCreated: () => void): Creating {
   const [problem, setProblem] = useState<string>();
+  const create = useCreateTicket({
+    onSuccess: (ticket) => {
+      toast(createdText(ticket));
+      onCreated();
+    },
+    onError: ({ message }) => {
+      setProblem(message);
+      toast(`New ticket: ${message}`);
+    },
+  });
+
   const submit = (status: 'ready' | 'in_progress') => {
     if (nextStep(draft) || create.isPending) return;
     const { tags, tag, tagProblem, ...text } = withTags(draft, draft.tag, true);
@@ -215,13 +234,7 @@ function useCreate({ draft, onDraft }: Editing, onCreated: () => void) {
     const body = toCreateTicket({ ...text, tags: tags.join(','), status });
     if (isInvalid(body)) return setProblem(Object.values(body.problems).join(' '));
     setProblem(undefined);
-    create.mutate(body, {
-      onSuccess: (ticket) => {
-        toast(createdText(ticket));
-        onCreated();
-      },
-      onError: (refusal: Error) => setProblem(refusal.message),
-    });
+    create.mutate(body);
   };
 
   return { submit, problem, pending: create.isPending };
@@ -230,11 +243,10 @@ function useCreate({ draft, onDraft }: Editing, onCreated: () => void) {
 /** A new ticket, written on the paper it will be read on. The board keeps the draft. */
 export function NewTicketPanel({
   onClose,
-  onCreated,
+  creating: { submit, problem, pending },
   ...editing
-}: Editing & { onClose: () => void; onCreated: () => void }) {
+}: Editing & { onClose: () => void; creating: Creating }) {
   const { draft, onDraft } = editing;
-  const { submit, problem, pending } = useCreate(editing, onCreated);
   const isOff: boolean = pending || !!nextStep(draft);
   return (
     <Receipt>
@@ -259,6 +271,8 @@ export function NewTicketPanel({
           <input
             autoFocus
             value={draft.title}
+            // NOTE: the draft is cleared once forge has the ticket, so nothing is added meanwhile.
+            readOnly={pending}
             maxLength={TITLE_MAX}
             onChange={(e) => onDraft((d) => ({ ...d, title: e.target.value }))}
             placeholder="Title"
@@ -270,7 +284,10 @@ export function NewTicketPanel({
             {lineOf(draft)}
           </span>
         </header>
-        <div className="mx-5 min-h-0 flex-auto overflow-y-auto border-t border-dashed border-(--tk-faint) pb-3">
+        <div
+          inert={pending}
+          className="mx-5 min-h-0 flex-auto overflow-y-auto border-t border-dashed border-(--tk-faint) pb-3"
+        >
           <Part title="Ticket">
             <textarea
               value={draft.description}
