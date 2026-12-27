@@ -279,8 +279,8 @@ export function McpSetup({ me }: { me: Me }) {
                 className="border-line grid gap-2 rounded-xl border p-3"
               >
                 <p className="text-body font-semibold [overflow-wrap:anywhere]">
-                  Copy “{created.name}” now: it is not shown again. It is already in the setup
-                  above.
+                  Copy “{created.name}” now: it is not shown again.
+                  {!signsIn && ' It is already in the setup above.'}
                 </p>
                 <Code text={created.token} label="the token" secret />
                 <button type="button" className="btn btn-sm justify-self-end" onClick={forget}>

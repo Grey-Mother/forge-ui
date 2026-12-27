@@ -92,7 +92,9 @@ it('fills a new token into the setup of every client that cannot sign in by itse
   expect(screen.getByText(/claude mcp add/).textContent).toBe(
     `claude mcp add --transport http --scope user forge ${MCP_URL}`,
   );
+  expect(screen.queryByText(/already in the setup/)).toBeNull();
   await userEvent.click(screen.getByRole('radio', { name: 'Cursor' }));
+  expect(screen.getByText(/already in the setup/)).toBeVisible();
   expect(JSON.parse(screen.getByText(/mcpServers/).textContent ?? '')).toEqual({
     mcpServers: { forge: { url: MCP_URL, headers: { Authorization: 'Bearer forge_secret' } } },
   });
