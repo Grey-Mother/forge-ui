@@ -1,4 +1,6 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { expect, it } from 'vitest';
 import { CARD_WIDTH, cardAt, describeElement } from './comment';
 
@@ -27,6 +29,26 @@ it('says where an element is: its tag, its text and the components round it', ()
     text: 'Save now',
     components: ['SaveButton', 'Toolbar'],
   });
+});
+
+it('leaves out a token typed in the field from a dev comment', async () => {
+  function TokenField() {
+    const [token, setToken] = useState('');
+    return (
+      <label data-secret>
+        Token
+        <input type="password" value={token} onChange={(e) => setToken(e.target.value)} />
+      </label>
+    );
+  }
+
+  const token: string = 'sk-ant-oat01-made-up';
+  render(<TokenField />);
+  const field: HTMLElement = screen.getByLabelText('Token');
+  await userEvent.type(field, token);
+  const comment: string = JSON.stringify(describeElement(field));
+  expect(field).toHaveValue(token);
+  expect(comment).not.toContain(token);
 });
 
 it('keeps a card inside the window, wherever its pin is', () => {

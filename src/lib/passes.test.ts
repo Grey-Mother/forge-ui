@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { Gate, GateKind, RunStatus, Station, RunSummary, Ticket } from '../api/types';
+import type { RunSummary, RunStatus, RunUsage } from '../api/types';
+import type { GateKind, Station, Ticket, Gate } from '../api/types';
 import { duration, money } from './format';
-import { loopReason, passCount, passNodes, stationCost, ticketCost, uncosted } from './passes';
+import { stationCost, loopReason, ticketCost, costLabel, paymentOf } from './passes';
+import { passCount, passNodes, uncosted, spentOn } from './passes';
 
 const runs = (...list: [Station, RunStatus, number?][]): RunSummary[] =>
   list.map(([station, status, cost_usd], i) => ({
@@ -201,6 +203,96 @@ it('knows a free ticket from one whose runs sent no cost, and counts the runs th
   expect(ticketCost({ cost_usd: 0, runs: runs(['plan', 'succeeded', 0]) })).toBe(0);
   expect(ticketCost({ cost_usd: 0, runs: [] })).toBe(0);
   expect(uncosted(silent)).toBe(2);
+});
+
+describe('who paid for a run', () => {
+  const run = (over: Partial<RunSummary>): RunSummary => ({
+    id: 'r',
+    station: 'build',
+    status: 'succeeded',
+    attempt: 1,
+    ...over,
+  });
+  const usage: RunUsage = {
+    input_tokens: 1_000,
+    output_tokens: 200,
+    reasoning_tokens: 30,
+    cache_read_tokens: 4_000,
+    cache_write_tokens: 5,
+  };
+
+  it.each<{ over: Partial<RunSummary>; payer?: string; reason?: string; spent?: string }>([
+    { over: { paid_by: 'plan' }, payer: 'Claude plan', spent: '5.2K tokens' },
+    { over: { paid_by: 'gateway', cost_usd: 1.5 }, payer: 'LiteLLM', spent: '$1.50' },
+    {
+      over: { paid_by: 'gateway', cost_usd: 1.5, status: 'failed', fallback_reason: 'refused' },
+      payer: 'LiteLLM',
+      reason: 'Claude refused the creator’s token',
+      spent: '$1.50',
+    },
+    {
+      over: { paid_by: 'gateway', status: 'running', fallback_reason: 'no_token' },
+      payer: 'LiteLLM',
+      reason: 'the ticket’s creator has no Claude token',
+    },
+    {
+      over: { paid_by: 'plan', status: 'failed', fallback_reason: 'limit' },
+      payer: 'The plan could not pay',
+      reason: 'the creator’s plan reached its limit',
+    },
+    {
+      over: { paid_by: 'plan', status: 'failed', fallback_reason: 'no_token' },
+      payer: 'The plan could not pay',
+      reason: 'the ticket’s creator has no Claude token',
+    },
+    {
+      over: { paid_by: 'gateway', status: 'failed', fallback_reason: 'limit' },
+      payer: 'LiteLLM',
+      reason: 'the creator’s plan reached its limit',
+    },
+    { over: { cost_usd: 0.62 }, spent: '$0.62' },
+    { over: {} },
+  ])('says $payer, $reason and $spent for $over', ({ over, payer, reason, spent }) => {
+    const record: RunSummary = run(over);
+    expect(paymentOf(record)).toEqual(payer && { payer, reason });
+    expect(spentOn(record, usage)).toBe(spent);
+  });
+
+  it('has no token count for a plan run whose usage is not known', () => {
+    expect(spentOn(run({ paid_by: 'plan' }))).toBeUndefined();
+    expect(spentOn(run({ paid_by: 'plan' }), { model: 'claude-opus-5-5' })).toBeUndefined();
+  });
+
+  it('misses no cost of a run on a plan, but does of a LiteLLM run that never reported', () => {
+    const ended: RunSummary[] = [
+      run({ paid_by: 'plan' }),
+      run({ paid_by: 'plan', status: 'failed', fallback_reason: 'limit' }),
+      run({ paid_by: 'gateway', status: 'failed', fallback_reason: 'no_token' }),
+    ];
+    expect(uncosted(ended)).toBe(1);
+  });
+
+  it.each([
+    { given: 'only plan runs', others: [], label: 'Claude plan' },
+    {
+      given: 'a plan run and a paid LiteLLM run',
+      others: [run({ paid_by: 'gateway', cost_usd: 1.5 })],
+      label: '$1.50',
+    },
+    {
+      given: 'a plan run and a LiteLLM run that never reported',
+      others: [run({ paid_by: 'gateway', status: 'failed' })],
+      label: '–',
+    },
+    {
+      given: 'a plan run and one its plan could not pay for',
+      others: [run({ paid_by: 'plan', status: 'failed', fallback_reason: 'limit' })],
+      label: '–',
+    },
+  ])('adds up $given to $label', ({ others, label }) => {
+    const ran: RunSummary[] = [run({ paid_by: 'plan' }), ...others];
+    expect(costLabel(stationCost(ran), ran)).toBe(label);
+  });
 });
 
 it('writes money and time short', () => {

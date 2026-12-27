@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Role, Run, Ticket } from '../api/types';
+import type { Role, Run, RunSummary, Ticket } from '../api/types';
 import { toUpdateTicket } from '../components/EditTicketDialog';
 import { ToastProbe, signedIn, toastText, writes } from '../test/helpers';
 import { Component as TicketPage } from './TicketPage';
@@ -195,6 +195,74 @@ describe('the pipeline', () => {
     expect(costs.getByRole('row', { name: 'Review – –' })).toBeInTheDocument();
     expect(costs.getByRole('row', { name: 'Total 3 $5.50' })).toBeInTheDocument();
     expect(screen.getByText('cost so far').nextSibling).toHaveTextContent('$5.50');
+    expect(screen.queryByText(/without sending a cost/)).not.toBeInTheDocument();
+  });
+
+  it.each<{ given: string; over: Partial<RunSummary>; says: string[] }>([
+    {
+      given: 'a plan run',
+      over: { paid_by: 'plan' },
+      says: ['Claude plan', '412K tokens'],
+    },
+    {
+      given: 'a LiteLLM run',
+      over: { paid_by: 'gateway', cost_usd: 1.5 },
+      says: ['LiteLLM', '$1.50'],
+    },
+    {
+      given: 'a LiteLLM run without a token',
+      over: { paid_by: 'gateway', cost_usd: 1.5, fallback_reason: 'no_token' },
+      says: ['LiteLLM', '$1.50', 'the ticket’s creator has no Claude token'],
+    },
+    {
+      given: 'a refused token',
+      over: { paid_by: 'gateway', cost_usd: 1.5, fallback_reason: 'refused' },
+      says: ['LiteLLM', '$1.50', 'Claude refused the creator’s token'],
+    },
+    {
+      given: 'a reached limit',
+      over: { paid_by: 'gateway', cost_usd: 1.5, fallback_reason: 'limit' },
+      says: ['LiteLLM', '$1.50', 'the creator’s plan reached its limit'],
+    },
+  ])('says who paid and why for $given that succeeded', async ({ over, says }) => {
+    const record: RunSummary = {
+      id: 'p',
+      station: 'plan',
+      status: 'succeeded',
+      attempt: 1,
+      ...over,
+    };
+    const usage = { input_tokens: 412_000 };
+    renderTicket(
+      { station: 'plan', cost_usd: over.cost_usd ?? 0, runs: [record] },
+      { runs: { p: { usage } } },
+    );
+    const pipeline = await pipelineOf();
+    const detail = pipeline.getByRole('region', { name: 'Plan' });
+    await waitFor(() => says.forEach((text) => expect(detail).toHaveTextContent(text)));
+    const total: string = over.cost_usd ? '$1.50' : 'Claude plan';
+    expect(pipeline.getByRole('row', { name: `Total 1 ${total}` })).toBeInTheDocument();
+    const stop = pipeline.getByRole('button', { name: /^Plan/ });
+    says.slice(0, 2).forEach((text) => expect(stop).toHaveTextContent(text));
+    expect(screen.queryByText(/\$0/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/without sending a cost/)).not.toBeInTheDocument();
+  });
+
+  it('says the plan could not pay for a run that failed for it, and names no LiteLLM', async () => {
+    const record: RunSummary = {
+      id: 'p',
+      station: 'plan',
+      status: 'failed',
+      attempt: 1,
+      paid_by: 'plan',
+      fallback_reason: 'limit',
+    };
+    renderTicket({ station: 'plan', cost_usd: 0, runs: [record] }, { runs: { p: {} } });
+    const pipeline = await pipelineOf();
+    const detail = pipeline.getByRole('region', { name: 'Plan' });
+    expect(detail).toHaveTextContent('The plan could not pay');
+    expect(detail).toHaveTextContent('the creator’s plan reached its limit');
+    expect(document.body).not.toHaveTextContent('LiteLLM');
     expect(screen.queryByText(/without sending a cost/)).not.toBeInTheDocument();
   });
 

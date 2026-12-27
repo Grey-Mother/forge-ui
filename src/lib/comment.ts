@@ -37,7 +37,11 @@ export function describeElement(el: Element): CommentTarget {
   const shell: Node = el.cloneNode(false);
   // NOTE: a comment goes to a Claude session, and a token on the page must not go with it.
   const isSecret: boolean = !!el.closest('[data-secret]') || !!el.querySelector('[data-secret]');
-  if (isSecret && shell instanceof Element) shell.removeAttribute('href');
+  if (isSecret && shell instanceof Element) {
+    shell.removeAttribute('href');
+    shell.removeAttribute('value');
+  }
+
   return {
     page: location.pathname + location.search,
     element: shell instanceof Element ? shell.outerHTML.replace(/<\/[^>]+>$/, '') : '',

@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Ticket } from '../api/types';
 import { STATIONS } from '../api/types';
-import { money } from '../lib/format';
-import { stationCost, ticketCost, uncosted } from '../lib/passes';
+import { costLabel, stationCost, ticketCost, uncosted } from '../lib/passes';
 import { STATION_LABEL, STATUS_LABEL } from '../lib/pipeline';
 
 const NO_COST = 'This forge does not serve costs yet. They need a forge newer than 1.3.0.';
@@ -32,7 +31,7 @@ export function CostSummary({ ticket, passes }: { ticket: Ticket; passes: number
       <Stat label="passes">{passes}</Stat>
       <Stat label="station runs">{ticket.runs.length}</Stat>
       <Stat label="cost so far" title={costGap(ticket)}>
-        {money(ticketCost(ticket))}
+        {costLabel(ticketCost(ticket), ticket.runs)}
       </Stat>
     </dl>
   );
@@ -63,7 +62,7 @@ export function StationCosts({ ticket }: { ticket: Ticket }) {
                   {STATION_LABEL[station]}
                 </th>
                 <td className={`${CELL} text-right`}>{runs.length || '–'}</td>
-                <td className={`${CELL} text-right`}>{money(stationCost(runs))}</td>
+                <td className={`${CELL} text-right`}>{costLabel(stationCost(runs), runs)}</td>
               </tr>
             );
           })}
@@ -74,7 +73,7 @@ export function StationCosts({ ticket }: { ticket: Ticket }) {
               Total
             </th>
             <td className="pt-2 text-right">{ticket.runs.length}</td>
-            <td className="pt-2 text-right">{money(ticketCost(ticket))}</td>
+            <td className="pt-2 text-right">{costLabel(ticketCost(ticket), ticket.runs)}</td>
           </tr>
         </tfoot>
       </table>

@@ -92,6 +92,7 @@ it.each([
   { method: 'GET', path: '/api/v1/tickets/some-id/runs/some-run/instructions' },
   { method: 'GET', path: '/api/v1/tickets/some-id/%72uns/some-run/instructions' },
   { method: 'GET', path: '/api/v1//tickets/some-id/runs/some-run/../some-run/instructions' },
+  { method: 'GET', path: '/api/v1/tickets/some-id/runs/some-run/ai-credentials/claude' },
   { method: 'GET', path: '/api/v1/budget' },
   { method: 'GET', path: '/api/v1/Budget/' },
 ])('keeps $method $path from the browser', async ({ method, path }) => {
