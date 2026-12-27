@@ -326,6 +326,27 @@ export const createToken = (body: Types.CreateToken) =>
 export const revokeToken = (id: string) =>
   request<void>(`${TOKENS_PATH}/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
+const MY_AI_CREDENTIALS_PATH: string = '/v1/users/me/ai-credentials';
+
+/** The signed-in person's AI plans, without their tokens. A 409 when forge takes none. */
+export const listMyAiCredentials = (): Promise<Types.AiCredential[]> =>
+  listAll<Types.AiCredential>(MY_AI_CREDENTIALS_PATH);
+
+/** Saves the token of one of the signed-in person's AI plans, in place of the last one. */
+export const saveMyAiCredential = (provider: Types.AiProvider, body: Types.SaveAiCredential) =>
+  request<Types.AiCredential>(`${MY_AI_CREDENTIALS_PATH}/${provider}`, {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  });
+
+export const deleteMyAiCredential = (provider: Types.AiProvider) =>
+  request<void>(`${MY_AI_CREDENTIALS_PATH}/${provider}`, { method: 'DELETE' });
+
+export const deleteAiCredential = (userId: string, provider: Types.AiProvider) =>
+  request<void>(`/v1/users/${encodeURIComponent(userId)}/ai-credentials/${provider}`, {
+    method: 'DELETE',
+  });
+
 export const signOut = (): Promise<void> => request<void>('/v1/auth/session', { method: 'DELETE' });
 
 /** Everyone with a place here, removed people included, by email. */

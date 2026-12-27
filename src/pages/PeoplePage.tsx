@@ -7,6 +7,7 @@ import { Dialog } from '../components/Dialog';
 import { RoleMark } from '../components/Engraving';
 import { InvitationCard } from '../components/InvitationCard';
 import { InviteDialog } from '../components/InviteDialog';
+import { PersonPlan } from '../components/PersonPlan';
 import { Avatar, Icon, PageHeader } from '../components/ui';
 import { cx, day } from '../lib/format';
 import {
@@ -40,7 +41,17 @@ function Badge({ children }: { children: ReactNode }) {
   );
 }
 
-function Person({ user, me, added }: { user: User; me: Me; added: ReactNode }) {
+function Person({
+  user,
+  me,
+  added,
+  children,
+}: {
+  user: User;
+  me: Me;
+  added: ReactNode;
+  children?: ReactNode;
+}) {
   return (
     <div className="flex items-center gap-3 max-sm:items-start">
       <Avatar name={user.email} label={nameOf(user)} size={30} pending={isInvited(user)} />
@@ -55,6 +66,7 @@ function Person({ user, me, added }: { user: User; me: Me; added: ReactNode }) {
           </p>
         )}
         <p className="text-muted mt-0.5 text-caption font-normal sm:hidden">{added}</p>
+        {children}
       </div>
     </div>
   );
@@ -95,12 +107,15 @@ interface RowProps {
   /** What an admin can do with this person; left out for everyone else. */
   onOpen?: (open: Open) => void;
   onRestore: (user: User) => void;
+  onPlanRemoved: () => void;
   busy: boolean;
 }
 
 const QUIET = 'text-muted hover:bg-panel2 h-7 rounded-md px-2 text-caption transition-colors';
 
-function RowActions({ user, onOpen, onRestore, busy }: Omit<RowProps, 'me'>) {
+type RowActionsProps = Pick<RowProps, 'user' | 'onOpen' | 'onRestore' | 'busy'>;
+
+function RowActions({ user, onOpen, onRestore, busy }: RowActionsProps) {
   const who: string = nameOf(user);
   if (isRemoved(user)) {
     const restore: string = `Restore as ${ROLE_NAME[user.role]}`;
@@ -143,7 +158,7 @@ function RowActions({ user, onOpen, onRestore, busy }: Omit<RowProps, 'me'>) {
   );
 }
 
-function Row({ user, me, onOpen, onRestore, busy }: RowProps) {
+function Row({ user, me, onOpen, onRestore, onPlanRemoved, busy }: RowProps) {
   const isMe: boolean = user.id === me.id;
   const admin: boolean = !!onOpen && !isMe;
   const actions: ReactNode = isMe ? (
@@ -158,7 +173,11 @@ function Row({ user, me, onOpen, onRestore, busy }: RowProps) {
   return (
     <tr>
       <th scope="row" className="td w-[42%] text-left font-normal max-sm:w-full">
-        <Person user={user} me={me} added={<Added user={user} />} />
+        <Person user={user} me={me} added={<Added user={user} />}>
+          {user.ai_credentials?.map((plan) => (
+            <PersonPlan key={plan.provider} user={user} plan={plan} onRemoved={onPlanRemoved} />
+          ))}
+        </Person>
         {onOpen && <div className="mt-1 ml-[34px] flex flex-wrap sm:hidden">{actions}</div>}
       </th>
       <td className="td whitespace-nowrap max-sm:align-top">
@@ -483,6 +502,7 @@ export function Component() {
           me={me}
           onOpen={canManage ? openDialog : undefined}
           onRestore={(user) => void restore(user)}
+          onPlanRemoved={() => heading.current?.focus()}
           busyId={busyId}
         />
       </div>

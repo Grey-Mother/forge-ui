@@ -3,13 +3,15 @@ import { useNameOf, useRuns, type RunRead } from '../api/queries';
 import type { Gate, GateKind, Station, Ticket } from '../api/types';
 import { STATIONS } from '../api/types';
 import { isWaitingForChecks } from '../lib/board';
-import { ago, cx, money } from '../lib/format';
+import { ago, cx } from '../lib/format';
 import {
   isAgentOn,
   loopReason,
   PASS_LABEL,
   passCount,
   passNodes,
+  paymentOf,
+  spentOn,
   type PassNode,
   type PassState,
   GATE_AFTER,
@@ -213,7 +215,7 @@ function Facts({ node, ticket, read }: { node: PassNode; ticket: Ticket; read?: 
     );
   }
   const time = runTime(read?.run, node.state);
-  const cost = node.run.cost_usd;
+  const spent: string | undefined = spentOn(node.run, read?.run?.usage);
   if (isAgentOn(node.state))
     return (
       <>
@@ -221,12 +223,12 @@ function Facts({ node, ticket, read }: { node: PassNode; ticket: Ticket; read?: 
         {time && <> · {time}</>}
       </>
     );
-  if (!time && cost === undefined) return <>{PASS_LABEL[node.state]}</>;
+  if (!time && !spent) return <>{PASS_LABEL[node.state]}</>;
   return (
     <>
       {time}
-      {time && cost !== undefined && ' · '}
-      {cost !== undefined && money(cost)}
+      {time && spent && ' · '}
+      {spent}
     </>
   );
 }
@@ -258,6 +260,7 @@ function Stop({
 }) {
   const color: string = PASS_COLOR[node.state];
   const quiet: boolean = node.state === 'pending' || node.state === 'skipped';
+  const payer: string | undefined = node.run && paymentOf(node.run)?.payer;
   const loud: boolean = !quiet && node.state !== 'succeeded';
   return (
     <button
@@ -293,10 +296,13 @@ function Stop({
         </span>
         {!quiet && <span className="sr-only">{PASS_LABEL[node.state]}</span>}
       </span>
-      <span className="text-muted flex items-center gap-1.5 text-caption whitespace-nowrap tabular-nums">
+      <span className="text-muted flex items-center gap-1.5 text-caption tabular-nums">
         <Mark state={node.state} />
-        <Facts node={node} ticket={ticket} read={read} />
+        <span>
+          <Facts node={node} ticket={ticket} read={read} />
+        </span>
       </span>
+      {payer && <span className="text-muted text-caption">{payer}</span>}
     </button>
   );
 }

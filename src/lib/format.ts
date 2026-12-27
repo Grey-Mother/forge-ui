@@ -20,6 +20,11 @@ export function money(usd?: number): string {
   return usd > 0 && usd < 0.01 ? '<$0.01' : USD.format(usd);
 }
 
+const COMPACT = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+
+/** A number of tokens, short: `412K tokens`. */
+export const tokens = (count: number): string => `${COMPACT.format(count)} tokens`;
+
 /** A time in full, as this browser writes it. */
 export const dateTime = (iso: string): string => new Date(iso).toLocaleString();
 
