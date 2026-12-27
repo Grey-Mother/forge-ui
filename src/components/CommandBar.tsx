@@ -75,20 +75,13 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
         icon: <Icon name={dark ? 'sun' : 'moon'} />,
         run: () => setPref('theme', dark ? 'light' : 'dark'),
       },
-      { id: 'board', group: 'Go to', label: 'Board', icon: <Icon name="board" />, run: go('/') },
+      { id: 'board', group: 'Go to', label: 'Board', icon: <Icon name="ticket" />, run: go('/') },
       {
         id: 'pipeline',
         group: 'Go to',
         label: 'Board · pipeline view',
         icon: <Icon name="pipeline" />,
         run: go('/?view=pipeline'),
-      },
-      {
-        id: 'tickets',
-        group: 'Go to',
-        label: 'Tickets',
-        icon: <Icon name="ticket" />,
-        run: go('/tickets'),
       },
       {
         id: 'artifacts',

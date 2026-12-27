@@ -93,8 +93,8 @@ export function ContentSkeleton() {
 }
 
 /** What an artifact holds, read when shown: a link, a table, or else Markdown. */
-export function ArtifactContent({ id }: { id: string }) {
-  const { data, error, isPending } = useArtifact(id);
+export function ArtifactContent({ id, modified }: { id: string; modified?: string }) {
+  const { data, error, isPending } = useArtifact(id, modified);
   const link: string | undefined = data && isLink(data.content) ? linkIn(data.content) : undefined;
   const table: string[][] | undefined = useMemo(
     () => (data?.type === 'data' ? tableIn(data.content) : undefined),

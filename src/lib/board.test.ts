@@ -72,23 +72,6 @@ describe('filters', () => {
     expect(Board.matchesFilter(ticket({}), { org: [] })).toBe(true);
   });
 
-  it('clears every facet at once, and keeps the search, the scope and closed', () => {
-    const filter: Board.TicketFilter = {
-      ...Board.NO_FILTER,
-      q: 'rate',
-      scope: 'mine',
-      closed: true,
-      user: ['maya'],
-      org: ['acme'],
-    };
-    expect(Board.clearFacets(filter)).toEqual({
-      ...Board.NO_FILTER,
-      q: 'rate',
-      scope: 'mine',
-      closed: true,
-    });
-  });
-
   it('reads back the filter it wrote to the URL, and keeps the other params', () => {
     const filter: Board.TicketFilter = {
       q: 'rate limit',
@@ -286,25 +269,26 @@ describe('moving a ticket', () => {
     expect(holds.sort()).toEqual([...new Set([Board.columnOf(t), ...takes])].sort());
   });
 
-  it('says where a ticket can go, and why it cannot', () => {
-    expect(Board.moveHint(ticket())).toBe(
-      'Drop GM-007 on Plan to start it, or reorder it in its column.',
+  it('says what a drop does, and why it is refused', () => {
+    const review = { station: 'review', status: 'waiting' } as const;
+    expect(Board.dropHint(ticket(), 'backlog')).toBeUndefined();
+    expect(Board.dropHint(ticket(), 'plan')).toBe('Drop to start it');
+    expect(Board.dropHint(ticket(), 'build')).toBe('It needs a plan first');
+    expect(Board.dropHint(ticket({ ...review, gate: gate('code_review') }), 'done')).toBe(
+      'Drop to open it and merge',
     );
-    expect(
-      Board.moveHint(ticket({ station: 'review', status: 'waiting', gate: gate('code_review') })),
-    ).toBe(
-      'Drop GM-007 on Done to approve its review, which merges it, or reorder it in its column.',
+    expect(Board.dropHint(ticket({ ...review, gate: gate('budget') }), 'done')).toBe(
+      'It reached its spending limit, so decide that first',
     );
-    expect(Board.moveHint(ticket({ station: 'build', status: 'in_progress' }))).toBe(
-      'GM-007 can only be reordered in its column: forge moves it on when its agent finishes.',
+    expect(Board.dropHint(ticket(review), 'done')).toBe('It waits for a person who can approve it');
+    expect(Board.dropHint(ticket({ ...review, status: 'in_progress' }), 'plan')).toBe(
+      'Tickets don’t go back',
     );
-    expect(
-      Board.moveHint(ticket({ station: 'build', status: 'waiting', gate: gate('budget') })),
-    ).toBe(
-      'GM-007 can only be reordered in its column: it reached its spending cap, so decide its budget first.',
+    expect(Board.dropHint(ticket({ station: 'build', status: 'in_progress' }), 'review')).toBe(
+      'Forge moves it when the code is ready',
     );
-    expect(Board.moveHint(ticket({ station: 'deploy', status: 'done' }))).toBe(
-      'GM-007 can only be reordered in its column: it is done.',
+    expect(Board.dropHint(ticket({ station: 'plan', status: 'failed' }), 'build')).toBe(
+      'This ticket is finished',
     );
   });
 
@@ -466,7 +450,7 @@ describe('order', () => {
     const r0 = ticket({ key: 'GM-9', risk: { level: 'R0' }, repositories: ['example/api'] });
     expect(Board.moveOf(r0)?.to).toBe('plan');
     expect(Board.dropsOn(r0, 'build')).toBe(false);
-    expect(Board.moveHint(r0)).toBe('Drop GM-9 on Plan to start it, or reorder it in its column.');
+    expect(Board.dropHint(r0, 'build')).toBe('It needs a plan first');
   });
 
   it('approves the review on a drop in Done, and expects the ticket done on top', () => {

@@ -1,8 +1,10 @@
 import type {
   GateKind,
+  RiskLevel,
   RunStatus,
   Station,
   RunSummary,
+  Ticket,
   TicketStatus,
   TicketSummary,
 } from '../api/types';
@@ -91,4 +93,40 @@ export const STATION_LABEL: Record<Station, string> = {
   build: 'Build',
   review: 'Review',
   deploy: 'Deploy',
+};
+
+const WORKING: Record<Station, string> = {
+  intake: 'Starting…',
+  plan: 'Planning…',
+  build: 'Building…',
+  review: 'Reviewing…',
+  deploy: 'Merging…',
+};
+
+const NEEDS: Record<GateKind, string> = {
+  plan_approval: 'Needs approval',
+  code_review: 'Needs approval',
+  budget: 'Needs budget',
+};
+
+/** What happens to the ticket now, in a word or two. */
+export function doingOf(
+  t: Pick<TicketSummary, 'station' | 'status' | 'gate'> & Pick<Partial<Ticket>, 'gates'>,
+): string {
+  const wasSentBack: boolean = !!t.gates?.some(
+    ({ kind, status }) => kind === 'plan_approval' && status === 'changes_requested',
+  );
+  if (t.status === 'in_progress')
+    return t.station === 'plan' && wasSentBack ? 'Updating plan…' : WORKING[t.station];
+  if (t.status === 'waiting' && t.gate) return NEEDS[t.gate.kind];
+
+  return STATUS_LABEL[t.status];
+}
+
+/** Who has to approve what, by risk. Forge treats a ticket without a risk as the highest. */
+export const RISK_MEANS: Record<RiskLevel, string> = {
+  R0: 'No approval needed',
+  R1: 'A person approves the code',
+  R2: 'A person approves the plan and the code',
+  R3: 'A person approves the plan and the code',
 };

@@ -167,6 +167,41 @@ it('keeps changes in a draft, undoes one, and sends the rest as one R3 ticket', 
   expect(screen.queryByRole('region', { name: 'Draft' })).not.toBeInTheDocument();
 });
 
+it('asks which organization the draft is for when forge has several', async () => {
+  const user = userEvent.setup();
+  const fetch = renderPage();
+  const answer = fetch.getMockImplementation()!;
+  fetch.mockImplementation((url, init) =>
+    url.endsWith('/v1/organizations')
+      ? Promise.resolve(
+          new Response(
+            JSON.stringify({
+              data: [
+                { login: 'acme', name: 'Acme', default: true },
+                { login: 'acme-labs', name: 'acme-labs', default: false },
+              ],
+            }),
+          ),
+        )
+      : answer(url, init),
+  );
+
+  const posts = () => fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
+  await user.click(await screen.findByRole('button', { name: /^3\. Style checker/ }));
+  await user.click(screen.getByRole('switch', { name: 'Run Style checker' }));
+  await user.click(screen.getByRole('button', { name: 'Send for review' }));
+  const picker = await screen.findByRole('combobox', { name: /GitHub organization/ });
+  await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+  expect(picker).toHaveAccessibleDescription('Choose the organization.');
+  expect(picker).toHaveFocus();
+  expect(posts()).toHaveLength(0);
+  await user.selectOptions(picker, 'acme-labs');
+  expect(picker).not.toHaveAttribute('aria-invalid');
+  await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+  expect(JSON.parse(String(posts()[0]?.[1]?.body))).toMatchObject({ organization: 'acme-labs' });
+  await waitFor(() => expect(localStorage.getItem('forge-ui:organization')).toBe('acme-labs'));
+});
+
 it('lets a viewer draft changes, but not send them', async () => {
   const user = userEvent.setup();
   renderPage('viewer');

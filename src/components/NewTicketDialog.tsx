@@ -6,27 +6,20 @@ import type { Organization } from '../api/types';
 import { PRIORITIES, RISK_LEVELS, TICKET_TYPES } from '../api/types';
 import { nudge } from '../lib/nudge';
 import { getPref, setPref } from '../lib/prefs';
+import { TAG_MAX, isTagTooLong, tagsIn } from '../lib/ticketDraft';
 import { toast } from '../lib/toast';
 import { Field, invalidIf, isInvalid, useProblems, type Invalid, type Problems } from './Field';
 import { Dialog } from './Dialog';
 
 /** The longest risk reason forge's contract takes. One of only spaces counts as none. */
-const REASON_MAX: number = 500;
+export const REASON_MAX: number = 500;
 const isTooLong = (reason?: string): boolean => (reason?.trim().length ?? 0) > REASON_MAX;
 const isTicketType = (value?: string): value is TicketType => TICKET_TYPES.some((t) => t === value);
 const isPriority = (value?: string): value is Priority => PRIORITIES.some((p) => p === value);
 const isRiskLevel = (value?: string): value is RiskLevel => RISK_LEVELS.some((r) => r === value);
-const TITLE_MAX: number = 300;
-const TAG_MAX: number = 100;
+export const TITLE_MAX: number = 300;
 /** In forge's own pipeline this level has no gates: it merges with nobody's approval. */
-const isUngated = (level: RiskLevel): boolean => level === 'R0';
-const isTagTooLong = (tag: string): boolean => tag.length > TAG_MAX;
-
-const lines = (s: string) =>
-  s
-    .split(/[\n,]/)
-    .map((l) => l.trim())
-    .filter(Boolean);
+export const isUngated = (level: RiskLevel): boolean => level === 'R0';
 
 /** Done criteria, one per line, without the bullets a person may type. */
 const criteria = (s: string): string[] =>
@@ -35,6 +28,9 @@ const criteria = (s: string): string[] =>
     .map((l) => l.replace(/^\s*[-*]\s+/, '').trim())
     .filter(Boolean);
 
+/** A form's text by field; one the form does not have is left out or undefined. */
+type FormText = Partial<Record<string, string>>;
+
 interface TicketText {
   title: string;
   description: string;
@@ -42,12 +38,12 @@ interface TicketText {
   tags: string[];
 }
 
-function textOf(form: Record<string, string>): TicketText {
+function textOf(form: FormText): TicketText {
   const text: TicketText = {
     title: form.title?.trim() ?? '',
     description: form.description?.trim() ?? '',
     dod: criteria(form.dod ?? ''),
-    tags: lines(form.tags ?? ''),
+    tags: tagsIn(form.tags ?? ''),
   };
 
   return text;
@@ -75,7 +71,7 @@ function listsProblems({ dod, tags }: TicketText): Problems {
 type Choices = Pick<CreateTicket, 'type' | 'priority' | 'risk' | 'status' | 'organization'>;
 
 /** The form's choices that hold one of forge's values; an empty one is left to forge. */
-function choicesOf(form: Record<string, string>): Choices {
+function choicesOf(form: FormText): Choices {
   const reason: string | undefined = form.reason?.trim();
   const choices: Choices = {
     ...(isTicketType(form.type) && { type: form.type }),
@@ -92,12 +88,12 @@ function choicesOf(form: Record<string, string>): Choices {
  * The form has the organization field only when forge works with several. It is then never left
  * to forge: a ticket cannot change its organization later, so a person picks it.
  */
-const organizationProblems = (form: Record<string, string>): Problems => ({
+const organizationProblems = (form: FormText): Problems => ({
   ...(form.organization === '' && { organization: 'Choose the organization.' }),
 });
 
 /** The form's text as the body of POST /v1/tickets, or what is wrong with it. */
-export function toCreateTicket(form: Record<string, string>): CreateTicket | Invalid {
+export function toCreateTicket(form: FormText): CreateTicket | Invalid {
   const text: TicketText = textOf(form);
   const invalid: Invalid | undefined = invalidIf({
     ...wordsProblems(text),
@@ -310,7 +306,7 @@ export function textFieldsOf(form: HTMLFormElement): Record<string, string> {
 }
 
 /** What to say once forge has the ticket: saved to the backlog, or started. */
-function createdText(ticket: Ticket): string {
+export function createdText(ticket: Ticket): string {
   const said: string = isBacklog(ticket)
     ? `${ticket.key} saved to the backlog.`
     : `${ticket.key} started. It is at ${ticket.station}.`;
@@ -318,19 +314,16 @@ function createdText(ticket: Ticket): string {
   return said;
 }
 
-/**
- * Which organization the ticket is for, shown only when forge works with several. It starts at
- * the one the last new ticket was given in this browser, and at none the first time.
- */
+/** Which organization the ticket is for, shown only when forge works with several. */
 function OrganizationField({
   organizations,
+  start,
   problems,
 }: {
   organizations: Organization[];
+  start?: string;
   problems: Problems;
 }) {
-  const last: string = getPref('organization') ?? '';
-  const start: string = organizations.some((o) => o.login === last) ? last : '';
   return (
     <Field
       name="organization"
@@ -354,7 +347,7 @@ function OrganizationField({
 /**
  * Why a ticket cannot be sent yet for what forge said of its organizations, or undefined. A
  * ticket sent without one lands in forge's default organization for good, so nothing is sent
- * until the dialog knows whether there is a choice to make.
+ * until the form knows whether there is a choice to make.
  */
 function organizationsProblem({
   isPending,
@@ -366,26 +359,56 @@ function organizationsProblem({
   return undefined;
 }
 
+interface OrganizationChoice {
+  /** The organizations to pick from; empty when there is no choice to make. */
+  offered: Organization[];
+  /** The one the ticket is for: '' until one is picked, and undefined when there is no choice. */
+  organization?: string;
+  /** Why nothing can be sent yet. */
+  unknown?: string;
+  /** Asks forge again after it failed to say, so the next try can go through. */
+  askAgain: () => void;
+}
+
+/**
+ * The organization of a new ticket: the one `picked`, or else the one the last new ticket was given
+ * in this browser, while forge still has it.
+ */
+export function useOrganizationChoice(picked: string = ''): OrganizationChoice {
+  const { data: choices = [], isPending, error, refetch } = useOrganizations();
+  const wanted: string = picked || getPref('organization');
+  const known: string = choices.some(({ login }) => login === wanted) ? wanted : '';
+  // NOTE: one organization is no choice: forge gives the ticket its only one.
+  const isChoice: boolean = choices.length > 1;
+
+  return {
+    offered: isChoice ? choices : [],
+    organization: isChoice ? known : undefined,
+    // NOTE: with a picker up the person chooses, even when reading the list again has failed since.
+    unknown: isChoice ? undefined : organizationsProblem({ isPending, error }),
+    askAgain: () => {
+      if (error) void refetch();
+    },
+  };
+}
+
+/** Keeps the organization a ticket was given, to start the next one at. */
+export function rememberOrganization({ organization }: CreateTicket): void {
+  if (organization) setPref('organization', organization);
+}
+
 /** Creating a ticket: what is wrong with each field, or forge's refusal as the form's problem. */
 function useCreateSubmit(onClose: () => void, onCreated?: (ticket: Ticket) => void) {
   const create = useCreateTicket();
   const navigate = useNavigate();
-  // NOTE: read here, not in submit: React Query renders again only for what a render has read.
-  const { data: choices = [], isPending, error, refetch } = useOrganizations();
-  // NOTE: one organization is no choice: forge gives the ticket its only one.
-  const offered: Organization[] = choices.length > 1 ? choices : [];
+  const { offered, organization, unknown, askAgain } = useOrganizationChoice();
   const { problems, setProblems, onInput } = useProblems();
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    // NOTE: with a picker up the person chooses, even when reading the list again has failed since.
-    const unknown: string | undefined = offered.length
-      ? undefined
-      : organizationsProblem({ isPending, error });
     if (unknown) {
       setProblems({ form: unknown });
-      // Asks again, so the next try can go through without losing what was typed.
-      if (error) void refetch();
+      askAgain();
       return;
     }
 
@@ -402,7 +425,7 @@ function useCreateSubmit(onClose: () => void, onCreated?: (ticket: Ticket) => vo
     create.mutate(body, {
       onSuccess: (ticket) => {
         const said: string = createdText(ticket);
-        if (body.organization) setPref('organization', body.organization);
+        rememberOrganization(body);
         toast(said);
         onCreated?.(ticket);
         onClose();
@@ -412,7 +435,7 @@ function useCreateSubmit(onClose: () => void, onCreated?: (ticket: Ticket) => vo
     });
   };
 
-  return { problems, onInput, submit, pending: create.isPending, organizations: offered };
+  return { problems, onInput, submit, pending: create.isPending, offered, organization };
 }
 
 function NewTicketButtons({
@@ -460,7 +483,10 @@ export function NewTicketDialog({
   defaults?: Record<string, string>;
   onCreated?: (ticket: Ticket) => void;
 }) {
-  const { problems, onInput, submit, pending, organizations } = useCreateSubmit(onClose, onCreated);
+  const { problems, onInput, submit, pending, offered, organization } = useCreateSubmit(
+    onClose,
+    onCreated,
+  );
   return (
     <Dialog title={title} onClose={onClose}>
       <form onSubmit={submit} onInput={onInput} noValidate className="flex min-h-0 flex-col">
@@ -470,8 +496,8 @@ export function NewTicketDialog({
             picks the repositories to change. Save to backlog keeps the ticket at intake until
             someone moves it to Plan. An R0 ticket is merged without asking anyone.
           </p>
-          {organizations.length > 0 && (
-            <OrganizationField organizations={organizations} problems={problems} />
+          {offered.length > 0 && (
+            <OrganizationField organizations={offered} start={organization} problems={problems} />
           )}
           <TicketFields defaults={defaults} problems={problems} editing={false} />
         </div>

@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { wholePart, wordsIn } from '../lib/planComments';
 import { InlineMarkdown, Markdown } from './Markdown';
 
 it('links an image instead of loading it', () => {
@@ -29,4 +30,50 @@ it('shows text that would hang the parser as it is on a card too', () => {
 it('still renders a long rule as a rule', () => {
   const { container } = render(<Markdown>{'a\n\n' + '-'.repeat(80) + '\n\nb'}</Markdown>);
   expect(container.querySelector('hr')).not.toBeNull();
+});
+
+describe('the lines of a numbered text', () => {
+  const NESTED = '- a\n  - b\n  - c\n- d\n  goes on\n\n1. e\n\n   f\n   g';
+  const TABLE = '| Name | Size |\n| - | - |\n| api | big |\n| web | small |';
+
+  function numbered(text: string): HTMLElement {
+    const { container } = render(<Markdown numbered>{text}</Markdown>);
+
+    return container;
+  }
+
+  it.each([
+    { line: 1, to: 3 },
+    { line: 2, to: 2 },
+    { line: 3, to: 3 },
+    { line: 4, to: 5 },
+    { line: 7, to: 10 },
+  ])('counts a list item with what is nested in it as lines $line to $to', ({ line, to }) => {
+    const plan = numbered(NESTED);
+    const part = plan.querySelector<HTMLElement>(`[data-line="${line}"]`)!;
+    expect(wholePart(plan, part)).toMatchObject({ line, to });
+  });
+
+  it('finds the lines of words picked across nested items', () => {
+    const plan = numbered(NESTED);
+    const range = document.createRange();
+    range.setStart(plan.querySelector('[data-line="1"]')!, 0);
+    range.setEndAfter(plan.querySelector('[data-line="2"]')!);
+    expect(wordsIn(plan, range)).toMatchObject({ line: 1, to: 2 });
+  });
+
+  it('keeps the cells and the rows of a table apart in the quote', () => {
+    const plan = numbered(TABLE);
+    const row = plan.querySelector<HTMLElement>('[data-line="3"]')!;
+    expect(wholePart(plan, row)).toMatchObject({ line: 3, to: 3, quote: 'api | big' });
+    const range = document.createRange();
+    range.selectNodeContents(plan.querySelector('table')!);
+    range.setStart(plan.querySelector('th')!.firstChild!, 0);
+    range.setEnd(plan.querySelector('[data-line="4"] td')!.firstChild!, 3);
+    expect(wordsIn(plan, range)).toMatchObject({
+      line: 1,
+      to: 4,
+      quote: 'Name | Size\napi | big\nweb',
+    });
+  });
 });

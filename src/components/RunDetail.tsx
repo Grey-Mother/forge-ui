@@ -13,10 +13,22 @@ import { openable } from '../lib/artifacts';
 import { ago, cx, dateTime, duration } from '../lib/format';
 import { TOKEN_FIELDS, PASS_LABEL, paymentOf, isAgentOn, isOnPlan, spentOn } from '../lib/passes';
 import type { PassState, PassNode, Payment } from '../lib/passes';
+import type { StepState } from '../lib/pipeline';
 import { ArtifactLink } from './ArtifactLink';
 import { FoldedMarkdown, Markdown } from './Markdown';
-import { STEP_COLOR } from './StationTrack';
 import { Icon } from './ui';
+
+const STEP_COLOR: Record<StepState, string> = {
+  pending: 'var(--color-dim)',
+  skipped: 'var(--color-dim)',
+  cancelled: 'var(--color-soft)',
+  requested: 'var(--color-claude)',
+  running: 'var(--color-claude)',
+  waiting: 'var(--color-human)',
+  succeeded: 'var(--color-ok)',
+  incomplete: 'var(--color-warn)',
+  failed: 'var(--color-bad)',
+};
 
 export const PASS_COLOR: Record<PassState, string> = {
   ...STEP_COLOR,
