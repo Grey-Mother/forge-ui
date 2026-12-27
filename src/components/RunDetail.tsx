@@ -50,7 +50,7 @@ function Elapsed({ since }: { since: string }) {
 }
 
 /** How long a run took, or has been going; undefined when that is not known. */
-export function runTime(run: Run | undefined, state: PassState): ReactNode {
+export function runTime(run: RunSummary | undefined, state: PassState): ReactNode {
   if (!run?.started) return undefined;
   if (run.finished) return duration(Date.parse(run.finished) - Date.parse(run.started));
   return isAgentOn(state) ? <Elapsed since={run.started} /> : undefined;
@@ -429,7 +429,8 @@ function RunFacts({
 
   return (
     <dl className="flex flex-wrap gap-x-8 gap-y-2">
-      <Meta label="time">{runTime(run, state) ?? '–'}</Meta>
+      <Meta label="time">{runTime(record, state) ?? '–'}</Meta>
+      <Meta label="started">{record.started ? ago(record.started) : '–'}</Meta>
       <Meta label={isOnPlan(record) ? 'used' : 'cost'}>{spentOn(record, usage) ?? '–'}</Meta>
       <PaidBy run={record} />
       <Meta label="model">{usage?.model ?? '–'}</Meta>

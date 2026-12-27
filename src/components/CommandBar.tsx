@@ -1,151 +1,246 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { useCan, useNameOf, useTicketsQuietly } from '../api/queries';
+import { useCan, useNameOf, useTicketSearch } from '../api/queries';
 import type { TicketSummary } from '../api/types';
-import { matchesFilter } from '../lib/board';
+import * as Board from '../lib/board';
 import { useBackdrop } from '../lib/dismiss';
+import { editTicketDraft } from '../lib/drafts';
 import { cx } from '../lib/format';
-import { getPref, setPref } from '../lib/prefs';
-import { Icon, StatusIcon } from './ui';
+import { setPref, usePref } from '../lib/prefs';
+import { partsOf, searchTickets, wordsOf } from '../lib/search';
+import { MOD_KEY } from '../lib/shortcut';
+import { ColumnIcon, Icon } from './ui';
 
-interface Command {
+interface Option {
   id: string;
-  group: 'Tickets' | 'Go to' | 'Do';
   label: ReactNode;
+  /** A second line, for what the label does not explain. */
+  sub?: string;
   hint?: string;
   icon: ReactNode;
   run: () => void;
 }
 
-const MAX_TICKETS = 8;
+interface Group {
+  name: string;
+  count?: string;
+  options: Option[];
+}
 
-/** ⌘K anywhere: jump to a ticket or a page, or start something, from one search box. */
-export function CommandBar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const tickets: TicketSummary[] = useTicketsQuietly();
+const MAX_HITS: number = 8;
+/** How many tickets show before anything is typed. */
+const MAX_IDLE: number = 5;
+
+/** The pages, each with other words people may look for it by. */
+const PAGES = [
+  { to: '/', name: 'Home', icon: 'home', also: 'cost time shipped' },
+  { to: '/tickets', name: 'Board', icon: 'ticket', also: 'tickets kanban' },
+  { to: '/tickets?view=pipeline', name: 'Pipeline', icon: 'pipeline', also: 'board view stations' },
+  { to: '/artifacts', name: 'Artifacts', icon: 'artifact', also: 'designs plans files' },
+  { to: '/agents', name: 'Agents', icon: 'agent', also: 'models prompts' },
+  {
+    to: '/members',
+    name: 'Members',
+    icon: 'people',
+    also: 'people users roles invite',
+    admin: true,
+  },
+  {
+    to: '/settings',
+    name: 'Settings',
+    icon: 'settings',
+    also: 'account name theme shortcuts token mcp',
+  },
+] as const;
+
+const Marked = ({ text, words }: { text: string; words: string[] }) =>
+  partsOf(text, words).map((part, i) =>
+    i % 2 ? (
+      <mark key={i} className="text-ink bg-transparent font-semibold">
+        {part}
+      </mark>
+    ) : (
+      part
+    ),
+  );
+
+/** Every word is in the page's name, or starts one of its other words. */
+const isPageFound = (name: string, also: string, words: string[]): boolean =>
+  words.every(
+    (word) =>
+      name.toLowerCase().includes(word) || also.split(' ').some((other) => other.startsWith(word)),
+  );
+
+/** What the search offers for `q`, in groups; an option's place in them is its place for the keys. */
+function useGroups(q: string): {
+  groups: Group[];
+  hits: number;
+  read: ReturnType<typeof useTicketSearch>;
+} {
+  const read = useTicketSearch();
   const nameOf = useNameOf();
   const canWrite: boolean = useCan('tickets:write');
+  const isAdmin: boolean = useCan('users:manage');
+  const canDecide: boolean = useCan('gates:decide');
+  const dark: boolean = usePref('theme') === 'dark';
   const navigate = useNavigate();
-  const [q, setQ] = useState('');
-  const [at, setAt] = useState(0);
+  const go = (to: string) => () => void navigate(to);
+  const words: string[] = wordsOf(q);
+  const typed: string = q.trim();
 
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
-  }, [open]);
-
-  const commands: Command[] = useMemo(() => {
-    const go = (to: string) => () => navigate(to);
-    const found = tickets
-      .filter((t) => matchesFilter(t, { q }, nameOf))
-      .slice(0, q ? MAX_TICKETS : 5)
-      .map<Command>((t) => ({
-        id: t.id,
-        group: 'Tickets',
-        label: (
-          <>
-            <span className="text-soft mr-2 font-mono text-micro">{t.key}</span>
-            {t.title}
-          </>
-        ),
-        hint: `by ${nameOf(t.user_id)}`,
-        icon: <StatusIcon status={t.status} />,
-        run: go(`/tickets/${t.id}`),
-      }));
-    const dark: boolean = getPref('theme') === 'dark';
-    const rest: Command[] = [
-      ...(canWrite
-        ? [
-            {
-              id: 'new',
-              group: 'Do',
-              label: 'New ticket',
-              hint: 'N',
-              icon: <Icon name="plus" />,
-              run: go('/?new'),
-            } as const,
-          ]
-        : []),
-      {
-        id: 'theme',
-        group: 'Do',
-        label: dark ? 'Light mode' : 'Dark mode',
-        icon: <Icon name={dark ? 'sun' : 'moon'} />,
-        run: () => setPref('theme', dark ? 'light' : 'dark'),
-      },
-      { id: 'board', group: 'Go to', label: 'Board', icon: <Icon name="ticket" />, run: go('/') },
-      {
-        id: 'pipeline',
-        group: 'Go to',
-        label: 'Board · pipeline view',
-        icon: <Icon name="pipeline" />,
-        run: go('/?view=pipeline'),
-      },
-      {
-        id: 'artifacts',
-        group: 'Go to',
-        label: 'Artifacts',
-        icon: <Icon name="artifact" />,
-        run: go('/artifacts'),
-      },
-      {
-        id: 'agents',
-        group: 'Go to',
-        label: 'Agents',
-        icon: <Icon name="agent" />,
-        run: go('/agents'),
-      },
-      {
-        id: 'people',
-        group: 'Go to',
-        label: 'People',
-        icon: <Icon name="people" />,
-        run: go('/people'),
-      },
-      {
-        id: 'settings',
-        group: 'Go to',
-        label: 'Settings',
-        icon: <Icon name="settings" />,
-        run: go('/settings'),
-      },
-    ];
-    const needle: string = q.trim().toLowerCase();
-    const named = rest.filter((c) => !needle || String(c.label).toLowerCase().includes(needle));
-    return [...found, ...named];
-  }, [tickets, q, navigate, canWrite, nameOf]);
-
-  const pick = (c: Command | undefined) => {
-    if (!c) return;
-    onClose();
-    c.run();
+  const ticketOption = (t: TicketSummary, byCreator: boolean = false): Option => {
+    const column = Board.COLUMNS.find(({ id }) => id === Board.columnOf(t));
+    return {
+      id: t.id,
+      label: (
+        <>
+          <Marked text={t.title} words={words} />
+          <span className="sr-only">, {column?.name}</span>
+        </>
+      ),
+      sub: byCreator ? `Created by ${nameOf(t.user_id)}` : undefined,
+      hint: t.key,
+      icon: column && <ColumnIcon id={column.id} color={column.color} />,
+      run: go(`/tickets/${t.id}`),
+    };
+  };
+  const pages: Option[] = PAGES.filter((page) => isAdmin || !('admin' in page))
+    .filter(({ name, also }) => isPageFound(name, also, words))
+    .map(({ to, name, icon }) => ({
+      id: name,
+      label: <Marked text={name} words={words} />,
+      icon: <Icon name={icon} />,
+      run: go(to),
+    }));
+  const create = (title: string): Option => ({
+    id: 'new',
+    label: title ? `New ticket “${title}”` : 'New ticket',
+    hint: title ? undefined : 'N',
+    icon: <Icon name="plus" />,
+    run: () => {
+      // NOTE: a ticket already being written keeps its title.
+      if (title) editTicketDraft((draft) => ({ ...draft, title: draft.title || title }));
+      void navigate('/tickets?new');
+    },
+  });
+  const themeName: string = dark ? 'Light mode' : 'Dark mode';
+  const theme: Option = {
+    id: 'theme',
+    label: <Marked text={themeName} words={words} />,
+    icon: <Icon name={dark ? 'sun' : 'moon'} />,
+    run: () => setPref('theme', dark ? 'light' : 'dark'),
   };
 
-  const groups = (['Tickets', 'Do', 'Go to'] as const)
-    .map((g) => [g, commands.filter((c) => c.group === g)] as const)
-    .filter(([, list]) => list.length);
-  const index = (c: Command): number => commands.indexOf(c);
-  const current: number = Math.min(at, commands.length - 1);
+  if (!typed) {
+    const { tickets } = read;
+    const needs: TicketSummary[] = canDecide ? tickets.filter((t) => t.gate) : [];
+    const recent: TicketSummary[] = tickets
+      .filter((t) => !needs.includes(t))
+      .toSorted((a, b) => b.modified.localeCompare(a.modified))
+      .slice(0, Math.max(0, MAX_IDLE - needs.length));
+    const groups: Group[] = [
+      {
+        name: 'Needs approval',
+        count: String(needs.length),
+        options: needs.slice(0, MAX_IDLE).map((t) => ticketOption(t)),
+      },
+      {
+        name: 'Recent',
+        count: `${tickets.length} ${tickets.length === 1 ? 'ticket' : 'tickets'} in all`,
+        options: recent.map((t) => ticketOption(t)),
+      },
+      { name: 'Actions', options: canWrite ? [create(''), theme] : [theme] },
+      { name: 'Go to', options: pages },
+    ];
+
+    return { groups, hits: 0, read };
+  }
+
+  const found = searchTickets(read.tickets, typed, nameOf);
+  const hits: Option[] = found
+    .slice(0, MAX_HITS)
+    .map(({ ticket, byCreator }) => ticketOption(ticket, byCreator));
+  if (found.length > MAX_HITS)
+    hits.push({
+      id: 'all',
+      label: `See all ${found.length} on the board`,
+      icon: <Icon name="arrow" />,
+      // ponytail: the board looks for the text as a whole, so several words apart find less there.
+      run: go(`/tickets?${new URLSearchParams({ q: typed, closed: '1' })}`),
+    });
+  const actions: Option[] = isPageFound(themeName, 'theme', words) ? [theme] : [];
+  const elsewhere: Group[] = [
+    { name: 'Go to', options: pages },
+    { name: 'Actions', options: canWrite ? [...actions, create(typed)] : actions },
+  ];
+  const start: string = typed.toLowerCase();
+  const isNamed: boolean = PAGES.some(({ name }) => name.toLowerCase().startsWith(start));
+  const inTitle: boolean = found.some(({ ticket }) => ticket.title.toLowerCase().includes(start));
+  const tickets: Group = { name: 'Tickets', options: hits };
+  const [goTo, act] = elsewhere as [Group, Group];
+  const groups: Group[] = isNamed && !inTitle ? [goTo, tickets, act] : [tickets, goTo, act];
+
+  return { groups, hits: found.length, read };
+}
+
+const Skeleton = () => (
+  <div role="status" aria-label="Loading tickets" className="grid gap-4 px-2.5 py-3">
+    {[62, 48, 70].map((width) => (
+      <span key={width} className="orbit-sk h-3 rounded" style={{ width: `${width}%` }} />
+    ))}
+  </div>
+);
+
+/** ⌘K anywhere: jump to a ticket or a page, or start something, from one search box. */
+export function CommandBar({ onClose }: { onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [q, setQ] = useState('');
+  const [at, setAt] = useState(0);
+  const { groups, hits, read } = useGroups(q);
+  const shown: Group[] = groups.filter(({ options }) => options.length);
+  const options: Option[] = shown.flatMap((group) => group.options);
+  const current: number = Math.min(at, options.length - 1);
+  const active: Option | undefined = options[current];
   const backdrop = useBackdrop(onClose);
+  const nothing: boolean =
+    !!q.trim() &&
+    !read.loading &&
+    !read.failed &&
+    !hits &&
+    !shown.some(({ name }) => name === 'Go to');
+
+  useEffect(() => {
+    // NOTE: unmounting an open dialog does not give the focus back.
+    const opener = document.activeElement;
+    ref.current?.showModal();
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus();
+    };
+  }, []);
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected=true]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [current, q]);
+
+  const pick = (option?: Option) => {
+    if (!option) return;
+    onClose();
+    option.run();
+  };
 
   return (
-    // NOTE: the native dialog gives focus trapping, Escape and the backdrop.
+    // NOTE: the native dialog gives focus trapping and Escape.
     <dialog
       ref={ref}
       aria-label="Search forge"
-      onClose={() => {
-        onClose();
-        setQ('');
-        setAt(0);
-      }}
+      onClose={onClose}
       {...backdrop}
-      className="mt-[12vh] w-[min(620px,94vw)] overflow-hidden"
+      className="mt-24 max-h-[min(640px,calc(100dvh-120px))] w-[min(620px,94vw)] flex-col overflow-hidden !rounded-[14px] open:flex max-sm:m-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:max-w-none max-sm:!rounded-none"
     >
-      <div className="border-line flex items-center gap-3 border-b px-4">
+      <div className="border-line flex shrink-0 items-center gap-3 border-b px-4">
         <Icon name="search" size={16} className="text-soft shrink-0" />
         <input
+          // It opens on ⌘K for this field alone.
           autoFocus
           value={q}
           onChange={(e) => {
@@ -153,60 +248,97 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
             setAt(0);
           }}
           onKeyDown={(e) => {
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            if (e.nativeEvent.isComposing) return;
+            const step: number | undefined = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+            if (step && options.length) {
               e.preventDefault();
-              const step: number = e.key === 'ArrowDown' ? 1 : -1;
-              setAt((current + step + commands.length) % Math.max(commands.length, 1));
+              setAt((current + step + options.length) % options.length);
             }
-            if (e.key === 'Enter') pick(commands[current]);
+            if (e.key === 'Enter') pick(active);
           }}
           role="combobox"
           aria-expanded="true"
           aria-controls="command-list"
-          aria-activedescendant={commands[current] ? `cmd-${commands[current].id}` : undefined}
+          aria-activedescendant={active && `cmd-${active.id}`}
+          aria-label="Search"
           placeholder="Search tickets, pages and actions…"
+          autoComplete="off"
+          spellCheck={false}
           className="placeholder:text-soft h-14 min-w-0 flex-1 bg-transparent text-subtitle outline-none"
         />
-        <kbd className="border-line text-soft rounded border px-1.5 font-mono text-micro">esc</kbd>
+        <button type="button" onClick={onClose} className="btn btn-sm sm:hidden">
+          Close
+        </button>
       </div>
-      <div id="command-list" role="listbox" className="max-h-[min(60vh,440px)] overflow-y-auto p-2">
-        {groups.map(([group, list]) => (
-          <div key={group} role="group" aria-label={group} className="pb-1">
-            <div className="label px-2.5 pt-2 pb-1.5">{group}</div>
-            {list.map((c) => {
-              const on: boolean = index(c) === current;
-              return (
+      <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-2">
+        {read.loading && <Skeleton />}
+        {read.failed && (
+          <div role="alert" className="flex items-center gap-3 px-2.5 py-3 text-body">
+            <span className="flex-1">Can’t show tickets right now</span>
+            <button type="button" className="btn btn-sm" onClick={read.retry}>
+              Try again
+            </button>
+          </div>
+        )}
+        {nothing && (
+          <div role="status" className="px-2.5 py-5">
+            <p className="font-medium [overflow-wrap:anywhere]">Nothing matches “{q.trim()}”</p>
+            <p className="text-muted mt-1 text-body">Maybe it’s your next ticket.</p>
+          </div>
+        )}
+        <div id="command-list" role="listbox" aria-label="Results">
+          {shown.map((group) => (
+            <div key={group.name} role="group" aria-label={group.name} className="pb-1">
+              <div
+                aria-hidden="true"
+                className="text-muted flex justify-between px-2.5 pt-2.5 pb-1.5 text-caption font-medium"
+              >
+                <span>{group.name}</span>
+                <span className="font-mono">{group.count}</span>
+              </div>
+              {group.options.map((option) => (
+                // The keys work from the field, which keeps the focus.
+                // eslint-disable-next-line jsx-a11y/click-events-have-key-events
                 <div
-                  key={c.id}
-                  id={`cmd-${c.id}`}
+                  key={option.id}
+                  id={`cmd-${option.id}`}
                   role="option"
-                  aria-selected={on}
+                  aria-selected={option === active}
                   tabIndex={-1}
-                  onMouseMove={() => setAt(index(c))}
-                  onClick={() => pick(c)}
-                  onKeyDown={(e) => e.key === 'Enter' && pick(c)}
+                  // NOTE: a list that scrolls under a still pointer must not take the highlight.
+                  onPointerMove={(e) =>
+                    (e.movementX || e.movementY) && setAt(options.indexOf(option))
+                  }
+                  onClick={() => pick(option)}
                   className={cx(
-                    'flex h-9 cursor-pointer items-center gap-3 rounded-lg px-2.5 text-body transition-colors',
-                    on ? 'bg-panel2 text-ink' : 'text-muted',
+                    'flex min-h-9.5 cursor-pointer items-center gap-3 rounded-lg px-2.5 py-1 text-body',
+                    option === active && 'bg-panel2',
                   )}
                 >
-                  <span className="grid w-4 shrink-0 place-items-center">{c.icon}</span>
-                  <span className="min-w-0 flex-1 truncate">{c.label}</span>
-                  {c.hint && <span className="label shrink-0">{c.hint}</span>}
-                  {on && <Icon name="corner" size={12} className="text-soft shrink-0" />}
+                  <span className="text-muted grid w-4 shrink-0 place-items-center">
+                    {option.icon}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{option.label}</span>
+                    {option.sub && (
+                      <span className="text-muted block truncate text-caption">{option.sub}</span>
+                    )}
+                  </span>
+                  {option.hint && (
+                    <span className="text-muted shrink-0 font-mono text-caption">
+                      {option.hint}
+                    </span>
+                  )}
                 </div>
-              );
-            })}
-          </div>
-        ))}
-        {!commands.length && (
-          <p className="label px-2.5 py-8 text-center">Nothing in forge matches “{q}”</p>
-        )}
+              ))}
+            </div>
+          ))}
+        </div>
       </div>
-      <div className="border-line label flex gap-4 border-t px-4 py-2">
-        <span>↑↓ move</span>
-        <span>↵ open</span>
-        <span className="ml-auto">⌘K anywhere</span>
+      <div className="border-line text-muted flex shrink-0 gap-4 border-t px-4 py-2 text-caption max-sm:hidden">
+        <span>↑ ↓ move</span>
+        <span>↵ select</span>
+        <span className="ml-auto">{MOD_KEY} K anywhere</span>
       </div>
     </dialog>
   );

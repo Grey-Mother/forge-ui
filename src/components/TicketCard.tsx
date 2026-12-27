@@ -1,7 +1,7 @@
 import type { SyntheticEvent } from 'react';
 import { useCan, useNameOf, useSeveralOrganizations } from '../api/queries';
 import type { GateKind, Priority, TicketSummary } from '../api/types';
-import { isClosed, isWaiting, isWaitingForChecks, isWorking } from '../lib/board';
+import { isClosed, isStopped, isWaiting, isWaitingForChecks, isWorking } from '../lib/board';
 import { cx, dateTime, shortDay } from '../lib/format';
 import { RISK_MEANS, doingOf } from '../lib/pipeline';
 import { rem } from '../lib/scale';
@@ -118,6 +118,13 @@ function CardWork({ ticket }: { ticket: TicketSummary }) {
 
 function CardFoot({ ticket }: { ticket: TicketSummary }) {
   if (isWorking(ticket)) return <CardWork ticket={ticket} />;
+  if (isStopped(ticket))
+    return (
+      <div className={cx(FOOT, 'border-line text-bad border-t')}>
+        <Icon name="no" />
+        Stopped
+      </div>
+    );
   if (isWaiting(ticket)) return <CardAsk ticket={ticket} />;
   // NOTE: no agent to show while the checks run.
   if (!isClosed(ticket) && !isWaitingForChecks(ticket)) return null;

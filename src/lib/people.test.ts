@@ -1,39 +1,5 @@
 import { expect, it } from 'vitest';
-import { isEmail, namesByEmail, readEmails } from './people';
-
-it('reads addresses however they were pasted, each once', () => {
-  expect(
-    readEmails('Noa Levi <Noa@example.com>, "Cohen, Maya" <maya@example.com>;\n theo@example.com'),
-  ).toEqual(['noa@example.com', 'maya@example.com', 'theo@example.com']);
-  expect(readEmails('a@example.com A@example.com\nb@example.com')).toEqual([
-    'a@example.com',
-    'b@example.com',
-  ]);
-  expect(readEmails(' ,; \n')).toEqual([]);
-});
-
-it.each([
-  { text: '"maya@example.com"\nnoa@example.com', emails: ['maya@example.com', 'noa@example.com'] },
-  {
-    text: '"maya@example.com", "noa@example.com"',
-    emails: ['maya@example.com', 'noa@example.com'],
-  },
-  {
-    text: '"maya.example.com", "noa@example.com"',
-    emails: ['maya.example.com', 'noa@example.com'],
-  },
-  { text: '"maya@example.com" <noa@example.com>', emails: ['maya@example.com', 'noa@example.com'] },
-  {
-    text: 'noa@example.com Maya <maya@example.com>',
-    emails: ['noa@example.com', 'maya@example.com'],
-  },
-  { text: "'maya@example.com' <maya@example.com>", emails: ['maya@example.com'] },
-  { text: 'Maya (maya@example.com) <maya@example.com>', emails: ['maya@example.com'] },
-  { text: 'Maya @ Acme <maya@example.com>', emails: ['maya@example.com'] },
-  { text: 'noa@example Maya <maya@example.com>', emails: ['noa@example', 'maya@example.com'] },
-])('reads just the addresses of $text', ({ text, emails }) =>
-  expect(readEmails(text)).toEqual(emails),
-);
+import { isEmail, namesByEmail } from './people';
 
 it.each([
   { text: 'maya@example.com', ok: true },

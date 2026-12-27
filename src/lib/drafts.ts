@@ -9,9 +9,16 @@ interface Drafts {
   plans: Partial<Record<string, PlanDraft>>;
   /** The changes asked for at a gate, by the gate. */
   changes: Partial<Record<string, string>>;
+  /** Unsaved edits of artifacts, by the artifact. */
+  artifacts: Partial<Record<string, ArtifactEdit>>;
 }
 
-const NONE: Drafts = { ticket: BLANK_DRAFT, plans: {}, changes: {} };
+export interface ArtifactEdit {
+  name: string;
+  text: string;
+}
+
+const NONE: Drafts = { ticket: BLANK_DRAFT, plans: {}, changes: {}, artifacts: {} };
 const listeners: Set<() => void> = new Set();
 // NOTE: outside the pages, so leaving the board keeps them. In memory only: signing out loads the
 // app anew, and the next person finds none.
@@ -36,6 +43,10 @@ export const editPlanDraft =
 
 export const writeChanges = (gateId: string, text: string): void =>
   change({ changes: { ...drafts.changes, [gateId]: text } });
+
+/** Keeps an artifact's edit, or with none lets it go. */
+export const editArtifact = (id: string, edit?: ArtifactEdit): void =>
+  change({ artifacts: { ...drafts.artifacts, [id]: edit } });
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);

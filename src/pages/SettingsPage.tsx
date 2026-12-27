@@ -1,135 +1,95 @@
-import { cabinet } from '@lucasmarkes/hairline';
-import { useState, type FormEvent, type ReactNode } from 'react';
-import { API_BASE, isInvalidRequest } from '../api';
-import { useHealth, useMe, useOrganizations, useUpdateMe } from '../api/queries';
+import { useId, type ReactNode } from 'react';
+import { useMe, useOrganizations } from '../api/queries';
 import type { Me, Organization } from '../api/types';
 import { AiPlans } from '../components/AiPlans';
-import { RoleMark } from '../components/Engraving';
-import { Field, useProblems } from '../components/Field';
-import { Figure } from '../components/Figure';
+import { ClientScene } from '../components/ClientScene';
 import { McpSetup } from '../components/McpSetup';
-import { Avatar, PageHeader } from '../components/ui';
+import { Avatar, Icon } from '../components/ui';
 import { cx } from '../lib/format';
-import { nudge } from '../lib/nudge';
-import { MAX_NICKNAME, ROLE_NAME, fullRole, nameOf } from '../lib/people';
+import { useMedia } from '../lib/media';
+import { nameOf } from '../lib/people';
+import { useNickname } from '../lib/nickname';
 import { setPref, usePref } from '../lib/prefs';
-import { toast } from '../lib/toast';
+import { MOD_KEY } from '../lib/shortcut';
+import { accessFor } from '../lib/tokens';
 
-/** One subject of the page: what it is on the left, its card on the right; stacked on a phone. */
-function Section({ title, note, children }: { title: string; note: string; children: ReactNode }) {
+/** One subject of the page: its name on the left, what it holds on the right; stacked on a phone. */
+function Row({
+  title,
+  note,
+  className,
+  children,
+}: {
+  title: string;
+  note?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const id: string = useId();
   return (
     <section
-      aria-label={title}
-      className="border-line grid gap-x-10 gap-y-4 border-t py-8 md:grid-cols-[220px_minmax(0,1fr)]"
+      aria-labelledby={id}
+      className={cx(
+        'border-line grid gap-x-7 gap-y-3 border-t py-7.5 first:border-t-0 max-md:py-6 md:grid-cols-[170px_minmax(0,1fr)]',
+        className,
+      )}
     >
       <div>
-        <h2 className="text-title font-semibold">{title}</h2>
-        <p className="text-muted mt-1 text-body text-pretty">{note}</p>
+        <h2 id={id} className="text-[15px] leading-[1.4] font-semibold tracking-[-0.01em]">
+          {title}
+        </h2>
+        {note && <p className="text-muted mt-1 text-body text-pretty">{note}</p>}
       </div>
-      {children}
+      <div className="min-w-0">{children}</div>
     </section>
   );
 }
 
-const REFUSED: string = 'Forge can’t use this one. Leave out @ and hidden characters.';
-
-/** The person as everyone else sees them, changing while they type, and the field to change it. */
-function Profile({ me }: { me: Me }) {
-  const update = useUpdateMe();
-  const { problems, setProblems, onInput } = useProblems();
-  const [nickname, setNickname] = useState(me.nickname ?? '');
-  const typed: string = nickname.trim();
-  const changed: boolean = typed !== (me.nickname ?? '');
-  const shown: string = nameOf({ ...me, nickname: typed || undefined });
-  const save = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    if (update.isPending || !changed) return;
-    setProblems({});
-    update.mutate(
-      { nickname },
-      {
-        onSuccess: (saved) => {
-          // NOTE: what was typed while it was saving stays.
-          setNickname((now) => (now === nickname ? (saved.nickname ?? '') : now));
-          toast(
-            saved.nickname
-              ? `You are now ${saved.nickname}.`
-              : 'Your nickname is gone. People see your own name again.',
-          );
-        },
-        onError: (error) => {
-          const refused = { nickname: isInvalidRequest(error) ? REFUSED : error.message };
-          setProblems(refused);
-          nudge(form, refused);
-        },
-      },
-    );
-  };
-
+function YourName({ me }: { me: Me }) {
+  const { field, name, saved, problem } = useNickname(me);
   return (
-    <div className="panel overflow-hidden">
-      <div className="flex items-center gap-4 p-5">
-        <Avatar name={me.email} label={shown} size={56} />
-        <div className="min-w-0">
-          <p
-            dir="auto"
-            className="text-left font-serif text-[30px] leading-9 italic [overflow-wrap:anywhere]"
-          >
-            {shown}
-          </p>
-          <p className="text-muted text-caption [overflow-wrap:anywhere]">{me.email}</p>
-        </div>
+    <>
+      <div className="flex items-center gap-3.5">
+        <Avatar name={me.email} label={name.trim() || nameOf(me)} size={40} initials />
+        <input
+          {...field}
+          aria-label="Your name"
+          aria-invalid={!!problem}
+          aria-describedby="name-note"
+          dir="auto"
+          className="field h-9 w-75 min-w-0 py-0 text-subtitle"
+        />
+        <span
+          aria-live="polite"
+          className={cx('text-ok text-body transition-opacity duration-240', !saved && 'opacity-0')}
+        >
+          {saved && 'Saved'}
+        </span>
       </div>
-      <form onSubmit={save} onInput={onInput} noValidate className="border-line border-t p-5">
-        <Field name="nickname" label="Nickname" problems={problems}>
-          {(props) => (
-            <input
-              {...props}
-              value={nickname}
-              onChange={(e) => setNickname(e.target.value)}
-              placeholder={me.name ?? me.email}
-              maxLength={MAX_NICKNAME}
-              autoComplete="nickname"
-              dir="auto"
-              className="field h-9 w-full py-0"
-            />
-          )}
-        </Field>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-muted text-caption">
-            Leave it empty to use the name from your Google account.
-          </p>
-          <button
-            type="submit"
-            className="btn btn-pri ml-auto"
-            aria-disabled={update.isPending || !changed}
-          >
-            {update.isPending ? 'Saving…' : 'Save'}
-          </button>
-        </div>
-      </form>
-      <div className="border-line flex gap-2.5 border-t px-5 py-4">
-        <RoleMark role={me.role} />
-        <p className="text-muted text-caption">
-          <b className="text-ink font-semibold">{ROLE_NAME[me.role]}.</b> {fullRole(me.role)}
-        </p>
-      </div>
-    </div>
+      <p
+        id="name-note"
+        className={cx('mt-2.5 ml-13.5 text-body', problem ? 'text-bad' : 'text-muted')}
+      >
+        {problem ?? `Shown on your tickets. You sign in as ${me.email}.`}
+      </p>
+    </>
   );
 }
 
 const THEMES = [
-  { value: 'light', label: 'Light' },
-  { value: 'dark', label: 'Dark' },
+  { value: 'light', label: 'Light', icon: 'sun' },
+  { value: 'dark', label: 'Dark', icon: 'moon' },
 ] as const;
 
 function ThemePicker() {
   const theme = usePref('theme') === 'dark' ? 'dark' : 'light';
   return (
-    <div role="radiogroup" aria-label="Theme" className="views justify-self-start">
-      {THEMES.map(({ value, label }) => (
-        <label key={value} className="cursor-pointer">
+    <div role="radiogroup" aria-label="Theme" className="bg-panel2 inline-flex rounded-lg p-[3px]">
+      {THEMES.map(({ value, label, icon }) => (
+        <label
+          key={value}
+          className="text-muted has-checked:bg-bg has-checked:text-ink has-checked:shadow-card has-focus-visible:outline-ink flex h-7.5 cursor-pointer items-center gap-2 rounded-md pr-3.5 pl-2.75 text-body font-medium transition-colors has-focus-visible:outline-2"
+        >
           <input
             type="radio"
             name="theme"
@@ -137,6 +97,7 @@ function ThemePicker() {
             checked={theme === value}
             onChange={() => setPref('theme', value)}
           />
+          <Icon name={icon} />
           {label}
         </label>
       ))}
@@ -144,25 +105,33 @@ function ThemePicker() {
   );
 }
 
-function Status({ ok, name, says }: { ok: boolean; name: string; says: string }) {
-  return (
-    <li className="flex items-center gap-2.5">
-      <i className={cx('size-2 rounded-full', ok ? 'bg-ok' : 'bg-bad')} />
-      <span className="font-semibold">{name}</span>
-      <span className="text-muted">{says}</span>
-    </li>
-  );
-}
+const SHORTCUTS: { keys: string[]; does: string; where: string }[] = [
+  { keys: [MOD_KEY, 'K'], does: 'Search', where: 'Anywhere' },
+  { keys: ['N'], does: 'New ticket or artifact', where: 'On Board and Artifacts' },
+  { keys: ['/'], does: 'Find in the list', where: 'On any page with a list' },
+  { keys: ['V'], does: 'Change view', where: 'On Board' },
+];
 
-function Health() {
-  const { data, error, isPending } = useHealth();
-  if (isPending) return <p className="label animate-breathe">asking forge…</p>;
-  if (error) return <p className="text-bad text-body">{error.message}</p>;
+function Shortcuts() {
   return (
-    <ul className="grid gap-2 text-body">
-      <Status ok={data.status === 'ok'} name="forge" says={data.status} />
-      {data.dependencies.map((d) => (
-        <Status key={d.name} ok={d.status === 'healthy'} name={d.name} says={d.status} />
+    <ul className="grid grid-cols-[repeat(auto-fit,minmax(210px,1fr))] gap-x-6 gap-y-4.5">
+      {SHORTCUTS.map(({ keys, does, where }) => (
+        <li key={does} className="flex items-center gap-3.5">
+          <span className="flex w-21 shrink-0 gap-[5px]">
+            {keys.map((key) => (
+              <kbd
+                key={key}
+                className="border-line text-ink grid h-9 min-w-9 place-items-center rounded-lg border bg-(--tk-card) px-2 font-sans text-body font-medium shadow-[0_2px_0_var(--color-line)]"
+              >
+                {key}
+              </kbd>
+            ))}
+          </span>
+          <span className="min-w-0 text-body leading-[1.4]">
+            <span className="block font-medium">{does}</span>
+            <span className="text-muted block">{where}</span>
+          </span>
+        </li>
       ))}
     </ul>
   );
@@ -176,14 +145,11 @@ function Organizations() {
   const organizations: Organization[] = useOrganizations().data ?? [];
   if (!organizations.length) return null;
   return (
-    <Section
-      title="GitHub"
-      note="The organizations forge works in. A ticket belongs to one, and its agents work only there."
-    >
-      <ul aria-label="GitHub organizations" className="panel divide-line divide-y text-body">
+    <Row title="GitHub" note="The organizations forge works in.">
+      <ul aria-label="GitHub organizations" className="grid gap-2 text-body">
         {organizations.map((organization) => (
-          <li key={organization.login} className="flex items-center gap-2.5 px-5 py-3">
-            <span className="font-semibold [overflow-wrap:anywhere]">{organization.name}</span>
+          <li key={organization.login} className="flex items-center gap-2.5">
+            <span className="font-medium [overflow-wrap:anywhere]">{organization.name}</span>
             {organization.default && (
               <span className="label" title="A ticket that names no organization gets this one">
                 default
@@ -192,55 +158,52 @@ function Organizations() {
           </li>
         ))}
       </ul>
-    </Section>
+    </Row>
   );
 }
 
 export function Component() {
   const me = useMe();
+  const isWide: boolean = useMedia('(min-width: 1080px)');
 
   return (
-    <>
-      <PageHeader
-        title="Your"
-        accent="settings."
-        lede="Your name, how it looks, your AI plans and clients, and how forge is."
-      />
-      <div className="mt-2 max-w-[920px] px-6 pb-10">
-        {me && (
-          <Section title="Profile" note="How everyone sees you on tickets and decisions.">
-            <Profile me={me} />
-          </Section>
-        )}
-        <Section title="Appearance" note="Only in this browser.">
-          <ThemePicker />
-        </Section>
-        {me && (
-          <Section title="AI plans" note="Runs of the tickets you create use your own Claude plan.">
-            <AiPlans />
-          </Section>
-        )}
-        {me && (
-          <Section
-            title="MCP"
-            note="Work with forge from Claude Code, Cursor or another AI client."
-          >
-            <McpSetup me={me} />
-          </Section>
-        )}
-        <Organizations />
-        <Section title="Forge" note="The server behind every page. This UI stores nothing itself.">
-          <div className="panel flex items-center gap-x-6 p-5 max-[480px]:flex-col max-[480px]:items-start">
-            <Figure draw={cabinet} className="w-[180px] shrink-0" />
-            <div className="grid min-w-0 gap-4">
-              <Health />
-              <p className="text-muted text-caption">
-                Reached at <code>{API_BASE}</code> on this address.
-              </p>
-            </div>
+    <div className="px-7 pt-5.5 pb-10 max-sm:px-4 max-sm:pt-4">
+      <title>Settings · Grey Mother</title>
+      <h1 className="text-[26px] leading-[1.15] font-semibold tracking-[-0.025em]">Settings</h1>
+      <div className="flex gap-x-7">
+        <div className="min-w-0 basis-[860px]">
+          {me && (
+            <Row title="Your name">
+              <YourName key={me.id} me={me} />
+            </Row>
+          )}
+          <Row title="Theme">
+            <ThemePicker />
+          </Row>
+          <Row title="Shortcuts" className="max-sm:hidden">
+            <Shortcuts />
+          </Row>
+          {me && (
+            <Row title="AI plans" note="Runs of the tickets you create use your own Claude plan.">
+              <AiPlans />
+            </Row>
+          )}
+          {me && (
+            <Row
+              title="Forge in your AI client"
+              note="Run Forge from the chat you already have open. Ask what’s moving, start a ticket, approve a plan, and much more."
+            >
+              <McpSetup me={me} />
+            </Row>
+          )}
+          <Organizations />
+        </div>
+        {me && isWide && (
+          <div className="flex flex-1 shrink-0 basis-[380px] justify-center pt-7.5">
+            <ClientScene access={accessFor(me)} />
           </div>
-        </Section>
+        )}
       </div>
-    </>
+    </div>
   );
 }

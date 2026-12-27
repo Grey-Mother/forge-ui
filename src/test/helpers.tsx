@@ -53,7 +53,7 @@ export function writes(): Write[] {
 
 /** Renders the toast, which the app shell shows and a page test does not mount. */
 export function ToastProbe() {
-  return <output aria-label="toast">{useToast()}</output>;
+  return <output aria-label="toast">{useToast().text}</output>;
 }
 
 export const toastText = (): string =>

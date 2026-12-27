@@ -1,5 +1,5 @@
 import { isConflict } from '../api';
-import { ROLES, type Role, type User } from '../api/types';
+import type { Role, User } from '../api/types';
 
 export const isActive = ({ status }: User): boolean => status === 'active';
 export const isInvited = ({ status }: User): boolean => status === 'invited';
@@ -27,16 +27,6 @@ export const ROLE_NAME: Record<Role, string> = {
 /** The role with its article, to end a sentence: "a Member", "an Approver". */
 export const aRole = (role: Role): string =>
   `${/^[ae]/.test(role) ? 'an' : 'a'} ${ROLE_NAME[role]}`;
-
-/** What a role does when the others are not next to it to compare with. */
-export function fullRole(role: Role): string {
-  const below: Role | undefined = ROLES[ROLES.indexOf(role) - 1];
-  const full: string = below
-    ? `Does what ${aRole(below)} does. ${ROLE_DOES[role]}`
-    : ROLE_DOES[role];
-
-  return full;
-}
 
 type Named = Pick<User, 'nickname' | 'name' | 'email'>;
 
@@ -104,55 +94,3 @@ const EMAIL: RegExp =
   /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
 export const isEmail = (text: string): boolean => EMAIL.test(text);
-
-/** What looks like an address in a person's name, without the quotes or brackets around it. */
-function addressesIn(name: string): string {
-  const parts: string[] = name.split(/[\s,;"'()[\]]+/);
-  const found: string[] = parts.filter((part) => /.@./.test(part));
-  const spaced: string = ` ${found.join(' ')} `;
-
-  return spaced;
-}
-
-/**
- * The addresses in a text as people paste it: with commas, semicolons, spaces or line breaks
- * between them, and "Maya Cohen <maya@example.com>" as mail apps copy it. Each once, in lower case.
- * Only names are left out: what may be an address stays, for the form to check.
- */
-export function readEmails(text: string): string[] {
-  const bare: string = text
-    // NOTE: quoted text is a name only in front of an address; otherwise it is what was pasted.
-    .replace(/"([^"]*)"(\s*<)?/g, (_, quoted: string, opening?: string) =>
-      opening ? `${addressesIn(quoted)}<` : ` ${quoted} `,
-    )
-    .replace(
-      /([^,;\n<]*)<([^<>]*)>/g,
-      (_, name: string, address: string) => `${addressesIn(name)}${address} `,
-    );
-
-  const parts: string[] = bare.toLowerCase().split(/[\s,;]+/);
-  const emails: string[] = [...new Set(parts.filter(Boolean))];
-
-  return emails;
-}
-
-/**
- * How inviting one address went; `unsure` when forge's answer never came. `user` is who has that
- * address in forge now, when it is known.
- */
-export interface InviteOutcome {
-  email: string;
-  kind: 'invited' | 'taken' | 'failed' | 'unsure';
-  user?: User;
-  /** Forge's reason, when it refused. */
-  message?: string;
-}
-
-export const wasInvited = ({ kind }: InviteOutcome): boolean => kind === 'invited';
-export const isTaken = ({ kind }: InviteOutcome): boolean => kind === 'taken';
-export const isUnsure = ({ kind }: InviteOutcome): boolean => kind === 'unsure';
-const hasFailed = ({ kind }: InviteOutcome): boolean => kind === 'failed';
-
-/** Whether the address is worth sending again, corrected or not. */
-export const canRetry = (outcome: InviteOutcome): boolean =>
-  hasFailed(outcome) || isUnsure(outcome);

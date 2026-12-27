@@ -1,11 +1,12 @@
-import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
-import { useNameOf, useRuns, type RunRead } from '../api/queries';
-import type { Gate, GateKind, Station, Ticket } from '../api/types';
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { useNameOf, useRuns } from '../api/queries';
+import type { Gate, GateKind, RunUsage, Ticket } from '../api/types';
 import { STATIONS } from '../api/types';
 import { isWaitingForChecks } from '../lib/board';
-import { ago, cx } from '../lib/format';
+import { ago, cx, dateTime } from '../lib/format';
 import {
   isAgentOn,
+  isOnPlan,
   loopReason,
   PASS_LABEL,
   passCount,
@@ -20,18 +21,27 @@ import { GATE_LABEL, STATION_LABEL, STATUS_LABEL, WAITING_FOR_CHECKS } from '../
 import { rem } from '../lib/scale';
 import { CostSummary, StationCosts } from './Costs';
 import { GATE_STATUS, GateDetail } from './GateDetail';
-import { PASS_COLOR, runTime, StopDetail } from './RunDetail';
-import { Icon } from './ui';
+import { Detail, PASS_COLOR, runTime, StopDetail } from './RunDetail';
+import { Avatar, Icon } from './ui';
 
-/** The space between two stations, where the lines and the gates are. */
-const GAP = 36;
-const STAGGER = 0.07;
-const delay = (i: number): CSSProperties => ({ animationDelay: `${i * STAGGER}s` });
-const col = (station: Station): number => STATIONS.indexOf(station) + 2;
-/** Each pass takes two rows: its stations, and the way back that ended it. Row 1 is the header. */
-const row = (pass: number): number => pass * 2 + 2;
+/** Where things are: stations in percent of the width, passes in pixels from the top. */
+const COLUMN: number = 100 / STATIONS.length;
+const ROW: number = 180;
+const TOP: number = 24;
+const xOf = ({ station }: PassNode): number => (STATIONS.indexOf(station) + 0.5) * COLUMN;
+const yOf = ({ pass }: PassNode): number => TOP + pass * ROW;
+/** The way back leaves a stop to the right, clear of its name, and turns in half circles. */
+const OUT: number = 48;
+const TURN: number = ROW / 4;
 
 type GateState = Gate['status'] | 'untold' | 'skipped' | 'ahead';
+
+/**
+ * Whether a person decides this gate at the ticket's risk; no risk counts as R3.
+ * ponytail: forge's pipeline file as it is today. Read `risks` of GET /v1/pipeline if it changes.
+ */
+const needsPerson = (kind: GateKind, { risk }: Ticket): boolean =>
+  risk?.level !== 'R0' && (kind === 'code_review' || risk?.level !== 'R1');
 
 /** How the gate after a stop looks; undefined where there is none to show. */
 function gateState(ticket: Ticket, from: PassNode, to?: PassNode): GateState | undefined {
@@ -40,10 +50,10 @@ function gateState(ticket: Ticket, from: PassNode, to?: PassNode): GateState | u
   const latest = from.gates.at(-1);
   if (latest) return latest.status;
   if (!to) return undefined;
-  // NOTE: R0 needs no plan approval, though its plan runs.
-  if (kind === 'plan_approval' && ticket.risk?.level === 'R0') return 'skipped';
+  // NOTE: an older forge tells the open gate only here.
+  if (to.state === 'pending' && ticket.gate?.kind === kind) return 'open';
+  if (kind === 'plan_approval' && !needsPerson(kind, ticket)) return 'skipped';
   if (to.state === 'pending') {
-    if (ticket.gate?.kind === kind) return 'open';
     // NOTE: a person is needed for a run that went wrong, and no gate opens after that one.
     if (ticket.status === 'waiting' && !ticket.gate) return undefined;
     const merging: boolean = ticket.status === 'in_progress' && from.state === 'succeeded';
@@ -67,7 +77,76 @@ const GATE_LOOK: Record<GateState, { color: string; says: string; mark?: ReactNo
   ahead: { color: 'var(--color-dim)', says: 'still ahead' },
 };
 
-/** The diamond after a stop, where a person decides. A click shows who decided what, and when. */
+/** Why a gate has no decision to show: forge passed it by itself, or it is still to come. */
+function whyUndecided(ticket: Ticket, node: PassNode, state: GateState): string {
+  const kind: GateKind = GATE_AFTER[node.station]!;
+  const [name, does] =
+    kind === 'plan_approval'
+      ? ['plan approval', 'starts the build']
+      : ['code review', 'merges the pull requests'];
+  const after: string =
+    kind === 'plan_approval'
+      ? 'Forge starts the build by itself once Plan succeeds'
+      : 'Forge merges by itself once Review approves every pull request with passing checks';
+  const level = ticket.risk?.level;
+  const needed: boolean = needsPerson(kind, ticket);
+  const rated: string = level
+    ? `This ticket’s risk is ${level}`
+    : 'This ticket has no risk level yet, which counts as R3';
+  if (state === 'open') return 'It is waiting for a person.';
+  if (state === 'untold') return 'It was passed or not needed. This forge does not say which.';
+  if (node.state === 'skipped')
+    return `${node.label} was skipped, so there was nothing to approve.`;
+  if (ticket.status === 'done' && node.state !== 'succeeded')
+    return 'Someone merged the pull requests on GitHub, so nobody was asked here.';
+  if (!needed) return `${rated}, so it needs no ${name}. ${after}.`;
+  if (state === 'ahead') return `${rated}, so a person approves here before forge ${does}.`;
+  return kind === 'plan_approval'
+    ? 'Forge went on without asking anyone. That happens when the risk was lower then than it is now.'
+    : 'Forge opened no code review here. That happens when someone merges the pull requests on GitHub.';
+}
+
+/** A gate nobody decided, picked: what it is for, and why nobody was asked. */
+function UndecidedGate({
+  ticket,
+  node,
+  state,
+}: {
+  ticket: Ticket;
+  node: PassNode;
+  state: GateState;
+}) {
+  const { says, color } = GATE_LOOK[state];
+  const ended = node.state === 'succeeded' ? node.run?.finished : undefined;
+  return (
+    <Detail
+      label={GATE_LABEL[GATE_AFTER[node.station]!]}
+      where={`pass ${node.pass + 1} · after ${node.label}`}
+      chip={says}
+      color={color}
+    >
+      <p className="text-body">{whyUndecided(ticket, node, state)}</p>
+      {ended && state === 'skipped' && (
+        <p className="text-muted text-caption">
+          {node.label} ended <time dateTime={ended}>{dateTime(ended)}</time>, {ago(ended)}.
+        </p>
+      )}
+    </Detail>
+  );
+}
+
+/** What a gate's mark says to a pointer and to a screen reader. */
+function useGateTitle(node: PassNode, says: string): string {
+  const nameOf = useNameOf();
+  const gate = node.gates.at(-1);
+  // NOTE: the two marks keep a right-to-left name from pulling the time after it out of order.
+  const by: string = gate?.decided_by ? ` by \u2068${nameOf(gate.decided_by)}\u2069` : '';
+  const when: string = gate ? `, ${ago(gate.decided ?? gate.created)}` : '';
+
+  return `${GATE_LABEL[GATE_AFTER[node.station]!]}: ${says}${by}${when}`;
+}
+
+/** The circle after a stop. A click shows who decided what and when, or why nobody had to. */
 function GateMark({
   node,
   state,
@@ -77,129 +156,187 @@ function GateMark({
   node: PassNode;
   state: GateState;
   on: boolean;
-  onSelect: (gate: Gate) => void;
+  onSelect: () => void;
 }) {
-  const nameOf = useNameOf();
   const { color, says, mark } = GATE_LOOK[state];
-  const gate = node.gates.at(-1);
-  // NOTE: the two marks keep a right-to-left name from pulling the time after it out of order.
-  const by: string = gate?.decided_by ? ` by \u2068${nameOf(gate.decided_by)}\u2069` : '';
-  const when: string = gate ? `, ${ago(gate.decided ?? gate.created)}` : '';
-  const title = `${GATE_LABEL[GATE_AFTER[node.station]!]}: ${says}${by}${when}`;
-  const filled: boolean = state === 'open' || on;
-  const Tag = gate ? 'button' : 'span';
+  const title: string = useGateTitle(node, says);
   return (
-    <span
-      className="absolute top-1/2 left-full z-10 grid -translate-y-1/2"
-      style={{ width: rem(GAP) }}
+    <li
+      className="absolute -translate-1/2"
+      style={{ left: `${xOf(node) + COLUMN / 2}%`, top: rem(yOf(node)) }}
     >
-      <Tag
-        {...(gate
-          ? { type: 'button' as const, 'aria-pressed': on, onClick: () => onSelect(gate) }
-          : { role: 'img' })}
+      <button
+        type="button"
+        aria-pressed={on}
+        onClick={onSelect}
         title={title}
         aria-label={title}
         className={cx(
-          'relative grid size-5 place-self-center',
-          gate &&
-            'cursor-pointer transition-transform before:absolute before:-inset-2 hover:scale-125',
+          'flow-pop relative grid size-5 place-items-center rounded-full text-micro leading-none font-bold',
+          'cursor-pointer before:absolute before:-inset-2',
+          state === 'ahead' && 'border-dim border-[1.5px] border-dashed',
         )}
+        style={{
+          color,
+          background: `color-mix(in srgb, ${color} 12%, var(--color-bg))`,
+          boxShadow: `${state === 'ahead' ? '' : `0 0 0 1.5px ${color}, `}0 0 0 ${rem(4)} var(--color-bg)${on ? `, 0 0 0 ${rem(5.5)} ${color}` : ''}`,
+        }}
       >
         {state === 'open' && (
           <span
-            className="animate-breathe absolute -inset-1 rotate-45 rounded-[5px]"
+            className="animate-breathe absolute -inset-1 rounded-full"
             style={{ boxShadow: `0 0 0 2px color-mix(in srgb, ${color} 40%, transparent)` }}
           />
         )}
-        <span
-          className="bg-bg absolute inset-0.5 rotate-45 rounded-[4px]"
-          style={{
-            boxShadow: `inset 0 0 0 1.5px ${color}${on ? ', 0 0 0 2px var(--color-bg), 0 0 0 3.5px var(--color-ink)' : ''}`,
-            background: filled ? color : undefined,
-          }}
-        />
-        <span
-          className="relative place-self-center text-micro leading-none font-bold"
-          style={{ color: filled ? 'var(--color-bg)' : color }}
-        >
-          {mark}
-        </span>
-      </Tag>
-    </span>
+        {mark}
+      </button>
+    </li>
   );
 }
 
-/** The line into a station from the one before it: flowing while an agent works there. */
-function Connector({ to, i }: { to: PassNode; i: number }) {
-  const active: boolean = isAgentOn(to.state);
-  const ahead: boolean = to.state === 'pending' || to.state === 'skipped';
-  const color: string = active ? 'var(--color-claude)' : 'var(--color-dim)';
-  return (
-    <span
-      className="absolute top-1/2 right-full h-0.5 -translate-y-1/2"
-      style={{ width: rem(GAP) }}
-    >
-      <span
-        className={cx('flow-fill absolute inset-0', active && 'flow-dash')}
-        style={{
-          ...delay(i),
-          background:
-            active || ahead
-              ? `repeating-linear-gradient(90deg, ${color} 0 4px, transparent 4px 8px)`
-              : color,
-        }}
-      />
-    </span>
-  );
-}
+const isAsked = (node: PassNode): boolean => node.gates.at(-1)?.status === 'changes_requested';
 
-/** The dashed way back from where a pass ended to where the next one starts. */
-function LoopBack({ from, to, error }: { from: PassNode; to: PassNode; error?: string }) {
+/** On the way back: who sent the ticket back, and why. A person's decision opens on a click. */
+function LoopTag({
+  from,
+  to,
+  error,
+  on,
+  onSelect,
+}: {
+  from: PassNode;
+  to: PassNode;
+  error?: string;
+  on: boolean;
+  onSelect: (gate: Gate) => void;
+}) {
+  const nameOf = useNameOf();
   const reason: string = loopReason(from, to, error);
-  const span: number = col(from.station) - col(to.station) + 1;
-  // NOTE: the middle of the first and of the last station it spans.
-  const half = `calc((100% - ${rem((span - 1) * GAP)}) / ${span * 2})`;
-  const line = 'border-human absolute border-dashed';
+  const gate = isAsked(from) ? from.gates.at(-1) : undefined;
+  const title: string = useGateTitle(from, GATE_STATUS.changes_requested.says);
+  const top: string = rem(yOf(from) + TURN * 2);
+  const badge = (
+    <span className="bg-bg text-claude absolute -right-[3px] -bottom-[3px] grid size-3.5 place-items-center rounded-full text-micro leading-none shadow-[inset_0_0_0_1px_var(--color-line)]">
+      ↺
+    </span>
+  );
+  const look: string =
+    'flow-pop bg-bg relative grid size-7.5 place-items-center rounded-full shadow-[0_0_0_1px_var(--color-line)]';
   return (
-    <li
-      className="flow-pop relative h-14"
-      style={{
-        gridRow: row(from.pass) + 1,
-        gridColumn: `${col(to.station)} / ${col(from.station) + 1}`,
-      }}
-    >
+    <li>
       <span
-        className={cx(line, 'top-0 h-1/2 border-r-2')}
-        style={{ right: `calc(${half} - 1px)` }}
-      />
-      <span className={cx(line, 'top-1/2 border-t-2')} style={{ left: half, right: half }} />
-      <span
-        className={cx(line, 'top-1/2 bottom-1 border-l-2')}
-        style={{ left: `calc(${half} - 1px)` }}
-      />
-      <svg
-        viewBox="0 0 12 8"
-        aria-hidden="true"
-        className="text-human absolute bottom-0.5 h-2 w-3 -translate-x-1/2"
-        style={{ left: half }}
+        className="absolute -translate-1/2"
+        style={{ left: `${(xOf(from) + xOf(to)) / 2}%`, top }}
       >
-        <path d="m1 1 5 5 5-5" fill="none" stroke="currentColor" strokeWidth="2" />
-      </svg>
-      {/* NOTE: right of the line down, where this row is always empty, so no line crosses it. */}
+        {gate ? (
+          <button
+            type="button"
+            aria-pressed={on}
+            aria-label={title}
+            title={title}
+            onClick={() => onSelect(gate)}
+            className={look}
+            style={on ? { boxShadow: '0 0 0 2px var(--color-claude)' } : undefined}
+          >
+            <Avatar
+              name={gate.decided_by}
+              label={gate.decided_by && nameOf(gate.decided_by)}
+              size={22}
+            />
+            {badge}
+          </button>
+        ) : (
+          <span className={look}>
+            <i className="bg-claude size-4 rounded-full" />
+            {badge}
+          </span>
+        )}
+      </span>
+      {/* NOTE: right of the line, where this row is always empty, so no line crosses it. */}
       <span
         title={reason}
-        className="text-human absolute top-1.5 ml-2.5 max-w-80 truncate text-caption font-semibold"
-        style={{ left: `calc(100% - ${half})` }}
+        className="text-muted absolute -translate-y-1/2 truncate text-caption"
+        style={{
+          left: `calc(${xOf(from)}% + ${rem(OUT + TURN + 10)})`,
+          right: 0,
+          top: rem(yOf(from) + TURN),
+        }}
       >
-        ↺ {reason}
+        {/* NOTE: the line shows where it went back to. */}
+        {reason.split(', back to')[0]}
       </span>
     </li>
   );
 }
 
+/** From a stop to the next one: straight on, or round and back to where the next pass starts. */
+function wayTo(from: PassNode, to: PassNode, width: number): string {
+  const [x1, x2] = [from, to].map((n) => (xOf(n) / 100) * width) as [number, number];
+  const [y1, y2] = [yOf(from), yOf(to)];
+  if (from.pass === to.pass) return `M${x1} ${y1}H${x2}`;
+  const turn: string = `A${TURN} ${TURN} 0 0`;
+  return `M${x1} ${y1}h${OUT}${turn} 1 ${x1 + OUT} ${y1 + TURN * 2}H${x2 - OUT}${turn} 0 ${x2 - OUT} ${y2}H${x2}`;
+}
+
+/** The lines between the stops, behind them, and a faint one down each station. */
+function Lines({ nodes, height }: { nodes: PassNode[]; height: number }) {
+  // NOTE: the width in the units of `height`, measured, so that the turns are round at any width.
+  const [width, setWidth] = useState(760);
+  const svg = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    if (!('ResizeObserver' in window)) return;
+    const seen = new ResizeObserver(([entry]) => {
+      const box = entry!.contentRect;
+      if (box.height) setWidth((box.width * height) / box.height);
+    });
+    seen.observe(svg.current!);
+    return () => seen.disconnect();
+  }, [height]);
+  return (
+    <svg
+      ref={svg}
+      aria-hidden="true"
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="none"
+      className="pointer-events-none absolute inset-0 size-full"
+    >
+      {STATIONS.map((s, i) => (
+        <path
+          key={s}
+          d={`M${((i + 0.5) * width) / STATIONS.length} 0V${height}`}
+          stroke="var(--color-line)"
+          opacity="0.6"
+        />
+      ))}
+      {nodes.slice(1).map((to, i) => {
+        const from: PassNode = nodes[i]!;
+        const back: boolean = from.pass !== to.pass;
+        const active: boolean = isAgentOn(to.state);
+        const ahead: boolean = to.state === 'pending' || to.state === 'skipped';
+        return (
+          <path
+            key={to.key}
+            d={wayTo(from, to, width)}
+            fill="none"
+            stroke={back || active ? 'var(--color-claude)' : 'var(--color-dim)'}
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeDasharray={back || active ? '4 4' : ahead ? '2 5' : undefined}
+            opacity={back && !active ? 0.6 : 1}
+            className={active ? 'run-live' : undefined}
+          />
+        );
+      })}
+    </svg>
+  );
+}
+
+/** States their colour alone must not tell. */
+const NAMED: PassState[] = ['failed', 'incomplete', 'cancelled', 'rejected'];
+
 /** The line under a stop's name: how long its run took and what it cost. */
-function Facts({ node, ticket, read }: { node: PassNode; ticket: Ticket; read?: RunRead }) {
-  if (node.state === 'pending') return <>Not started</>;
+function Facts({ node, ticket, usage }: { node: PassNode; ticket: Ticket; usage?: RunUsage }) {
+  if (node.state === 'pending') return <>Next</>;
   if (node.state === 'skipped') return <>Skipped</>;
   if (!node.run) {
     if (node.station === 'intake') return <>Opened {ago(ticket.created)}</>;
@@ -214,8 +351,8 @@ function Facts({ node, ticket, read }: { node: PassNode; ticket: Ticket; read?: 
       </>
     );
   }
-  const time = runTime(read?.run, node.state);
-  const spent: string | undefined = spentOn(node.run, read?.run?.usage);
+  const time = runTime(node.run, node.state);
+  const spent: string | undefined = spentOn(node.run, usage);
   if (isAgentOn(node.state))
     return (
       <>
@@ -223,7 +360,7 @@ function Facts({ node, ticket, read }: { node: PassNode; ticket: Ticket; read?: 
         {time && <> · {time}</>}
       </>
     );
-  if (!time && !spent) return <>{PASS_LABEL[node.state]}</>;
+  if (!time && !spent) return NAMED.includes(node.state) ? null : <>{PASS_LABEL[node.state]}</>;
   return (
     <>
       {time}
@@ -233,35 +370,29 @@ function Facts({ node, ticket, read }: { node: PassNode; ticket: Ticket; read?: 
   );
 }
 
-function Mark({ state }: { state: PassNode['state'] }) {
-  if (state === 'succeeded') return <Icon name="check" size={11} strokeWidth={2.2} />;
-  if (state === 'failed' || state === 'cancelled' || state === 'rejected')
-    return <Icon name="close" size={10} strokeWidth={2.2} />;
-  if (state === 'changes') return <span>↺</span>;
-  if (state === 'waiting') return <span className="font-bold">!</span>;
-  if (state === 'incomplete') return <span className="font-bold">~</span>;
-  return null;
-}
-
+/** One stop: a dot on the line, its name and what it took under it. */
 function Stop({
   node,
   i,
   ticket,
-  read,
+  usage,
   on,
   onSelect,
 }: {
   node: PassNode;
   i: number;
   ticket: Ticket;
-  read?: RunRead;
+  /** The run's tokens, once its full read is in: what a run on a plan shows in place of a cost. */
+  usage?: RunUsage;
   on: boolean;
   onSelect: () => void;
 }) {
   const color: string = PASS_COLOR[node.state];
   const quiet: boolean = node.state === 'pending' || node.state === 'skipped';
   const payer: string | undefined = node.run && paymentOf(node.run)?.payer;
-  const loud: boolean = !quiet && node.state !== 'succeeded';
+  const live: boolean = isAgentOn(node.state);
+  const named: boolean = NAMED.includes(node.state);
+  const ring: string = `0 0 0 ${rem(3)} var(--color-bg)${on ? `, 0 0 0 ${rem(4.5)} ${color}` : ''}`;
   return (
     <button
       type="button"
@@ -269,63 +400,39 @@ function Stop({
       disabled={node.state === 'pending'}
       title={PASS_LABEL[node.state]}
       onClick={onSelect}
-      className={cx(
-        'flow-pop grid w-full gap-1 rounded-xl px-3.5 py-2.5 text-left transition-[background-color,box-shadow] duration-160',
-        quiet ? 'border-dim border border-dashed' : 'bg-panel2',
-        !on && !quiet && 'hover:[box-shadow:inset_0_0_0_1.5px_var(--color-dim)]',
-      )}
-      style={{
-        ...delay(i),
-        boxShadow: on
-          ? `inset 0 0 0 2px ${loud ? color : 'var(--color-ink)'}`
-          : loud
-            ? `inset 0 0 0 1.5px color-mix(in srgb, ${color} 50%, transparent)`
-            : undefined,
-      }}
+      className="run-dot flex flex-col items-center gap-1.5 whitespace-nowrap transition-opacity duration-240"
     >
-      <span className="flex items-center gap-2">
+      <span
+        className="flow-pop grid size-5.5 place-items-center"
+        style={{ animationDelay: `${i * 0.07}s` }}
+      >
         <i
           className={cx(
-            'size-2 shrink-0 rounded-full',
-            (isAgentOn(node.state) || node.state === 'waiting') && 'animate-breathe',
+            live ? 'tk-blob size-5.5' : quiet ? 'size-4' : on ? 'size-3' : 'size-[9px]',
+            !live && 'rounded-full',
+            quiet && 'border-dim bg-bg border-[1.5px] border-dashed',
           )}
-          style={{ background: color }}
+          style={live ? undefined : { background: quiet ? undefined : color, boxShadow: ring }}
         />
-        <span className={cx('truncate text-subtitle font-semibold', quiet && 'text-muted')}>
+      </span>
+      <span className="bg-bg flex flex-col items-center px-1 leading-[1.25]">
+        <span
+          className={cx('text-body', on ? 'font-semibold' : 'font-medium', quiet && 'text-muted')}
+        >
           {node.label}
         </span>
-        {!quiet && <span className="sr-only">{PASS_LABEL[node.state]}</span>}
-      </span>
-      <span className="text-muted flex items-center gap-1.5 text-caption tabular-nums">
-        <Mark state={node.state} />
-        <span>
-          <Facts node={node} ticket={ticket} read={read} />
+        {!quiet && !named && <span className="sr-only">{PASS_LABEL[node.state]}</span>}
+        {named && node.run && (
+          <span className="text-caption capitalize" style={{ color }}>
+            {PASS_LABEL[node.state]}
+          </span>
+        )}
+        <span className="text-muted text-caption tabular-nums">
+          <Facts node={node} ticket={ticket} usage={usage} />
         </span>
       </span>
       {payer && <span className="text-muted text-caption">{payer}</span>}
     </button>
-  );
-}
-
-const LEGEND: PassState[] = ['succeeded', 'failed', 'changes', 'waiting', 'running'];
-
-function Legend() {
-  return (
-    <ul
-      aria-label="Legend"
-      className="text-muted ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-caption"
-    >
-      {LEGEND.map((state) => (
-        <li key={state} className="flex items-center gap-1.5">
-          <i className="size-2 rounded-full" style={{ background: PASS_COLOR[state] }} />
-          {PASS_LABEL[state]}
-        </li>
-      ))}
-      <li className="flex items-center gap-1.5">
-        <i className="border-human w-4 border-t-2 border-dashed" />
-        loop back
-      </li>
-    </ul>
   );
 }
 
@@ -338,7 +445,7 @@ function headline(ticket: Ticket, nodes: PassNode[]): string {
     case 'ready':
       return 'In the backlog. Start it to send it down the line.';
     case 'waiting':
-      if (!ticket.gate) return `${STATION_LABEL[at.station]} needs a person`;
+      if (!ticket.gate) return `Stopped at ${STATION_LABEL[at.station]}`;
       return `Waiting for ${GATE_LABEL[ticket.gate.kind].toLowerCase()}, opened ${ago(ticket.gate.created)}`;
     case 'in_progress':
       // NOTE: also a build with no pull request to check: forge moves on after a short wait.
@@ -365,9 +472,35 @@ const findPicked = (nodes: PassNode[], { run, station }: Picked): PassNode => {
   );
 };
 
+/** Runs a way back explains with why they failed, which only the run in full tells. */
+const hasReason = (node: PassNode): boolean =>
+  node.state === 'failed' || node.state === 'incomplete';
+
+/** ← and → go from run to run, Esc back to the latest; not while typing or with a dialog open. */
+function useRunKeys(onStep: (by: -1 | 1) => void, onLatest: () => void) {
+  const act = useEffectEvent((e: KeyboardEvent) => {
+    const at = e.target as HTMLElement;
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (at.closest?.('input, textarea, select, [contenteditable="true"], details[open]')) return;
+    if (document.querySelector('[role="dialog"], dialog[open]')) return;
+    if (e.key === 'ArrowLeft') onStep(-1);
+    else if (e.key === 'ArrowRight') onStep(1);
+    else if (e.key === 'Escape') onLatest();
+    else return;
+    e.preventDefault();
+  });
+  useEffect(() => {
+    const listen = (e: KeyboardEvent) => act(e);
+    window.addEventListener('keydown', listen);
+    return () => window.removeEventListener('keydown', listen);
+  }, []);
+}
+
+const runsOf = (n: number): string => (n ? `${n} ${n === 1 ? 'run' : 'runs'}` : '\u00a0');
+
 /**
  * The ticket's way down the line, a row per pass: each run with its time and cost, the gates
- * between stations, and the way back where a run failed or a person asked for changes. Under it,
+ * between stations, and the way back where a run failed or a person asked for changes. Beside it,
  * the picked run in full and what each station cost.
  */
 export function PipelineFlow({
@@ -375,119 +508,180 @@ export function PipelineFlow({
   picked,
   onPick,
   footer,
+  children,
 }: {
   ticket: Ticket;
   picked: Picked;
   onPick: (picked: Record<string, string>) => void;
   footer?: ReactNode;
+  /** What stands under the flow, beside the run's details where all fits in one view. */
+  children?: ReactNode;
 }) {
-  const reads = useRuns(ticket.id, ticket.runs);
-  const nodes: PassNode[] = passNodes(ticket, (id) => reads.get(id)?.run?.created);
+  const nodes: PassNode[] = passNodes(ticket);
   const selected: PassNode = findPicked(nodes, picked);
-  // NOTE: the stop whose gate is picked: then its decisions show in place of a run.
-  const gateAt = nodes.find((n) => n.gates.some((g) => g.id === picked.gate));
+  const gateAfter = (node: PassNode): GateState | undefined => {
+    const next: PassNode | undefined = nodes[nodes.indexOf(node) + 1];
+    return gateState(ticket, node, next?.pass === node.pass ? next : undefined);
+  };
+  // NOTE: the stop whose gate is picked: then the gate shows in place of a run. A gate nobody
+  // decided has no id of its own, so it goes by its stop's, also once it opens.
+  const gateAt = nodes.find(
+    (n) =>
+      n.gates.some((g) => g.id === picked.gate) ||
+      (!!picked.gate && n.key === picked.gate && gateAfter(n)),
+  );
+  const reads = useRuns(
+    ticket.id,
+    nodes.flatMap((n) =>
+      n.run && (n === selected || hasReason(n) || isOnPlan(n.run)) ? [n.run] : [],
+    ),
+  );
   const passes: number = passCount(nodes);
-  // NOTE: on a narrow screen the flow scrolls sideways: bring the picked stop into view.
+  const height: number = TOP + (passes - 1) * ROW + 72;
+  const pickNode = (node: PassNode) =>
+    onPick(node.run ? { run: node.run.id } : { station: node.station });
+  useRunKeys(
+    (by) => {
+      const isReached = (n: PassNode): boolean => n.state !== 'pending';
+      const at: number = nodes.indexOf(gateAt ?? selected);
+      // NOTE: a gate comes after its own run, so back from it is that run.
+      const next: PassNode | undefined =
+        by > 0
+          ? nodes.slice(at + 1).find(isReached)
+          : nodes.slice(0, gateAt ? at + 1 : at).findLast(isReached);
+      if (next) pickNode(next);
+    },
+    () => onPick({}),
+  );
+  // NOTE: the flow scrolls sideways on a narrow screen, and down where the page fits one view: bring the picked stop into view.
   const flow = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const box = flow.current!;
-    const stop = box.querySelector('[aria-pressed="true"]')!.closest('li')!;
-    box.scrollLeft = stop.offsetLeft - (box.clientWidth - stop.offsetWidth) / 2;
+    const stop = box.querySelector('[aria-pressed="true"]')!.getBoundingClientRect();
+    const { left, width, top, height: tall } = box.getBoundingClientRect();
+    box.scrollLeft += stop.left + stop.width / 2 - left - width / 2;
+    box.scrollTop += stop.top + stop.height / 2 - top - tall / 2;
   }, [selected.key, gateAt?.key]);
-  const readOf = (node: PassNode) => (node.run ? reads.get(node.run.id) : undefined);
   return (
-    <>
-      <CostSummary ticket={ticket} passes={passes} />
-      <section aria-label="Pipeline" className="panel flow overflow-hidden">
-        <header className="border-line flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b px-5 py-3">
-          <h2 className="label">pipeline</h2>
-          <p className="text-body font-semibold">{headline(ticket, nodes)}</p>
-          <Legend />
-        </header>
-        <div ref={flow} className="relative overflow-x-auto px-5 pt-4 pb-5">
-          <ol
-            aria-label="Runs"
-            className="grid min-w-[840px] items-center"
-            style={{ columnGap: GAP, gridTemplateColumns: '44px repeat(5, minmax(0, 1fr))' }}
-          >
-            {STATIONS.map((s) => (
-              <li
-                key={s}
-                aria-hidden="true"
-                className="label pb-2.5 text-center"
-                style={{ gridRow: 1, gridColumn: col(s) }}
-              >
-                {STATION_LABEL[s]}
-              </li>
-            ))}
-            {nodes.map((node, i) => {
-              const before: PassNode | undefined = nodes[i - 1];
-              const after: PassNode | undefined = nodes[i + 1];
-              const gate = gateState(ticket, node, after?.pass === node.pass ? after : undefined);
-              const startsPass: boolean = before?.pass !== node.pass;
-              return [
-                startsPass && (
-                  <li
-                    key={`pass-${node.pass}`}
-                    className="label whitespace-nowrap"
-                    style={{ gridRow: row(node.pass), gridColumn: 1 }}
-                  >
-                    Pass {node.pass + 1}
-                  </li>
-                ),
-                before && startsPass && (
-                  <LoopBack
-                    key={`loop-${node.pass}`}
-                    from={before}
-                    to={node}
-                    error={readOf(before)?.run?.error}
-                  />
-                ),
-                <li
-                  key={node.key}
-                  className="relative"
-                  style={{ gridRow: row(node.pass), gridColumn: col(node.station) }}
-                >
-                  {!startsPass && <Connector to={node} i={i} />}
-                  <Stop
-                    node={node}
-                    i={i}
-                    ticket={ticket}
-                    read={readOf(node)}
-                    on={node === selected && !gateAt}
-                    onSelect={() =>
-                      onPick(node.run ? { run: node.run.id } : { station: node.station })
-                    }
-                  />
-                  {gate && (
-                    <GateMark
-                      node={node}
-                      state={gate}
-                      on={node === gateAt}
-                      onSelect={({ id }) => onPick({ gate: id })}
-                    />
-                  )}
-                </li>,
-              ];
-            })}
-          </ol>
+    <section
+      aria-label="Pipeline"
+      className="flow grid gap-4 fit:flex fit:min-h-0 fit:flex-1 fit:flex-col"
+    >
+      <header className="flex flex-wrap items-end justify-between gap-x-10 gap-y-3">
+        <div className="min-w-0 flex-1 basis-80">
+          <p className="text-subtitle font-semibold">{headline(ticket, nodes)}</p>
+          {footer}
         </div>
-        {footer}
-        <div className="border-line grid border-t lg:grid-cols-[minmax(0,1fr)_280px]">
-          {gateAt ? (
+        <CostSummary ticket={ticket} sentBack={nodes.filter((n) => n.state === 'changes').length} />
+      </header>
+      <div className="grid items-start gap-x-10 gap-y-4 min-[1100px]:grid-cols-[minmax(0,1fr)_400px] fit:min-h-0 fit:flex-1 fit:grid-rows-[minmax(0,1fr)]">
+        <div className="contents fit:flex fit:h-full fit:min-h-0 fit:flex-col fit:gap-4">
+          <div ref={flow} className="overflow-x-auto pb-2 fit:min-h-40 fit:overflow-y-auto">
+            <div className="min-w-[600px] pl-13">
+              <ul
+                aria-hidden="true"
+                className="bg-bg sticky top-0 z-10 -ml-13 grid grid-cols-5 pb-3 pl-13 text-center"
+              >
+                {STATIONS.map((s) => (
+                  <li key={s}>
+                    <span
+                      className={cx(
+                        'block text-body font-semibold',
+                        s === selected.station && 'text-claude',
+                      )}
+                    >
+                      {STATION_LABEL[s]}
+                    </span>
+                    <span className="text-muted text-caption">
+                      {runsOf(ticket.runs.filter((r) => r.station === s).length)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <div className="relative" style={{ height: rem(height) }}>
+                <Lines nodes={nodes} height={height} />
+                <ol aria-label="Runs" className="runs">
+                  {nodes.map((node, i) => {
+                    const before: PassNode | undefined = nodes[i - 1];
+                    const after: PassNode | undefined = nodes[i + 1];
+                    const onward = after?.pass === node.pass ? after : undefined;
+                    const looped: boolean = !!after && !onward && isAsked(node);
+                    const gate = looped ? undefined : gateAfter(node);
+                    const startsPass: boolean = before?.pass !== node.pass;
+                    const isGateOn: boolean = node === gateAt;
+                    const pickGate = ({ id }: Gate) => onPick({ gate: id });
+                    return [
+                      startsPass && (
+                        <li
+                          key={`pass-${node.pass}`}
+                          className="text-muted absolute -left-13 -translate-y-1/2 text-caption whitespace-nowrap"
+                          style={{ top: rem(yOf(node)) }}
+                        >
+                          Pass {node.pass + 1}
+                        </li>
+                      ),
+                      <li
+                        key={node.key}
+                        className="absolute -translate-x-1/2"
+                        style={{ left: `${xOf(node)}%`, top: rem(yOf(node) - 11) }}
+                      >
+                        <Stop
+                          node={node}
+                          i={i}
+                          ticket={ticket}
+                          usage={node.run && reads.get(node.run.id)?.run?.usage}
+                          on={node === selected && !gateAt}
+                          onSelect={() => pickNode(node)}
+                        />
+                      </li>,
+                      gate && (
+                        <GateMark
+                          key={`gate-${node.key}`}
+                          node={node}
+                          state={gate}
+                          on={isGateOn}
+                          onSelect={() => onPick({ gate: node.gates.at(-1)?.id ?? node.key })}
+                        />
+                      ),
+                      after && !onward && (
+                        <LoopTag
+                          key={`loop-${node.key}`}
+                          from={node}
+                          to={after}
+                          error={node.run && reads.get(node.run.id)?.run?.error}
+                          on={isGateOn}
+                          onSelect={pickGate}
+                        />
+                      ),
+                    ];
+                  })}
+                </ol>
+              </div>
+            </div>
+          </div>
+          {children && (
+            <div className="order-last col-span-full min-w-0 fit:max-h-[45%] fit:shrink-0">
+              {children}
+            </div>
+          )}
+        </div>
+        <div className="border-line min-w-0 rounded-[14px] border fit:max-h-full fit:overflow-y-auto">
+          {gateAt && !gateAt.gates.length ? (
+            <UndecidedGate ticket={ticket} node={gateAt} state={gateAfter(gateAt)!} />
+          ) : gateAt ? (
             <GateDetail ticket={ticket} node={gateAt} />
           ) : (
             <StopDetail
               key={selected.key}
               ticket={ticket}
               node={selected}
-              read={readOf(selected)}
+              read={selected.run && reads.get(selected.run.id)}
               isLatest={nodes.findLast((n) => n.station === selected.station) === selected}
             />
           )}
           <StationCosts ticket={ticket} />
         </div>
-      </section>
-    </>
+      </div>
+    </section>
   );
 }

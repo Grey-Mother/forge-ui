@@ -6,7 +6,7 @@ import { useToast } from '../lib/toast';
 import { ApiError } from '.';
 import {
   createQueryClient,
-  useArtifactTickets,
+  useArtifacts,
   useDeleteTicket,
   useLinkArtifact,
   useRefetching,
@@ -14,7 +14,7 @@ import {
   useTicketAction,
   type TicketChange,
 } from './queries';
-import type { TicketSummary } from './types';
+import type { ArtifactTicket, TicketSummary } from './types';
 
 describe('the session', () => {
   const answer = (status: number) =>
@@ -84,7 +84,7 @@ describe('useTicketAction', () => {
   let qc: QueryClient;
   const list = () => qc.getQueryData<TicketSummary[]>(['tickets']);
   const setup = () =>
-    renderHook(() => ({ act: useTicketAction(), toast: useToast(), poll: useRefetching() }), {
+    renderHook(() => ({ act: useTicketAction(), toast: useToast().text, poll: useRefetching() }), {
       wrapper: ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={qc}>{children}</QueryClientProvider>
       ),
@@ -260,7 +260,15 @@ describe('useTicketAction', () => {
 });
 
 describe('the tickets of each artifact', () => {
-  const KEY = ['artifact-tickets'];
+  const KEY = ['artifacts'];
+  const TICKET: ArtifactTicket = {
+    id: 't1',
+    key: 'GM-001',
+    title: 'Metrics',
+    station: 'plan',
+    status: 'waiting',
+  };
+  const listed = (on: boolean) => [{ id: 'a1', tickets: on ? [TICKET] : [] }];
   let qc: QueryClient;
   /** The writes forge has yet to answer. */
   let answers: ((response: Response) => void)[];
@@ -268,14 +276,11 @@ describe('the tickets of each artifact', () => {
   let attached: boolean;
   let reads: number;
   const setup = () =>
-    renderHook(
-      () => ({ link: useLinkArtifact(), del: useDeleteTicket(), map: useArtifactTickets(true) }),
-      {
-        wrapper: ({ children }: { children: ReactNode }) => (
-          <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-        ),
-      },
-    ).result;
+    renderHook(() => ({ link: useLinkArtifact(), del: useDeleteTicket(), list: useArtifacts() }), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+      ),
+    }).result;
 
   beforeEach(() => {
     answers = [];
@@ -283,11 +288,9 @@ describe('the tickets of each artifact', () => {
     reads = 0;
     vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
       if (init?.method) return new Promise((resolve) => answers.push(resolve));
-      const isList: boolean = url.includes('/v1/tickets?');
+      const isList: boolean = url.includes('/v1/artifacts?');
       if (isList) reads += 1;
-      const body: unknown = isList
-        ? { data: [{ id: 't1' }], metadata: { total: 1 } }
-        : { id: 't1', artifacts: attached ? [{ id: 'a1' }] : [] };
+      const body = { data: isList ? listed(attached) : [], metadata: { total: isList ? 1 : 0 } };
       return Promise.resolve(new Response(JSON.stringify(body)));
     });
     qc = new QueryClient();
@@ -299,40 +302,40 @@ describe('the tickets of each artifact', () => {
 
   it('sends changes one after another, and reads what forge has after the last', async () => {
     const hook = setup();
-    await waitFor(() => expect(hook.current.map.data).toEqual({}));
-    act(() => hook.current.link.mutate({ artifactId: 'a1', ticketId: 't1', on: true }));
-    act(() => hook.current.link.mutate({ artifactId: 'a1', ticketId: 't1', on: false }));
-    act(() => hook.current.link.mutate({ artifactId: 'a1', ticketId: 't1', on: true }));
-    await waitFor(() => expect(hook.current.map.data).toEqual({ a1: ['t1'] }));
+    await waitFor(() => expect(hook.current.list.data).toEqual(listed(false)));
+    act(() => hook.current.link.mutate({ artifactId: 'a1', ticket: TICKET, on: true }));
+    act(() => hook.current.link.mutate({ artifactId: 'a1', ticket: TICKET, on: false }));
+    act(() => hook.current.link.mutate({ artifactId: 'a1', ticket: TICKET, on: true }));
+    await waitFor(() => expect(hook.current.list.data).toEqual(listed(true)));
     expect(answers).toHaveLength(1);
 
     await act(async () => answers[0]!(new Response('{}')));
     await waitFor(() => expect(answers).toHaveLength(2));
     // Old enough to be read again, which coming back to the window would do.
     act(() => {
-      qc.setQueryData(KEY, { a1: ['t1'] }, { updatedAt: 1 });
+      qc.setQueryData(KEY, listed(true), { updatedAt: 1 });
       focusManager.setFocused(false);
       focusManager.setFocused(true);
     });
     await act(async () => answers[1]!(new Response('{}')));
     await waitFor(() => expect(answers).toHaveLength(3));
     expect(reads).toBe(1);
-    expect(hook.current.map.data).toEqual({ a1: ['t1'] });
+    expect(hook.current.list.data).toEqual(listed(true));
 
     // Forge refuses the last one, so the page goes back to what forge has.
     await act(async () => answers[2]!(new Response('{}', { status: 409 })));
-    await waitFor(() => expect(hook.current.map.data).toEqual({}));
+    await waitFor(() => expect(hook.current.list.data).toEqual(listed(false)));
     expect(reads).toBe(2);
   });
 
   it('are read again once a ticket is deleted', async () => {
     attached = true;
     const hook = setup();
-    await waitFor(() => expect(hook.current.map.data).toEqual({ a1: ['t1'] }));
+    await waitFor(() => expect(hook.current.list.data).toEqual(listed(true)));
     act(() => hook.current.del.mutate('t1'));
     await waitFor(() => expect(answers).toHaveLength(1));
     attached = false;
     await act(async () => answers[0]!(new Response(null, { status: 204 })));
-    await waitFor(() => expect(hook.current.map.data).toEqual({}));
+    await waitFor(() => expect(hook.current.list.data).toEqual(listed(false)));
   });
 });

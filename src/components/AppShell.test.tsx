@@ -36,17 +36,18 @@ it('names every icon of the rail, marks the open page and counts who waits', asy
       ),
     ),
   );
-  renderShell('/');
+  renderShell('/', signedIn());
   const nav = within(screen.getByRole('navigation', { name: 'Main' }));
   await nav.findByRole('link', { name: 'Board · 2 waiting for a person' });
   expect(nav.getAllByRole('link').map((a) => a.textContent)).toEqual([
+    'Home',
     expect.stringContaining('Board'),
     'Artifacts',
     'Agents',
-    'People',
+    'Members',
     'Settings',
   ]);
-  expect(nav.getByRole('link', { current: 'page' })).toHaveTextContent('Board');
+  expect(nav.getByRole('link', { current: 'page' })).toHaveTextContent('Home');
 
   const dark = screen.getByRole('button', { name: 'Dark mode' });
   expect(dark).toHaveAttribute('aria-pressed', 'false');
@@ -67,7 +68,7 @@ it.each([
   client.setQueryData(['tickets'], [{ id: 't0', status: 'waiting' }]);
   renderShell('/tickets', client);
   const nav = within(screen.getByRole('navigation', { name: 'Main' }));
-  expect(nav.getAllByRole('link')[0]).toHaveAccessibleName(name);
+  expect(nav.getAllByRole('link')[1]).toHaveAccessibleName(name);
 });
 
 const fetchMock = vi.fn<typeof fetch>();

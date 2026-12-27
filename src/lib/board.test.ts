@@ -44,12 +44,10 @@ describe('columnOf', () => {
 
   it('knows which tickets left the factory without shipping', () => {
     expect(
-      (['cancelled', 'failed', 'rolled_back'] as const).every((status) =>
-        Board.isClosed({ status }),
-      ),
+      (['cancelled', 'rolled_back'] as const).every((status) => Board.isClosed({ status })),
     ).toBe(true);
     expect(
-      (['ready', 'in_progress', 'waiting', 'done'] as const).some((status) =>
+      (['ready', 'in_progress', 'waiting', 'done', 'failed'] as const).some((status) =>
         Board.isClosed({ status }),
       ),
     ).toBe(false);
@@ -156,6 +154,7 @@ describe('stationSteps', () => {
     station,
     status,
     attempt,
+    created: '',
   });
 
   it.each<[string, Station, TicketStatus, string[]]>([
@@ -315,7 +314,11 @@ describe('moving a ticket', () => {
     expect(Board.dropHint(ticket({ ...review, gate: gate('budget') }), 'done')).toBe(
       'It reached its spending limit, so decide that first',
     );
-    expect(Board.dropHint(ticket(review), 'done')).toBe('It waits for a person who can approve it');
+    expect(Board.dropHint(ticket(review), 'done')).toBe('It stopped. Open it to try again');
+    const atGate = ticket({ ...review, gate: gate('code_review') });
+    expect(Board.dropHint(Board.withoutGate(atGate), 'done')).toBe(
+      'It waits for a person who can approve it',
+    );
     expect(Board.dropHint(ticket({ ...review, status: 'in_progress' }), 'plan')).toBe(
       'Tickets don’t go back',
     );
@@ -323,7 +326,7 @@ describe('moving a ticket', () => {
       'Forge moves it when the code is ready',
     );
     expect(Board.dropHint(ticket({ station: 'plan', status: 'failed' }), 'build')).toBe(
-      'This ticket is finished',
+      'It stopped. Open it to try again',
     );
   });
 

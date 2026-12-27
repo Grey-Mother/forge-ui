@@ -251,7 +251,7 @@ export const decideGate = (id: string, body: Types.DecideGate) =>
 export const deleteTicket = (id: string) =>
   request<void>(`/v1/tickets/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
-export const getHealth = () => request<Types.Health>('/health');
+export const getStats = () => request<Types.Stats>('/v1/stats');
 
 export const getPipeline = () => request<Types.Pipeline>('/v1/pipeline');
 
@@ -301,10 +301,6 @@ export const isNotFound = (error: unknown): boolean =>
 /** What forge has does not allow it: an email that is taken, or an admin it is deployed with. */
 export const isConflict = (error: unknown): boolean =>
   error instanceof ApiError && error.status === CONFLICT;
-
-/** A write whose answer never came: forge may have done it. */
-export const mayHaveChanged = (error: unknown): boolean =>
-  error instanceof ApiError && error.message.includes(MAYBE_CHANGED);
 
 /** Who is signed in. Fails with a 401 when nobody is. */
 export const getMe = (): Promise<Types.Me> => request<Types.Me>('/v1/users/me');
@@ -367,38 +363,7 @@ export const updateUser = (id: string, body: Types.UpdateUser) =>
 
 /** Every artifact, newest first. All of them, since forge has no text search: the page has its own. */
 export const listArtifacts = () =>
-  listAll<Types.ArtifactSummary>('/v1/artifacts', { sort: '-created' });
-
-/** The ids of an artifact's tickets, by the artifact's id. */
-export type ArtifactTickets = Record<string, string[]>;
-
-async function readArtifactsOf(ticketId: string): Promise<Types.ArtifactSummary[]> {
-  try {
-    const { artifacts = [] } = await getTicket(ticketId);
-
-    return artifacts;
-  } catch (error) {
-    // NOTE: deleted since the list was read, so it has none.
-    if (isNotFound(error)) return [];
-    throw error;
-  }
-}
-
-/** Which tickets have each artifact. */
-// ponytail: forge says which artifacts a ticket has, not the reverse, so this reads every ticket;
-// drop it once GET /v1/artifacts answers with the tickets.
-export async function listArtifactTickets(): Promise<ArtifactTickets> {
-  const tickets: Types.TicketSummary[] = await listTickets();
-  const lists: Types.ArtifactSummary[][] = await Promise.all(
-    tickets.map(({ id }) => readArtifactsOf(id)),
-  );
-  const byArtifact: ArtifactTickets = {};
-  lists.forEach((list, i) =>
-    list.forEach(({ id }) => (byArtifact[id] ??= []).push(tickets[i]!.id)),
-  );
-
-  return byArtifact;
-}
+  listAll<Types.ListedArtifact>('/v1/artifacts', { sort: '-created' });
 
 /** Puts an artifact on a ticket, which has at most 20. */
 export const attachArtifact = (ticketId: string, id: string) =>
@@ -419,6 +384,12 @@ export const getArtifact = (id: string) =>
 
 export const createArtifact = (artifact: Types.CreateArtifact) =>
   request<Types.Artifact>('/v1/artifacts', { method: 'POST', body: JSON.stringify(artifact) });
+
+export const updateArtifact = (id: string, body: Types.UpdateArtifact) =>
+  request<Types.Artifact>(`/v1/artifacts/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  });
 
 export const deleteArtifact = (id: string) =>
   request<void>(`/v1/artifacts/${encodeURIComponent(id)}`, { method: 'DELETE' });
