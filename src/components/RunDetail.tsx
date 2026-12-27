@@ -12,10 +12,22 @@ import type {
 import { openable } from '../lib/artifacts';
 import { ago, cx, dateTime, duration, money } from '../lib/format';
 import { isAgentOn, PASS_LABEL, type PassNode, type PassState } from '../lib/passes';
+import type { StepState } from '../lib/pipeline';
 import { ArtifactLink } from './ArtifactLink';
 import { FoldedMarkdown, Markdown } from './Markdown';
-import { STEP_COLOR } from './StationTrack';
 import { Icon } from './ui';
+
+const STEP_COLOR: Record<StepState, string> = {
+  pending: 'var(--color-dim)',
+  skipped: 'var(--color-dim)',
+  cancelled: 'var(--color-soft)',
+  requested: 'var(--color-claude)',
+  running: 'var(--color-claude)',
+  waiting: 'var(--color-human)',
+  succeeded: 'var(--color-ok)',
+  incomplete: 'var(--color-warn)',
+  failed: 'var(--color-bad)',
+};
 
 export const PASS_COLOR: Record<PassState, string> = {
   ...STEP_COLOR,
@@ -48,7 +60,7 @@ const VERDICT: Record<ReviewVerdict, { label: string; className: string }> = {
   comment: { label: 'comments', className: 'text-muted' },
 };
 
-const CHECKS: Record<ChecksStatus, { label: string; className: string }> = {
+export const CHECKS: Record<ChecksStatus, { label: string; className: string }> = {
   pending: { label: 'Checks running', className: 'text-muted' },
   passed: { label: 'Checks passed', className: 'text-ok' },
   failed: { label: 'Checks failed', className: 'text-bad' },
@@ -130,6 +142,20 @@ const pullsIn = (value: unknown): (Item & PullRequest)[] =>
       : [];
   });
 
+/** The checks that failed on an unmerged pull request, each a link to its log. */
+export function FailedChecks({ pr: { merged, checks } }: { pr: PullRequest }) {
+  if (merged || !checks?.failed.length) return null;
+  return (
+    <ul aria-label="Failed checks" className="grid grid-cols-1 gap-0.5 pl-[21px]">
+      {checks.failed.map((check, i) => (
+        <li key={i}>
+          <OutLink href={check.url}>{check.name}</OutLink>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Pull requests, with how the checks and forge's merge of each went. */
 export function PullList({ pulls }: { pulls: PullRequest[] }) {
   return (
@@ -151,15 +177,7 @@ export function PullList({ pulls }: { pulls: PullRequest[] }) {
               </span>
             )}
           </span>
-          {!p.merged && !!p.checks?.failed.length && (
-            <ul aria-label="Failed checks" className="grid grid-cols-1 gap-0.5 pl-[21px]">
-              {p.checks.failed.map((check, i) => (
-                <li key={i}>
-                  <OutLink href={check.url}>{check.name}</OutLink>
-                </li>
-              ))}
-            </ul>
-          )}
+          <FailedChecks pr={p} />
           {p.merge_error && (
             <p className="text-bad text-caption [overflow-wrap:anywhere]">
               merge failed: {p.merge_error}

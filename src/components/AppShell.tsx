@@ -12,8 +12,7 @@ import { NotFound } from './NotFound';
 import { Icon, RAIL_ITEM, RailLabel } from './ui';
 
 const NAV = [
-  { to: '/', label: 'Board', icon: 'board' },
-  { to: '/tickets', label: 'Tickets', icon: 'ticket' },
+  { to: '/', label: 'Board', icon: 'ticket' },
   { to: '/artifacts', label: 'Artifacts', icon: 'artifact' },
   { to: '/agents', label: 'Agents', icon: 'agent' },
   { to: '/people', label: 'People', icon: 'people' },
@@ -29,9 +28,10 @@ function BoardLabel({ name }: { name: string }) {
     <>
       <span
         aria-hidden="true"
-        className="bg-human ring-rail absolute -top-0.5 -right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full px-1 font-mono text-[9px] text-black leading-none font-semibold ring-2"
+        className="text-bg ring-rail pointer-events-none absolute -top-px -right-0.5 grid h-4 min-w-4 place-items-center rounded-[5px] bg-(--tk-ask) px-1 font-mono text-micro leading-4 font-medium ring-2"
       >
-        {waiting}
+        {/* NOTE: centred by the digits themselves, not by the font's line around them. */}
+        <span className="[text-box:trim-both_cap_alphabetic]">{waiting}</span>
       </span>
       <RailLabel>
         {name} · {waiting} waiting for a person
@@ -90,10 +90,6 @@ function SearchTrigger({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-/** Whose forge this is, from the page's head: COMPANY_NAME where the UI runs. */
-const company = (): string =>
-  document.querySelector<HTMLMetaElement>('meta[name="company"]')?.content || 'forge';
-
 export function AppShell() {
   const [searching, setSearching] = useState(false);
 
@@ -110,30 +106,19 @@ export function AppShell() {
 
   return (
     <div className="flex min-h-dvh">
-      {/* NOTE: a slim rail on the left; on a phone, a bar along the bottom. */}
-      <aside className="bg-rail border-line sticky top-0 z-20 flex h-dvh w-14 shrink-0 flex-col items-center gap-1 border-r py-3 max-sm:gap-0 [@media(max-height:400px)]:gap-0 [@media(max-height:400px)]:py-1 max-sm:fixed max-sm:inset-x-0 max-sm:top-auto max-sm:bottom-0 max-sm:h-14 max-sm:w-auto max-sm:flex-row max-sm:justify-around max-sm:border-t max-sm:border-r-0 max-sm:px-2 max-sm:py-0">
-        <Link
-          to="/"
-          className="group relative mb-2 grid place-items-center rounded-full max-sm:hidden"
-        >
-          <img
-            src="/logo.png"
-            width="32"
-            height="32"
-            alt=""
-            className="shadow-card rounded-full [image-rendering:pixelated]"
-          />
-          <RailLabel>
-            Grey Mother<span className="font-mono opacity-60">_{company()}</span>
-          </RailLabel>
-        </Link>
+      {/* NOTE: a slim rail on the left; on a phone, a bar along the bottom. An odd width, for its
+          1px border: what is centred in it then starts on a whole pixel. */}
+      <aside className="bg-rail border-line sticky top-0 z-20 flex h-dvh w-[57px] shrink-0 flex-col items-center gap-1 border-r py-3 max-sm:gap-0 [@media(max-height:400px)]:gap-0 [@media(max-height:400px)]:py-1 max-sm:fixed max-sm:inset-x-0 max-sm:top-auto max-sm:bottom-0 max-sm:h-14 max-sm:w-auto max-sm:flex-row max-sm:justify-around max-sm:border-t max-sm:border-r-0 max-sm:px-2 max-sm:py-0">
+        <div className="border-line mb-1 border-b pb-2 max-sm:contents">
+          <AccountMenu />
+        </div>
         <nav
           aria-label="Main"
           className="flex flex-col gap-1 max-sm:contents [@media(max-height:400px)]:gap-0"
         >
           {NAV.map((item) => (
             <NavLink key={item.to} to={item.to} end={item.to === '/'} className={RAIL_ITEM}>
-              <Icon name={item.icon} size={18} />
+              <Icon name={item.icon} size={17} />
               {item.to === '/' ? (
                 <BoardLabel name={item.label} />
               ) : (
@@ -145,9 +130,6 @@ export function AppShell() {
         <div className="flex-1 max-sm:hidden" />
         <SearchTrigger onOpen={() => setSearching(true)} />
         <ThemeToggle />
-        <div className="border-line mt-1 border-t pt-2 max-sm:contents">
-          <AccountMenu />
-        </div>
       </aside>
       <main className="min-w-0 flex-1 pb-6 max-sm:pb-20">
         <Suspense fallback={<PageLoading />}>

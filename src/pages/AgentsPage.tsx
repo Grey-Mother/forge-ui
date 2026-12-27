@@ -33,6 +33,7 @@ import {
 import { hideFocusRing } from '../lib/focus-ring';
 import { cx, plural } from '../lib/format';
 import { STATION_LABEL } from '../lib/pipeline';
+import { UI_SCALE, rem, scaleQuery } from '../lib/scale';
 
 const ROLE: Record<Role, string> = {
   work: 'does the work',
@@ -333,10 +334,10 @@ function useFit(stage: RefObject<HTMLDivElement | null>): number {
     const el = stage.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const fit = () => {
-      const wide: boolean = window.matchMedia?.('(min-width: 64rem)').matches ?? false;
+      const wide: boolean = window.matchMedia?.(scaleQuery('(min-width: 64rem)')).matches ?? false;
       // The ring is 380 wide at 1; with its labels it needs 540 by 530.
-      const byWidth: number = el.clientWidth / 540;
-      const byHeight: number = wide ? el.clientHeight / 530 : Infinity;
+      const byWidth: number = el.clientWidth / (540 * UI_SCALE);
+      const byHeight: number = wide ? el.clientHeight / (530 * UI_SCALE) : Infinity;
       setK(Math.max(0.6, Math.min(1, byWidth, byHeight)));
     };
     const observer = new ResizeObserver(fit);
@@ -702,7 +703,7 @@ function AgentCard({
           <span className="flex min-w-0 items-center gap-2.5">
             <span
               className={cx('orbit-blob shrink-0', lead && 'lead')}
-              style={{ width: 22, height: 22, opacity: on ? 1 : 0.35 }}
+              style={{ width: rem(22), height: rem(22), opacity: on ? 1 : 0.35 }}
             />
             <h2 className="text-[18px] leading-tight font-semibold tracking-tight">
               {agent.title}
@@ -844,7 +845,11 @@ function AddCard({
     >
       <div className="bg-panel relative flex flex-col gap-3 rounded-[14.5px] px-4 pt-4 pb-3">
         <div className="flex items-center gap-2.5">
-          <span aria-hidden className="orbit-blob shrink-0" style={{ width: 22, height: 22 }} />
+          <span
+            aria-hidden
+            className="orbit-blob shrink-0"
+            style={{ width: rem(22), height: rem(22) }}
+          />
           <span className="orbit-shimmer min-w-0 text-body font-medium">{line}</span>
         </div>
         <label>
@@ -996,7 +1001,7 @@ const COLUMNS =
   'grid gap-6 px-6 pb-8 lg:h-[calc(100dvh-9rem)] lg:min-h-[600px] lg:grid-cols-[200px_minmax(0,1fr)_310px] lg:gap-5.5 xl:grid-cols-[310px_minmax(0,1fr)_310px]';
 
 const bar = (width: number, height: number) => (
-  <span className="orbit-sk rounded-md" style={{ width, height }} />
+  <span className="orbit-sk rounded-md" style={{ width: rem(width), height: rem(height) }} />
 );
 
 /** The page before its pipeline is in: its rail and a four-place ring, shimmering. */
@@ -1006,7 +1011,7 @@ function Skeleton({ leaving }: { leaving: boolean }) {
   const row = (node: number, name: number, count?: number) => (
     <div className={cx('orbit-row shrink-0', !!count && 'min-h-11.5')}>
       <span className="orbit-node">
-        <span className="orbit-sk rounded-full" style={{ width: node, height: node }} />
+        <span className="orbit-sk rounded-full" style={{ width: rem(node), height: rem(node) }} />
       </span>
       <span className="flex flex-col gap-1.5">
         {bar(name, 12)}
@@ -1022,9 +1027,8 @@ function Skeleton({ leaving }: { leaving: boolean }) {
         leaving && 'orbit-leaving',
       )}
     >
-      <div className="flex flex-col gap-1 px-6 pt-6 pb-4">
-        <span className="flex h-8.5 items-center">{bar(196, 24)}</span>
-        <span className="flex h-5 items-center">{bar(570, 11)}</span>
+      <div className="px-6 pt-6 pb-4">
+        <span className="flex h-8.5 items-center">{bar(96, 24)}</span>
       </div>
       <div className={COLUMNS}>
         <div className="relative flex min-w-0 items-center gap-x-4 overflow-hidden pb-2 lg:h-[560px] lg:flex-col lg:items-stretch lg:justify-between lg:py-1">
@@ -1190,11 +1194,7 @@ function AgentsPage() {
 
   return (
     <>
-      <PageHeader
-        title="Agents"
-        accent="in orbit."
-        lede="Every ticket runs through these loops. Your changes stay in a draft until you send them for review."
-      />
+      <PageHeader title="Agents" />
       {station && loop ? (
         <div className={COLUMNS}>
           <Rail pipeline={pipeline} draft={draft} edited={edited} sel={loop} onPick={pickLoop} />

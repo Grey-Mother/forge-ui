@@ -3,6 +3,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv } from 'vite';
 import { comments } from './scripts/comments-plugin.mjs';
+import { scaleQuery, scaleValue } from './src/lib/scale';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', ['FORGE_', 'COMPANY_']);
@@ -24,6 +25,28 @@ export default defineConfig(({ mode }) => {
           ),
       },
     ],
+    css: {
+      postcss: {
+        plugins: [
+          {
+            postcssPlugin: 'ui-scale',
+            // NOTE: `Once`, so a value is scaled one time: PostCSS visits what a visitor changed again.
+            Once(root) {
+              root.walkAtRules(/^(media|container)$/, (rule) => {
+                rule.params = scaleQuery(rule.params);
+              });
+              root.walkDecls((decl) => {
+                // NOTE: a registered property's initial value may not use a variable.
+                const { parent } = decl;
+                const isRegistered =
+                  parent?.type === 'atrule' && 'name' in parent && parent.name === 'property';
+                if (!isRegistered) decl.value = scaleValue(decl.value);
+              });
+            },
+          },
+        ],
+      },
+    },
     server: {
       port: 5173,
       strictPort: true,
