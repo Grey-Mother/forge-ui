@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import {
   useCan,
@@ -29,6 +29,7 @@ import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
 import { CHOICES } from './GateDialog';
 import { Markdown } from './Markdown';
+import { CHECKS, FailedChecks } from './RunDetail';
 import { Avatar, ColumnIcon, Icon } from './ui';
 
 /** The paper the open ticket and a new one are written on. */
@@ -159,16 +160,17 @@ interface PullState {
   says: string;
 }
 
-/** How forge's merge of a pull request went, or nothing yet. */
-function pullStateOf({ merged, merge_error }: PullRequest): PullState {
+/** How forge's merge of a pull request went, or else its checks, or nothing yet. */
+function pullStateOf({ merged, merge_error, checks }: PullRequest): PullState {
   if (merged) return { icon: 'merged', color: 'text-ok', says: 'Merged' };
   if (merge_error) return { icon: 'pr', color: 'text-bad', says: 'Couldn’t merge' };
 
-  return { icon: 'pr', color: 'text-muted', says: '' };
+  return { icon: 'pr', color: 'text-muted', says: checks ? CHECKS[checks.status].label : '' };
 }
 
 function PullStatus({ pr }: { pr: PullRequest }) {
   const { icon, color, says }: PullState = pullStateOf(pr);
+  const isBad: boolean = !pr.merged && (!!pr.merge_error || pr.checks?.status === 'failed');
 
   return (
     <>
@@ -177,9 +179,7 @@ function PullStatus({ pr }: { pr: PullRequest }) {
         {pr.repository.split('/').pop()}{' '}
         <span className="text-muted font-mono text-caption">#{pr.number}</span>
       </span>
-      <span className={cx('ml-auto text-[12.5px]', pr.merge_error ? 'text-bad' : 'text-muted')}>
-        {says}
-      </span>
+      <span className={cx('ml-auto text-[12.5px]', isBad ? 'text-bad' : 'text-muted')}>{says}</span>
     </>
   );
 }
@@ -188,9 +188,12 @@ function Pulls({ ticket }: { ticket: TicketSummary }) {
   return (
     <Cut title="Pull requests">
       {ticket.pull_requests?.map((pr) => (
-        <PullRow key={pr.url} pr={pr}>
-          <PullStatus pr={pr} />
-        </PullRow>
+        <Fragment key={pr.url}>
+          <PullRow pr={pr}>
+            <PullStatus pr={pr} />
+          </PullRow>
+          <FailedChecks pr={pr} />
+        </Fragment>
       ))}
     </Cut>
   );
@@ -553,7 +556,7 @@ function Footer({
 }
 
 function Status({ ticket }: { ticket: TicketSummary }) {
-  const isWorking: boolean = ticket.status === 'in_progress';
+  const isWorking: boolean = Board.isWorking(ticket);
   return (
     <p
       className={cx(

@@ -9,6 +9,7 @@ import type {
   TicketSummary,
 } from '../api/types';
 import { STATIONS } from '../api/types';
+import { isWaitingForChecks } from './board';
 
 export type StepState = 'pending' | 'skipped' | 'waiting' | 'cancelled' | RunStatus;
 
@@ -36,7 +37,7 @@ const FROM_STATUS: Record<TicketStatus, StepState> = {
  * ticket's station and status.
  */
 export function stationSteps(
-  t: Pick<TicketSummary, 'station' | 'status'> & { runs?: RunSummary[] },
+  t: Pick<TicketSummary, 'station' | 'status' | 'pull_requests'> & { runs?: RunSummary[] },
 ): Step[] {
   const at = t.status === 'done' ? STATIONS.length - 1 : STATIONS.indexOf(t.station);
   return STATIONS.map((station, i) => {
@@ -49,6 +50,11 @@ export function stationSteps(
     else if (i < at || t.status === 'done')
       state = t.runs && !run && !agentless ? 'skipped' : 'succeeded';
     else if (station === 'intake' && t.status === 'ready') state = 'succeeded';
+    // NOTE: no agent works while forge waits for the checks: the build is done.
+    else if (!run && isWaitingForChecks(t)) state = 'succeeded';
+    // NOTE: a review's run is asked for as the ticket gets there; without one, forge is merging.
+    else if (t.runs && !run && station === 'review' && t.status === 'in_progress')
+      state = 'succeeded';
     else if (!run || t.status !== 'in_progress') state = FROM_STATUS[t.status];
     else state = run.status;
     return { station, state, attempt };
@@ -81,6 +87,9 @@ export const STATUS_LABEL: Record<TicketStatus, string> = {
   rolled_back: 'Rolled back',
 };
 
+/** In place of the status while `isWaitingForChecks`. */
+export const WAITING_FOR_CHECKS = 'Waiting for checks';
+
 export const GATE_LABEL: Record<GateKind, string> = {
   plan_approval: 'Plan approval',
   code_review: 'Code review',
@@ -111,8 +120,10 @@ const NEEDS: Record<GateKind, string> = {
 
 /** What happens to the ticket now, in a word or two. */
 export function doingOf(
-  t: Pick<TicketSummary, 'station' | 'status' | 'gate'> & Pick<Partial<Ticket>, 'gates'>,
+  t: Pick<TicketSummary, 'station' | 'status' | 'gate' | 'pull_requests'> &
+    Pick<Partial<Ticket>, 'gates'>,
 ): string {
+  if (isWaitingForChecks(t)) return WAITING_FOR_CHECKS;
   const wasSentBack: boolean = !!t.gates?.some(
     ({ kind, status }) => kind === 'plan_approval' && status === 'changes_requested',
   );

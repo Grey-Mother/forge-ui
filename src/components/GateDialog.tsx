@@ -3,7 +3,6 @@ import { Link } from 'react-router';
 import { useDecideGate } from '../api/queries';
 import { GATE_DECISIONS } from '../api/types';
 import type { ArtifactSummary, GateDecision, GateKind, TicketSummary } from '../api/types';
-import { openable } from '../lib/artifacts';
 import { moveOutcome, plainReason } from '../lib/board';
 import { ago, cx, money } from '../lib/format';
 import { nudge } from '../lib/nudge';
@@ -12,7 +11,8 @@ import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
 import { Dialog } from './Dialog';
 import { Field, invalidIf, useProblems } from './Field';
-import { Icon, PrChip, StatusBadge } from './ui';
+import { PullList } from './RunDetail';
+import { Icon, StatusBadge } from './ui';
 
 type Choice = { label: string; does: string; done: string };
 
@@ -89,25 +89,10 @@ function UnderReview({ ticket, kind }: { ticket: Decided; kind: GateKind }) {
       </p>
     );
   if (kind === 'code_review')
-    return (
-      <div className="flex flex-wrap gap-1.5">
-        {(ticket.pull_requests ?? []).map((pr) =>
-          openable(pr.url) ? (
-            <a
-              key={pr.url}
-              href={pr.url}
-              target="_blank"
-              rel="noreferrer"
-              className="hover:opacity-80"
-            >
-              <PrChip pr={pr} />
-            </a>
-          ) : (
-            <PrChip key={`${pr.repository}#${pr.number}`} pr={pr} />
-          ),
-        )}
-        {!ticket.pull_requests?.length && <span className="text-muted">No pull requests.</span>}
-      </div>
+    return ticket.pull_requests?.length ? (
+      <PullList pulls={ticket.pull_requests} />
+    ) : (
+      <span className="text-muted">No pull requests.</span>
     );
   return plans.length ? (
     <ul className="grid gap-1">

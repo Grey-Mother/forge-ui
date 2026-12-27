@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { STATIONS, type TicketSummary } from '../api/types';
 import { useNameOf } from '../api/queries';
-import { isClosed, isWaiting } from '../lib/board';
+import { isClosed, isWaiting, isWorking } from '../lib/board';
 import { ago, cx } from '../lib/format';
 import {
   RISK_MEANS,
@@ -80,7 +80,6 @@ interface Opening {
 
 function Row({ ticket, selected, onOpen }: Opening & { ticket: TicketSummary }) {
   const nameOf = useNameOf();
-  const isWorking: boolean = ticket.status === 'in_progress';
   return (
     <button
       type="button"
@@ -112,7 +111,7 @@ function Row({ ticket, selected, onOpen }: Opening & { ticket: TicketSummary }) 
           isWaiting(ticket) ? 'text-(--tk-ask)' : 'text-muted',
         )}
       >
-        <span className={cx(isWorking && 'orbit-shimmer tk-shim')}>{doingOf(ticket)}</span>
+        <span className={cx(isWorking(ticket) && 'orbit-shimmer tk-shim')}>{doingOf(ticket)}</span>
       </span>
       <span data-extra title={ticket.user_id}>
         <Avatar name={ticket.user_id} label={nameOf(ticket.user_id)} />

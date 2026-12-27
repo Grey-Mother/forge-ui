@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Station, RunSummary, TicketStatus, TicketSummary } from '../api/types';
-import type { GateKind, RiskLevel } from '../api/types';
+import type { ChecksStatus, GateKind, PullRequest, RiskLevel } from '../api/types';
 import * as Board from './board';
-import { stationSteps } from './pipeline';
+import { doingOf, stationSteps } from './pipeline';
 
 const ticket = (over: Partial<TicketSummary> = {}): TicketSummary => ({
   id: 't1',
@@ -53,6 +53,41 @@ describe('columnOf', () => {
         Board.isClosed({ status }),
       ),
     ).toBe(false);
+  });
+});
+
+describe('isWaitingForChecks', () => {
+  const pull = (status?: ChecksStatus, merged?: string): PullRequest => ({
+    repository: 'example/api',
+    number: 7,
+    url: 'https://github.com/example/api/pull/7',
+    ...(merged && { merged }),
+    ...(status && { checks: { status, failed: [] } }),
+  });
+  const MERGED = '2026-12-08T10:15:00.000Z';
+
+  it.each<[string, boolean, Partial<TicketSummary>]>([
+    [
+      'one of its pull requests is pending',
+      true,
+      { pull_requests: [pull('passed'), pull('pending')] },
+    ],
+    ['the pending one is merged', false, { pull_requests: [pull('pending', MERGED)] }],
+    ['its checks passed', false, { pull_requests: [pull('passed')] }],
+    ['its checks failed', false, { pull_requests: [pull('failed')] }],
+    ['it has no checks', false, { pull_requests: [pull('none')] }],
+    ['its checks were never read', false, { pull_requests: [pull()] }],
+    ['it has no pull requests', false, {}],
+    ['it is at review', false, { station: 'review', pull_requests: [pull('pending')] }],
+    ['it was cancelled', false, { status: 'cancelled', pull_requests: [pull('pending')] }],
+  ])('when %s: %s', (_, waits, over) => {
+    const t = ticket({ station: 'build', status: 'in_progress', ...over });
+    expect(Board.isWaitingForChecks(t)).toBe(waits);
+    expect(doingOf(t) === 'Waiting for checks').toBe(waits);
+    if (waits) expect(Board.dropHint(t, 'review')).toBe('Forge moves it when its checks finish');
+    // Without its runs, the build reads as done while forge waits, and as running otherwise.
+    if (t.station === 'build' && t.status === 'in_progress')
+      expect(stationSteps(t)[2]!.state).toBe(waits ? 'succeeded' : 'running');
   });
 });
 

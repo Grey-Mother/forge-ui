@@ -54,6 +54,22 @@ export const columnOf = (t: Pick<TicketSummary, 'station' | 'status'>): ColumnId
 /** Forge waits for a person to act on the ticket. */
 export const isWaiting = (t?: Pick<TicketSummary, 'status'>): boolean => t?.status === 'waiting';
 
+/**
+ * The build succeeded, and forge waits for the checks of its pull requests before the review. Read
+ * without the runs, so it holds for a listed ticket too: forge clears `pending` when it asks for a
+ * new build.
+ */
+export const isWaitingForChecks = (
+  t: Pick<TicketSummary, 'station' | 'status' | 'pull_requests'>,
+): boolean =>
+  t.status === 'in_progress' &&
+  t.station === 'build' &&
+  !!t.pull_requests?.some((pr) => !pr.merged && pr.checks?.status === 'pending');
+
+/** An agent, or forge itself, works on the ticket now: not while it waits for checks. */
+export const isWorking = (t: Parameters<typeof isWaitingForChecks>[0]): boolean =>
+  t.status === 'in_progress' && !isWaitingForChecks(t);
+
 /** Whether two reads of a ticket show the same open gate, so what one has belongs to the other. */
 export const isAtSameGate = (
   a: Pick<TicketSummary, 'gate'>,
@@ -84,7 +100,7 @@ export interface Move {
   does: string;
 }
 
-type Movable = Pick<TicketSummary, 'station' | 'status' | 'gate'>;
+type Movable = Pick<TicketSummary, 'station' | 'status' | 'gate' | 'pull_requests'>;
 
 const isBacklog = (t: Movable): boolean => t.station === 'intake' && t.status === 'ready';
 
@@ -174,6 +190,7 @@ function skippedOf(from: ColumnId, column: ColumnId): string | undefined {
 function waitOf(t: Movable, from: ColumnId): string {
   if (t.gate?.kind === 'budget') return 'It reached its spending limit, so decide that first';
   if (t.status === 'waiting') return 'It waits for a person who can approve it';
+  if (isWaitingForChecks(t)) return 'Forge moves it when its checks finish';
 
   return NOT_YET[from] ?? 'Forge moves it by itself';
 }

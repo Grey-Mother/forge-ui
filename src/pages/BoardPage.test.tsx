@@ -155,6 +155,28 @@ it("puts each ticket in the column of forge's station and status", async () => {
   expect((await column('Done')).getByText('API keys')).toBeInTheDocument();
 });
 
+it.each(['/', '/?view=pipeline'])('says at %s that a ticket waits for checks', async (url) => {
+  const waiting = ticket({
+    key: 'GM-003',
+    station: 'build',
+    status: 'in_progress',
+    pull_requests: [
+      {
+        repository: 'example/api',
+        number: 7,
+        url: 'https://github.com/example/api/pull/7',
+        checks: { status: 'pending', failed: [] },
+      },
+    ],
+  });
+  const list = { metadata: { limit: 50, page: 1, total: 1 }, data: [waiting] };
+  vi.mocked(fetch).mockImplementation((asked) =>
+    Promise.resolve(new Response(JSON.stringify(isList(asked) ? list : reply))),
+  );
+  renderBoard(url);
+  expect(await screen.findByText('Waiting for checks')).toBeInTheDocument();
+});
+
 it("shows a card's description as text, not as Markdown source", async () => {
   renderBoard();
   const card = (await column('Backlog')).getByText('colours').closest('p')!;
@@ -300,6 +322,28 @@ it('links a pull request only to a web page', async () => {
   const pulls = within((await openTicket()).getByRole('region', { name: 'Pull requests' }));
   expect(pulls.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([pull.url]);
   expect(pulls.getByText(/web/)).toBeInTheDocument();
+});
+
+it('says on the open ticket how the checks went, and links each failed one', async () => {
+  const url = 'https://github.com/example/api/runs/1';
+  const red: TicketSummary = {
+    ...TICKETS[3]!,
+    pull_requests: [
+      {
+        repository: 'example/api',
+        number: 7,
+        url: 'https://github.com/example/api/pull/7',
+        checks: { status: 'failed', failed: [{ name: 'CI / lint', url }] },
+      },
+    ],
+  };
+  vi.mocked(fetch).mockImplementation((asked) =>
+    Promise.resolve(new Response(JSON.stringify(isList(asked) ? { ...LIST, data: [red] } : red))),
+  );
+  renderBoard('/?ticket=GM-004');
+  const pulls = within((await openTicket()).getByRole('region', { name: 'Pull requests' }));
+  expect(pulls.getByText('Checks failed')).toBeInTheDocument();
+  expect(pulls.getByRole('link', { name: 'CI / lint' })).toHaveAttribute('href', url);
 });
 
 it('keeps the changes asked for on the code when its ticket is closed and opened again', async () => {

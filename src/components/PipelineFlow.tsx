@@ -2,6 +2,7 @@ import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { useNameOf, useRuns, type RunRead } from '../api/queries';
 import type { Gate, GateKind, Station, Ticket } from '../api/types';
 import { STATIONS } from '../api/types';
+import { isWaitingForChecks } from '../lib/board';
 import { ago, cx } from '../lib/format';
 import {
   isAgentOn,
@@ -15,7 +16,7 @@ import {
   type PassState,
   GATE_AFTER,
 } from '../lib/passes';
-import { GATE_LABEL, STATION_LABEL, STATUS_LABEL } from '../lib/pipeline';
+import { GATE_LABEL, STATION_LABEL, STATUS_LABEL, WAITING_FOR_CHECKS } from '../lib/pipeline';
 import { rem } from '../lib/scale';
 import { CostSummary, StationCosts } from './Costs';
 import { GATE_STATUS, GateDetail } from './GateDetail';
@@ -340,6 +341,9 @@ function headline(ticket: Ticket, nodes: PassNode[]): string {
       if (!ticket.gate) return `${STATION_LABEL[at.station]} needs a person`;
       return `Waiting for ${GATE_LABEL[ticket.gate.kind].toLowerCase()}, opened ${ago(ticket.gate.created)}`;
     case 'in_progress':
+      // NOTE: also a build with no pull request to check: forge moves on after a short wait.
+      if (isWaitingForChecks(ticket) || (ticket.station === 'build' && at.state === 'succeeded'))
+        return WAITING_FOR_CHECKS;
       if (at.state === 'requested') return `${at.label}: waiting for an agent`;
       return at.state === 'running' ? `${at.label}: agent at work` : 'Forge is merging';
     default:

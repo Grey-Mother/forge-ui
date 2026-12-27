@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { RunRead } from '../api/queries';
 import type {
   ArtifactSummary,
+  ChecksStatus,
   PullRequest,
   ReviewVerdict,
   Run,
@@ -59,6 +60,13 @@ const VERDICT: Record<ReviewVerdict, { label: string; className: string }> = {
   approve: { label: 'approves', className: 'text-ok' },
   request_changes: { label: 'asks for changes', className: 'text-warn' },
   comment: { label: 'comments', className: 'text-muted' },
+};
+
+export const CHECKS: Record<ChecksStatus, { label: string; className: string }> = {
+  pending: { label: 'Checks running', className: 'text-muted' },
+  passed: { label: 'Checks passed', className: 'text-ok' },
+  failed: { label: 'Checks failed', className: 'text-bad' },
+  none: { label: 'No checks', className: 'text-muted' },
 };
 
 const textOf = (value: unknown): string | undefined =>
@@ -130,13 +138,12 @@ function Disclosure({ title, children }: { title: string; children: ReactNode })
   );
 }
 
-type Pull = Pick<PullRequest, 'repository' | 'number' | 'url' | 'merged' | 'merge_error'>;
 type PullId = Pick<PullRequest, 'repository' | 'number'>;
 const isSame = (a: PullId, b: PullId) =>
   a.number === b.number && a.repository.toLowerCase() === b.repository.toLowerCase();
 
 /** The items of a result that name a pull request. An older forge called it `repo`, and stored runs keep that. */
-const pullsIn = (value: unknown): (Item & Pull)[] =>
+const pullsIn = (value: unknown): (Item & PullRequest)[] =>
   itemsOf(value).flatMap((item) => {
     const repository = textOf(item.repository) ?? textOf(item.repo);
     return repository && typeof item.number === 'number'
@@ -144,8 +151,22 @@ const pullsIn = (value: unknown): (Item & Pull)[] =>
       : [];
   });
 
-/** Pull requests, with how forge's merge of each went. */
-export function PullList({ pulls }: { pulls: Pull[] }) {
+/** The checks that failed on an unmerged pull request, each a link to its log. */
+export function FailedChecks({ pr: { merged, checks } }: { pr: PullRequest }) {
+  if (merged || !checks?.failed.length) return null;
+  return (
+    <ul aria-label="Failed checks" className="grid grid-cols-1 gap-0.5 pl-[21px]">
+      {checks.failed.map((check, i) => (
+        <li key={i}>
+          <OutLink href={check.url}>{check.name}</OutLink>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Pull requests, with how the checks and forge's merge of each went. */
+export function PullList({ pulls }: { pulls: PullRequest[] }) {
   return (
     <ul className="grid grid-cols-1 gap-1.5">
       {pulls.map((p) => (
@@ -154,7 +175,18 @@ export function PullList({ pulls }: { pulls: Pull[] }) {
             <Icon name={p.merged ? 'merged' : 'pr'} size={13} className="text-muted shrink-0" />
             <OutLink href={p.url}>{`${p.repository}#${p.number}`}</OutLink>
             {p.merged && <span className="text-ok text-caption">merged</span>}
+            {!p.merged && p.checks && (
+              <span
+                className={cx(
+                  'shrink-0 text-caption whitespace-nowrap',
+                  CHECKS[p.checks.status].className,
+                )}
+              >
+                {CHECKS[p.checks.status].label}
+              </span>
+            )}
           </span>
+          <FailedChecks pr={p} />
           {p.merge_error && (
             <p className="text-bad text-caption [overflow-wrap:anywhere]">
               merge failed: {p.merge_error}
@@ -248,9 +280,10 @@ function Usage({ run }: { run: Run }) {
 function RunBody({ run, ticket, isLatest }: { run: Run; ticket: Ticket; isLatest: boolean }) {
   const { result } = run;
   const plan = textOf(result?.plan_md);
-  // The ticket knows which of them merged since.
+  // The ticket knows which of them merged since, and their checks: an agent's own are not forge's.
   const pulls = pullsIn(result?.pull_requests).map(
-    (p): Pull => (isLatest && ticket.pull_requests?.find((t) => isSame(t, p))) || p,
+    (p): PullRequest =>
+      (isLatest && ticket.pull_requests?.find((t) => isSame(t, p))) || { ...p, checks: undefined },
   );
   const artifacts = itemsOf(result?.artifacts).flatMap((a) => {
     const id = textOf(a.id);
@@ -306,6 +339,13 @@ function NoRun({ node, ticket }: { node: PassNode; ticket: Ticket }) {
   const pulls = ticket.pull_requests ?? [];
   if (node.state === 'skipped')
     return <p className="text-muted text-body">This station was skipped, so it has no run.</p>;
+  if (node.station === 'review' && node.gates.length)
+    return (
+      <p className="text-muted text-body">
+        No review ran: the checks did not pass or did not finish, or a pull request was closed. A
+        person decides instead.
+      </p>
+    );
   if (node.station !== 'intake' && node.station !== 'deploy')
     return (
       <p className="text-muted text-body">

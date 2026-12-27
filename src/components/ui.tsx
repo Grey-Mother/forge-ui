@@ -2,7 +2,7 @@ import type { ReactNode, SVGProps } from 'react';
 import type { Priority, Risk, RiskLevel, TicketStatus } from '../api/types';
 import { PRIORITY_LEVEL, type ColumnId } from '../lib/board';
 import { cx, initialsColors, nameColor } from '../lib/format';
-import { STATUS_LABEL } from '../lib/pipeline';
+import { STATUS_LABEL, WAITING_FOR_CHECKS } from '../lib/pipeline';
 import { rem } from '../lib/scale';
 
 type IconName =
@@ -416,7 +416,8 @@ const STATUS_COLOR: Record<TicketStatus, string> = {
   rolled_back: 'var(--color-bad)',
 };
 
-export function StatusBadge({ status }: { status: TicketStatus }) {
+/** A ticket's status. `checking`: forge waits for its pull requests' checks, so it says that. */
+export function StatusBadge({ status, checking }: { status: TicketStatus; checking?: boolean }) {
   return (
     <span
       className="inline-flex items-center gap-1.5 text-caption whitespace-nowrap"
@@ -428,7 +429,7 @@ export function StatusBadge({ status }: { status: TicketStatus }) {
           status === 'in_progress' && 'animate-breathe',
         )}
       />
-      {STATUS_LABEL[status]}
+      {checking ? WAITING_FOR_CHECKS : STATUS_LABEL[status]}
     </span>
   );
 }
@@ -544,21 +545,5 @@ export function StatusIcon({ status, size = 14 }: { status: TicketStatus; size?:
         strokeLinecap="round"
       />
     </svg>
-  );
-}
-
-/** A pull request as a small chip: its number, and whether forge saw it merge. */
-export function PrChip({ pr }: { pr: { number: number; merged?: string; merge_error?: string } }) {
-  const merged: boolean = !!pr.merged;
-  return (
-    <span
-      className={cx(
-        'bg-panel2 border-line inline-flex h-5 items-center gap-1 rounded-md border px-1.5 font-mono text-micro',
-        merged ? 'text-run' : pr.merge_error ? 'text-bad' : 'text-muted',
-      )}
-    >
-      <Icon name={merged ? 'merged' : 'pr'} size={11} />
-      {merged ? 'Merged' : 'PR'} #{pr.number}
-    </span>
   );
 }
