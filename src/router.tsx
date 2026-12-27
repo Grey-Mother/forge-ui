@@ -1,9 +1,29 @@
-import { Navigate, createBrowserRouter } from 'react-router';
+import { Navigate, Outlet, createBrowserRouter } from 'react-router';
 import { AppShell, PageError, RouteError } from './components/AppShell';
 import { SessionGate } from './components/SessionGate';
 
 // Each page is its own chunk.
 export const router = createBrowserRouter([
+  {
+    path: 'connect',
+    element: (
+      <SessionGate>
+        <Outlet />
+      </SessionGate>
+    ),
+    errorElement: <RouteError />,
+    hydrateFallbackElement: <></>,
+    children: [
+      {
+        index: true,
+        lazy: async () => ({ Component: (await import('./pages/ConnectPage')).ResumePage }),
+      },
+      {
+        path: ':uid',
+        lazy: async () => ({ Component: (await import('./pages/ConnectPage')).ConnectPage }),
+      },
+    ],
+  },
   {
     element: (
       <SessionGate>

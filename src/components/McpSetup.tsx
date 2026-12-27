@@ -48,18 +48,16 @@ function setupFor(client: Client, url: string, token?: string): Setup {
   const authorization: string | undefined = token && `Bearer ${token}`;
   const headers = authorization && { headers: { Authorization: authorization } };
   if (client === 'Claude Code') {
-    const add: string = `claude mcp add --transport http --scope user forge ${url}`;
     return {
       how: (
         <>
-          Run this in a terminal, then start a new Claude Code session. The forge skill comes with
-          it: ask about a ticket, or type <code>/mcp__forge__status</code>. If forge is already
-          there, such as with a token that expired, run{' '}
-          <code>claude mcp remove --scope user forge</code> first. The token stays in your
-          terminal’s history.
+          Run this in a terminal, then start a new Claude Code session, type <code>/mcp</code> and
+          sign in to forge: your browser asks what it may do. The forge skill comes with it: ask
+          about a ticket, or type <code>/mcp__forge__status</code>. If forge is already there, such
+          as with a token, run <code>claude mcp remove --scope user forge</code> first.
         </>
       ),
-      code: authorization ? `${add} --header "Authorization: ${authorization}"` : add,
+      code: `claude mcp add --transport http --scope user forge ${url}`,
     };
   }
 
@@ -69,7 +67,8 @@ function setupFor(client: Client, url: string, token?: string): Setup {
       how: (
         <>
           Add this to <code>~/.cursor/mcp.json</code>. If the file has other servers, add only the{' '}
-          <code>forge</code> part.
+          <code>forge</code> part. If Cursor says that forge requires authentication, the token
+          expired or was revoked: create a new one here.
         </>
       ),
       code: JSON.stringify({ mcpServers: { forge } }, null, 2),
@@ -121,7 +120,7 @@ function Step({ title, children }: { title: string; children: ReactNode }) {
 
 function TokenRow({ me, token, onRevoked }: { me: Me; token: Token; onRevoked: () => void }) {
   const revoke = useRevokeToken();
-  const { id, name, access, expires, last_used } = token;
+  const { id, name, host, access, expires, last_used, created } = token;
   // NOTE: made before their role changed: forge holds it to what the role allows now.
   const allowed: TokenAccess[] = accessFor(me);
   const isHeld: boolean = !allowed.includes(access);
@@ -140,6 +139,7 @@ function TokenRow({ me, token, onRevoked }: { me: Me; token: Token; onRevoked: (
       <div className="min-w-0 flex-1">
         <p className="text-body font-semibold [overflow-wrap:anywhere]">{name}</p>
         <p className="text-muted text-caption">
+          {host && `App by ${host} · `}
           {ACCESS_NAME[access]}
           {isHeld &&
             ` (${ACCESS_NAME[allowed.at(-1) ?? 'read'].toLowerCase()} with your role)`} ·{' '}
@@ -151,6 +151,12 @@ function TokenRow({ me, token, onRevoked }: { me: Me; token: Token; onRevoked: (
             {isExpired(token) ? 'expired' : 'expires'} {day(expires)}
           </time>{' '}
           · {last_used ? `last used ${ago(last_used)}` : 'never used'}
+          {host && (
+            <>
+              {' '}
+              · <time dateTime={created}>connected {dateTime(created)}</time>
+            </>
+          )}
         </p>
       </div>
       <TwoClickButton verb="Revoke" what={name} busy={revoke.isPending} onConfirm={confirm} />
@@ -185,6 +191,7 @@ export function McpSetup({ me }: { me: Me }) {
   const url: string = `${window.location.origin}/mcp`;
   // NOTE: a forge that runs without sign-in answers 409: it has no people, so no tokens either.
   const needsToken: boolean = !isConflict(error);
+  const signsIn: boolean = client === 'Claude Code';
   const { how, code, link } = setupFor(
     client,
     url,
@@ -204,13 +211,54 @@ export function McpSetup({ me }: { me: Me }) {
           it.
         </p>
       </div>
-      <Step title="1. Create a token">
+      <Step title="1. Add forge to your client">
+        <div
+          role="radiogroup"
+          aria-label="Client"
+          className="views max-w-full justify-self-start overflow-x-auto"
+        >
+          {CLIENTS.map((name) => (
+            <label key={name} className="shrink-0 cursor-pointer whitespace-nowrap">
+              <input
+                type="radio"
+                name="client"
+                className="sr-only"
+                checked={client === name}
+                onChange={() => setClient(name)}
+              />
+              {name}
+            </label>
+          ))}
+        </div>
+        {link && (created || !needsToken) && (
+          <a href={link} data-secret className="btn btn-pri justify-self-start">
+            Add to {client}
+          </a>
+        )}
+        {needsToken && !created && !signsIn && (
+          <p className="text-muted text-caption">
+            {link
+              ? `Create a token below first, and you can add forge to ${client} in one click.`
+              : 'Create a token below first, and it is filled in here.'}
+          </p>
+        )}
+        <p className="text-muted text-caption">{how}</p>
+        <Code text={code} label={`the ${client} setup`} secret={!!created && !signsIn} />
+      </Step>
+      <Step title="2. Try it">
+        <ul className="text-muted grid gap-1.5 text-body">
+          {PROMPTS.filter(({ needs }) => accessFor(me).includes(needs)).map(({ ask }) => (
+            <li key={ask}>“{ask}”</li>
+          ))}
+        </ul>
+      </Step>
+      <Step title="Connected apps and tokens">
         {needsToken ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-muted min-w-0 flex-1 text-body">
-                Your client signs in with it as you. Use one for each client, so you can revoke them
-                apart.
+                What can use forge as you. A client that cannot open your browser needs a token: use
+                one for each, so you can revoke them apart.
               </p>
               <button
                 ref={add}
@@ -230,7 +278,7 @@ export function McpSetup({ me }: { me: Me }) {
               >
                 <p className="text-body font-semibold [overflow-wrap:anywhere]">
                   Copy “{created.name}” now: it is not shown again. It is already in the setup
-                  below.
+                  above.
                 </p>
                 <Code text={created.token} label="the token" secret />
                 <button type="button" className="btn btn-sm justify-self-end" onClick={forget}>
@@ -244,7 +292,10 @@ export function McpSetup({ me }: { me: Me }) {
               </p>
             )}
             {!!tokens?.length && (
-              <ul aria-label="Your tokens" className="border-line grid gap-3 border-t pt-4">
+              <ul
+                aria-label="Your apps and tokens"
+                className="border-line grid gap-3 border-t pt-4"
+              >
                 {tokens.map((token) => (
                   <TokenRow
                     key={token.id}
@@ -272,47 +323,6 @@ export function McpSetup({ me }: { me: Me }) {
         ) : (
           <p className="text-muted text-body">Sign-in is off here, so no token is needed.</p>
         )}
-      </Step>
-      <Step title="2. Add forge to your client">
-        <div
-          role="radiogroup"
-          aria-label="Client"
-          className="views max-w-full justify-self-start overflow-x-auto"
-        >
-          {CLIENTS.map((name) => (
-            <label key={name} className="shrink-0 cursor-pointer whitespace-nowrap">
-              <input
-                type="radio"
-                name="client"
-                className="sr-only"
-                checked={client === name}
-                onChange={() => setClient(name)}
-              />
-              {name}
-            </label>
-          ))}
-        </div>
-        {link && (created || !needsToken) && (
-          <a href={link} data-secret className="btn btn-pri justify-self-start">
-            Add to {client}
-          </a>
-        )}
-        {needsToken && !created && (
-          <p className="text-muted text-caption">
-            {link
-              ? `Create a token first, and you can add forge to ${client} in one click.`
-              : 'Create a token first, and it is filled in here.'}
-          </p>
-        )}
-        <p className="text-muted text-caption">{how}</p>
-        <Code text={code} label={`the ${client} setup`} secret={!!created} />
-      </Step>
-      <Step title="3. Try it">
-        <ul className="text-muted grid gap-1.5 text-body">
-          {PROMPTS.filter(({ needs }) => accessFor(me).includes(needs)).map(({ ask }) => (
-            <li key={ask}>“{ask}”</li>
-          ))}
-        </ul>
       </Step>
     </div>
   );

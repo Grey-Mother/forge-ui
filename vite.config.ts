@@ -52,6 +52,7 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       proxy: {
         '^/mcp$': { target: forge, changeOrigin: true },
+        '^/(oauth|\\.well-known)/': { target: forge, changeOrigin: true },
         '/api': {
           target: forge,
           changeOrigin: true,
