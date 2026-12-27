@@ -329,3 +329,13 @@ it("changes a role only in the agent's Edit tab, as one change, and back", async
   expect(screen.getByRole('button', { name: /^2\. DoD checker, checks/ })).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Draft' })).not.toBeInTheDocument();
 });
+
+it('shows the Slack channel of deploy, or that there is none', async () => {
+  const work = agent('promoter', 'Deploy agent');
+  const deploy = { key: 'deploy' as const, max_rounds: 1, work };
+  PIPELINE.stations.push({ ...deploy, slack: { channel: 'deploys' } }, deploy);
+  renderPage();
+  expect(await screen.findByText('Posts to #deploys')).toBeInTheDocument();
+  expect(screen.getByText('No Slack channel set')).toBeInTheDocument();
+  PIPELINE.stations.splice(-2);
+});

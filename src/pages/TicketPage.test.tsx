@@ -229,6 +229,46 @@ describe('the pipeline', () => {
     expect(pipeline.getByRole('region', { name: 'Build #2' })).toBeInTheDocument();
   });
 
+  describe('the Slack post at deploy', () => {
+    const at = (status: Run['status'], ticket: Ticket['status']): Partial<Ticket> => ({
+      station: 'deploy',
+      status: ticket,
+      runs: [{ id: 'post', station: 'deploy', status, attempt: 1 }],
+    });
+    const deploy = async () => within((await pipelineOf()).getByRole('region', { name: 'Deploy' }));
+
+    it('links the message once it is posted', async () => {
+      const permalink = 'https://acme.slack.com/archives/C1/p1';
+      renderTicket(at('succeeded', 'done'), {
+        runs: { post: { result: { channel: 'deploys', permalink } } },
+      });
+      const shown = await deploy();
+      expect(await shown.findByText(/Posted to #deploys/)).toBeInTheDocument();
+      expect(shown.getByRole('link', { name: 'Open the message' })).toHaveAttribute(
+        'href',
+        permalink,
+      );
+    });
+
+    it('says why it failed on a ticket that is done all the same', async () => {
+      renderTicket(at('failed', 'done'), {
+        runs: { post: { error: 'Slack refused it: not_in_channel' } },
+      });
+      expect(
+        await (await deploy()).findByText(/Could not post to Slack: .*not_in_channel/),
+      ).toBeInTheDocument();
+      expect(screen.getByText('Shipped.')).toBeInTheDocument();
+    });
+
+    it('names no agent while forge posts', async () => {
+      renderTicket(at('running', 'in_progress'));
+      const shown = await deploy();
+      expect(shown.getByText('posting to Slack')).toBeInTheDocument();
+      expect(screen.getByText('Posting to Slack')).toBeInTheDocument();
+      expect(screen.queryByText(/agent at work/)).not.toBeInTheDocument();
+    });
+  });
+
   it('adds up the cost of each station and of the ticket', async () => {
     // NOTE: not what the stations add up to, so it shows where the total is read from.
     renderTicket({ ...COSTS, cost_usd: 5.5 }, { runs: RUNS });

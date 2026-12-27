@@ -2,7 +2,7 @@ import type { GateKind, Station, Ticket, Payer, Gate } from '../api/types';
 import type { FallbackReason, RunSummary, RunUsage } from '../api/types';
 import { STATIONS } from '../api/types';
 import { tokens, money } from './format';
-import { STATION_LABEL, STEP_LABEL, stationSteps, type StepState } from './pipeline';
+import { STATION_LABEL, STEP_LABEL, stationSteps, stepLabel, type StepState } from './pipeline';
 
 /** A station's state in a pass. `changes` and `rejected`: what a person decided on what it made. */
 export type PassState = StepState | 'changes' | 'rejected';
@@ -28,7 +28,7 @@ export const GATE_AFTER: Partial<Record<Station, GateKind>> = {
   review: 'code_review',
 };
 
-export const PASS_LABEL: Record<PassState, string> = {
+const PASS_LABEL: Record<PassState, string> = {
   ...STEP_LABEL,
   changes: 'changes requested',
   rejected: 'rejected',
@@ -44,6 +44,10 @@ export const TOKEN_FIELDS: [TokenField, string][] = [
   ['cache_read_tokens', 'cache read'],
   ['cache_write_tokens', 'cache write'],
 ];
+
+/** A stop's state in words. */
+export const passLabel = ({ station, state }: Pick<PassNode, 'station' | 'state'>): string =>
+  state === 'changes' || state === 'rejected' ? PASS_LABEL[state] : stepLabel({ station, state });
 
 /** An agent has it, or is about to. */
 export const isAgentOn = (state: PassState): boolean =>

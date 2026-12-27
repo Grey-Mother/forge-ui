@@ -12,9 +12,9 @@ import type {
 } from '../api/types';
 import { openable } from '../lib/artifacts';
 import { ago, cx, dateTime, duration } from '../lib/format';
-import { TOKEN_FIELDS, PASS_LABEL, paymentOf, isAgentOn, isOnPlan, spentOn } from '../lib/passes';
+import { TOKEN_FIELDS, passLabel, paymentOf, isAgentOn, isOnPlan, spentOn } from '../lib/passes';
 import type { PassState, PassNode, Payment } from '../lib/passes';
-import type { StepState } from '../lib/pipeline';
+import { channelName, type StepState } from '../lib/pipeline';
 import { ArtifactLink } from './ArtifactLink';
 import { FoldedMarkdown, Markdown } from './Markdown';
 import { Icon } from './ui';
@@ -367,6 +367,37 @@ function NoRun({ node, ticket }: { node: PassNode; ticket: Ticket }) {
   );
 }
 
+/** Deploy's run: forge's own post of the merged ticket to Slack. */
+function SlackPost({ node, ticket, read }: { node: PassNode; ticket: Ticket; read?: RunRead }) {
+  const run = read?.run;
+  const channel = textOf(run?.result?.channel);
+  const permalink = textOf(run?.result?.permalink);
+  const pulls = ticket.pull_requests ?? [];
+  return (
+    <>
+      {isAgentOn(node.state) ? (
+        <p className="text-muted text-body">Posting to Slack…</p>
+      ) : !run ? (
+        <Unread ticket={ticket} read={read} />
+      ) : run.error ? (
+        <p className="bg-bad/8 text-bad rounded-lg px-3 py-2 text-body [overflow-wrap:anywhere]">
+          Could not post to Slack: {run.error}
+        </p>
+      ) : (
+        <p className="flex flex-wrap items-center gap-x-3 text-body">
+          Posted to {channel ? channelName(channel) : 'Slack'}
+          {permalink && <OutLink href={permalink}>Open the message</OutLink>}
+        </p>
+      )}
+      {pulls.length > 0 && (
+        <Part title="pull requests">
+          <PullList pulls={pulls} />
+        </Part>
+      )}
+    </>
+  );
+}
+
 function Unread({ ticket, read }: { ticket: Ticket; read?: RunRead }) {
   if (read?.missing)
     return (
@@ -468,10 +499,12 @@ export function StopDetail({
     <Detail
       label={node.label}
       where={`pass ${node.pass + 1}`}
-      chip={PASS_LABEL[node.state]}
+      chip={passLabel(node)}
       color={PASS_COLOR[node.state]}
     >
-      {node.run ? (
+      {node.run && node.station === 'deploy' ? (
+        <SlackPost node={node} ticket={ticket} read={read} />
+      ) : node.run ? (
         <>
           <RunFacts record={node.run} run={run} state={node.state} />
           {isAgentOn(node.state) && <AtWork state={node.state} />}

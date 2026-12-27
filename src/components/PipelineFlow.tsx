@@ -8,7 +8,7 @@ import {
   isAgentOn,
   isOnPlan,
   loopReason,
-  PASS_LABEL,
+  passLabel,
   passCount,
   passNodes,
   paymentOf,
@@ -341,7 +341,7 @@ function Facts({ node, ticket, usage }: { node: PassNode; ticket: Ticket; usage?
   if (!node.run) {
     if (node.station === 'intake') return <>Opened {ago(ticket.created)}</>;
     // NOTE: a budget gate holds its run, or the ticket was cancelled there.
-    if (node.station !== 'deploy') return <>{PASS_LABEL[node.state]}</>;
+    if (node.station !== 'deploy') return <>{passLabel(node)}</>;
     const pulls = ticket.pull_requests ?? [];
     return (
       <>
@@ -351,6 +351,8 @@ function Facts({ node, ticket, usage }: { node: PassNode; ticket: Ticket; usage?
       </>
     );
   }
+  if (node.station === 'deploy' && node.state === 'running') return <>Posting…</>;
+  if (node.station === 'deploy' && node.state === 'succeeded') return <>Posted to Slack</>;
   const time = runTime(node.run, node.state);
   const spent: string | undefined = spentOn(node.run, usage);
   if (isAgentOn(node.state))
@@ -360,7 +362,7 @@ function Facts({ node, ticket, usage }: { node: PassNode; ticket: Ticket; usage?
         {time && <> · {time}</>}
       </>
     );
-  if (!time && !spent) return NAMED.includes(node.state) ? null : <>{PASS_LABEL[node.state]}</>;
+  if (!time && !spent) return NAMED.includes(node.state) ? null : <>{passLabel(node)}</>;
   return (
     <>
       {time}
@@ -398,7 +400,7 @@ function Stop({
       type="button"
       aria-pressed={on}
       disabled={node.state === 'pending'}
-      title={PASS_LABEL[node.state]}
+      title={passLabel(node)}
       onClick={onSelect}
       className="run-dot flex flex-col items-center gap-1.5 whitespace-nowrap transition-opacity duration-240"
     >
@@ -421,10 +423,10 @@ function Stop({
         >
           {node.label}
         </span>
-        {!quiet && !named && <span className="sr-only">{PASS_LABEL[node.state]}</span>}
+        {!quiet && !named && <span className="sr-only">{passLabel(node)}</span>}
         {named && node.run && (
           <span className="text-caption capitalize" style={{ color }}>
-            {PASS_LABEL[node.state]}
+            {passLabel(node)}
           </span>
         )}
         <span className="text-muted text-caption tabular-nums">
@@ -452,7 +454,8 @@ function headline(ticket: Ticket, nodes: PassNode[]): string {
       if (isWaitingForChecks(ticket) || (ticket.station === 'build' && at.state === 'succeeded'))
         return WAITING_FOR_CHECKS;
       if (at.state === 'requested') return `${at.label}: waiting for an agent`;
-      return at.state === 'running' ? `${at.label}: agent at work` : 'Forge is merging';
+      if (at.state !== 'running') return 'Forge is merging';
+      return at.station === 'deploy' ? 'Posting to Slack' : `${at.label}: agent at work`;
     default:
       return at.state === 'rejected'
         ? `Rejected at ${at.label}`

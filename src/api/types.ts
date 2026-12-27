@@ -417,6 +417,8 @@ export interface PipelineStation {
   work: PipelineAgent;
   checks?: PipelineAgent[];
   advisors?: PipelineAgent[];
+  /** Where forge posts a merged ticket: on deploy only, left out while forge has no channel. */
+  slack?: { channel: string };
 }
 
 /** `GET /v1/pipeline`: the pipeline file forge loaded at startup, resolved. Read only. */
