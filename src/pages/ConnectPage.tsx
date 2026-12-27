@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { isNotFound } from '../api';
-import { useAnswerInteraction, useInteraction, useSession } from '../api/queries';
-import type { OauthClient, OauthInteraction, TokenAccess } from '../api/types';
-import { RadioCards } from '../components/RadioCards';
-import { ACCESS_DOES, ACCESS_NAME } from '../lib/tokens';
+import { useAnswerInteraction, useInteraction, useMe } from '../api/queries';
+import type { OauthClient, OauthInteraction } from '../api/types';
+import { AccessPicker } from '../components/AccessPicker';
+import { defaultAccess } from '../lib/tokens';
 
 function Frame({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -40,10 +40,9 @@ function Origin({ client: { host, known, redirect_host } }: { client: OauthClien
 }
 
 function Question({ uid, client, access }: OauthInteraction & { uid: string }) {
-  const { data: me } = useSession();
+  const me = useMe();
   const answer = useAnswerInteraction(uid);
-  // NOTE: approving can merge code, so a person has to pick that themselves.
-  const [picked, setPicked] = useState<TokenAccess>(access.includes('write') ? 'write' : 'read');
+  const [picked, setPicked] = useState(() => defaultAccess(access));
   // NOTE: the browser is on its way to the client, and a second answer would be refused.
   const isSent: boolean = answer.isPending || answer.isSuccess;
 
@@ -53,17 +52,7 @@ function Question({ uid, client, access }: OauthInteraction & { uid: string }) {
         It will use forge as you, {me?.email}, until you revoke it in Settings, for 90 days at most.
       </p>
       <Origin client={client} />
-      <RadioCards
-        legend="What can it do?"
-        field={{ name: 'access' }}
-        cards={access.map((value) => ({
-          value,
-          name: ACCESS_NAME[value],
-          does: ACCESS_DOES[value],
-        }))}
-        value={picked}
-        onPick={setPicked}
-      />
+      <AccessPicker choices={access} value={picked} onPick={setPicked} />
       <p role="status" className="text-bad text-caption empty:hidden">
         {answer.error?.message}
       </p>

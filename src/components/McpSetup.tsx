@@ -41,6 +41,8 @@ interface Setup {
   code: string;
   /** Adds it in one click, where the client has a link for that. */
   link?: string;
+  /** It signs in with the browser, so its setup has no token. */
+  signsIn?: boolean;
 }
 
 /** What to run or paste for a client. No header where sign-in is off: forge asks for no token there. */
@@ -58,6 +60,7 @@ function setupFor(client: Client, url: string, token?: string): Setup {
         </>
       ),
       code: `claude mcp add --transport http --scope user forge ${url}`,
+      signsIn: true,
     };
   }
 
@@ -191,8 +194,7 @@ export function McpSetup({ me }: { me: Me }) {
   const url: string = `${window.location.origin}/mcp`;
   // NOTE: a forge that runs without sign-in answers 409: it has no people, so no tokens either.
   const needsToken: boolean = !isConflict(error);
-  const signsIn: boolean = client === 'Claude Code';
-  const { how, code, link } = setupFor(
+  const { how, code, link, signsIn } = setupFor(
     client,
     url,
     needsToken ? (created?.token ?? TOKEN_PLACEHOLDER) : undefined,
