@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Station, RunSummary, TicketStatus, TicketSummary } from '../api/types';
 import type { ChecksStatus, GateKind, PullRequest, RiskLevel } from '../api/types';
+import { TICKET_STATUSES } from '../api/types';
 import * as Board from './board';
 import { doingOf, stationSteps } from './pipeline';
 
@@ -416,6 +417,11 @@ describe('moving a ticket', () => {
       ['ready', 'in_progress', 'waiting', 'done', 'cancelled', 'failed'] as const
     ).filter((status) => Board.isSettled({ status }));
     expect(settled).toEqual(['done', 'cancelled']);
+  });
+
+  it('only a started ticket that is not over can be stopped', () => {
+    const stoppable: TicketStatus[] = TICKET_STATUSES.filter((status) => Board.canStop({ status }));
+    expect(stoppable.toSorted()).toEqual(['failed', 'in_progress', 'waiting']);
   });
 });
 

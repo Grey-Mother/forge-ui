@@ -1579,6 +1579,158 @@ describe('while forge has yet to answer', () => {
     await act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
     expect(await reader.findByRole('button', { name: 'Approve' })).toBeEnabled();
   });
+
+  describe('stopping a ticket', () => {
+    const WORKING: TicketSummary = TICKETS[2]!;
+    const REVIEW_GATE = TICKETS[3]!.gate!;
+    const STOP = { name: 'Stop' };
+    const CONFIRM = { name: 'Cancel ticket' };
+    let user: User;
+    let listed: TicketSummary;
+    let patch: ReturnType<typeof held>;
+
+    beforeEach(() => {
+      user = userEvent.setup();
+      listed = WORKING;
+      patch = held();
+      answering((url, method) => {
+        if (method === 'PATCH') return patch.response;
+        if (isList(url)) return listOf(listed);
+
+        return isTicket(url, 'GM-003') ? json({ ...listed, runs: [] }) : undefined;
+      });
+    });
+
+    /** Presses Stop on the open ticket, which asks for a confirmation. */
+    async function pressStop() {
+      renderBoard('/?ticket=GM-003');
+      const panel = await openTicket();
+      await user.click(panel.getByRole('button', STOP));
+      const element: HTMLElement = screen.getByRole('dialog', { name: 'Cancel GM-003?' });
+
+      return { panel, element, dialog: within(element) };
+    }
+
+    it.each<{ what: string; over: Partial<TicketSummary>; offers: boolean }>([
+      { what: 'in progress', over: {}, offers: true },
+      { what: 'at a gate', over: { status: 'waiting', gate: REVIEW_GATE }, offers: true },
+      { what: 'waiting with no gate', over: { status: 'waiting' }, offers: true },
+      { what: 'failed', over: { status: 'failed' }, offers: true },
+      { what: 'in the backlog', over: { station: 'intake', status: 'ready' }, offers: false },
+      { what: 'done', over: { station: 'deploy', status: 'done' }, offers: false },
+      { what: 'cancelled', over: { status: 'cancelled' }, offers: false },
+    ])('offers Stop on a ticket that is $what: $offers', async ({ over, offers }) => {
+      listed = { ...WORKING, ...over };
+      renderBoard('/?ticket=GM-003');
+      const panel = await openTicket();
+      expect(panel.queryAllByRole('button', STOP)).toHaveLength(offers ? 1 : 0);
+    });
+
+    it.each<{ role: Role; offers: boolean }>([
+      { role: 'viewer', offers: false },
+      { role: 'member', offers: true },
+    ])('offers Stop to a $role: $offers', async ({ role, offers }) => {
+      renderBoard('/?ticket=GM-003', role);
+      const panel = await openTicket();
+      expect(panel.queryAllByRole('button', STOP)).toHaveLength(offers ? 1 : 0);
+    });
+
+    it('says what it does before it sends anything', async () => {
+      const { dialog } = await pressStop();
+      expect(dialog.getByText(/stops the ticket for good/)).toBeInTheDocument();
+      expect(dialog.getByText('closes the pull requests that are not merged.')).toBeInTheDocument();
+      expect(writes()).toEqual([]);
+    });
+
+    it.each<{ how: string; leave: (dialog: HTMLElement) => Promise<void> }>([
+      {
+        how: 'Keep ticket',
+        leave: (dialog) => user.click(within(dialog).getByRole('button', { name: 'Keep ticket' })),
+      },
+      {
+        how: 'Close',
+        leave: (dialog) => user.click(within(dialog).getByRole('button', { name: 'Close' })),
+      },
+      { how: 'a click outside it', leave: (dialog) => user.click(dialog) },
+      {
+        how: 'Escape',
+        leave: async (dialog) => {
+          await user.keyboard('{Escape}');
+          // NOTE: jsdom closes no dialog on Escape, as a browser does.
+          act(() => (dialog as HTMLDialogElement).close());
+        },
+      },
+    ])('leaves the ticket as it is on $how', async ({ leave }) => {
+      const { element } = await pressStop();
+      await leave(element);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(writes()).toEqual([]);
+      expect(address()).toBe('?ticket=GM-003');
+      expect((await openTicket()).getByRole('button', STOP)).toBeEnabled();
+    });
+
+    it('cancels once, and the ticket then reads cancelled with no Stop', async () => {
+      const { panel, dialog } = await pressStop();
+      await user.click(dialog.getByRole('button', CONFIRM));
+      const confirm = await dialog.findByRole('button', { name: 'Cancelling…' });
+      expect(confirm).toBeDisabled();
+      expect(dialog.getByRole('button', { name: 'Keep ticket' })).toBeDisabled();
+      expect(panel.getByRole('button', STOP)).toBeDisabled();
+      await user.click(confirm);
+      expect(writes()).toEqual([
+        { url: '/api/v1/tickets/GM-003', method: 'PATCH', body: { status: 'cancelled' } },
+      ]);
+
+      listed = { ...WORKING, status: 'cancelled' };
+      await patch.answer(json({ ...listed, runs: [] }));
+      expect(await panel.findByText('Cancelled')).toBeInTheDocument();
+      expect(toastText()).toBe('GM-003 cancelled.');
+      expect(panel.queryByRole('button', STOP)).toBeNull();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(address()).toBe('?ticket=GM-003');
+    });
+
+    it.each([
+      {
+        how: 'refuses',
+        status: 409,
+        description: "Ticket 'GM-003' is merging; it cannot be cancelled until the merge ends",
+        said: 'GM-003 is merging; it cannot be cancelled until the merge ends',
+      },
+      {
+        how: 'fails',
+        status: 500,
+        description: 'Internal Server Error',
+        said: 'Internal Server Error',
+      },
+    ])('says why when forge $how, and keeps the ticket', async ({ status, description, said }) => {
+      const { panel, dialog } = await pressStop();
+      await user.click(dialog.getByRole('button', CONFIRM));
+      await patch.answer(json({ description }, status));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(toastText()).toBe(said);
+      expect(panel.getByText('Building…')).toBeInTheDocument();
+      expect(panel.getByRole('button', STOP)).toBeEnabled();
+    });
+
+    it('says a ticket was cancelled after the person left the board', async () => {
+      const { dialog } = await pressStop();
+      await user.click(dialog.getByRole('button', CONFIRM));
+      await user.click(screen.getByRole('button', { name: 'Back in the browser' }));
+      expect(await screen.findByText('the ticket page')).toBeInTheDocument();
+      await patch.answer(json({ ...WORKING, status: 'cancelled', runs: [] }));
+      await waitFor(() => expect(toastText()).toBe('GM-003 cancelled.'));
+    });
+
+    it('confirms nothing by the second press of a double-click on Stop', async () => {
+      const { dialog } = await pressStop();
+      fireEvent.click(dialog.getByRole('button', CONFIRM), { detail: 2 });
+      // NOTE: a cancel on its way would hold the dialog open.
+      await user.click(dialog.getByRole('button', { name: 'Keep ticket' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(writes()).toEqual([]);
+    });
+  });
 });
 
 it('keeps cards lean: a cue only for what needs attention, and no station track', async () => {

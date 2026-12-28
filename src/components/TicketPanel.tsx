@@ -27,6 +27,7 @@ import { RISK_MEANS } from '../lib/pipeline';
 import { MAX_COMMENT } from '../lib/planComments';
 import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
+import { CancelTicketDialog, useCancelTicket } from './CancelTicketDialog';
 import { CHOICES } from './GateDialog';
 import { Markdown } from './Markdown';
 import { CHECKS, FailedChecks } from './RunDetail';
@@ -587,6 +588,36 @@ function Status({ ticket }: { ticket: TicketSummary }) {
   );
 }
 
+/** Cancels the ticket for good, once a person has confirmed it. */
+function Stop({ ticket }: { ticket: TicketSummary }): ReactNode {
+  const [asking, setAsking] = useState(false);
+  const close = (): void => setAsking(false);
+  const { cancel, cancelling } = useCancelTicket(ticket, close);
+  const canWrite: boolean = useCan('tickets:write');
+  if (!canWrite || !Board.canStop(ticket)) return null;
+
+  return (
+    <>
+      <button
+        type="button"
+        className="tk-btn tk-line ml-auto h-7 px-2.5 text-[12.5px]"
+        disabled={cancelling}
+        onClick={() => setAsking(true)}
+      >
+        Stop
+      </button>
+      {asking && (
+        <CancelTicketDialog
+          ticket={ticket}
+          cancelling={cancelling}
+          onCancel={(e) => !isRepeat(e) && cancel()}
+          onClose={close}
+        />
+      )}
+    </>
+  );
+}
+
 const DOT = 'mt-[7px] size-[5px] flex-none rounded-full bg-(--tk-faint)';
 
 /** The open ticket, beside the board: what it is, what it made, and what a person can do. */
@@ -647,7 +678,10 @@ export function TicketPanel({
             {ticket.title}
           </Link>
         </h2>
-        <Status ticket={ticket} />
+        <div className="flex items-center gap-2">
+          <Status ticket={ticket} />
+          <Stop ticket={listed} />
+        </div>
       </header>
       <div className="mx-5 min-h-0 flex-auto overflow-x-hidden overflow-y-auto border-t border-dashed border-(--tk-faint) pb-3">
         <ReadProblem {...read} />

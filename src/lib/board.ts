@@ -478,6 +478,10 @@ export function dropOf(
 export const isSettled = (t: Pick<TicketSummary, 'status'>): boolean =>
   t.status === 'done' || t.status === 'cancelled';
 
+/** Whether the open ticket offers Stop: it was started, and is not over. */
+export const canStop = ({ status }: Pick<TicketSummary, 'status'>): boolean =>
+  status === 'in_progress' || status === 'waiting' || status === 'failed';
+
 export const PRIORITY_LEVEL: Record<Priority, number> = { critical: 3, high: 3, medium: 2, low: 1 };
 
 /** All tickets, those forge or a person is on now, those waiting for a person, or created by you. */
