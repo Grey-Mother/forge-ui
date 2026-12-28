@@ -57,6 +57,14 @@ it('counts a ticket as first try only when nothing was sent back or tried again'
   expect([SMOOTH, BUMPY].map(Insights.isFirstTry)).toEqual([true, false]);
 });
 
+it("does not take forge's own post to Slack for an agent's work", () => {
+  const posts = [run('deploy', 1, 40, 'failed'), run('deploy', 2, 41)];
+  expect(Insights.isFirstTry({ ...SMOOTH, runs: [...SMOOTH.runs, ...posts] })).toBe(true);
+
+  const posting = ticket({ status: 'in_progress', runs: [run('deploy', 1, 40, 'running')] });
+  expect(Insights.runNow(posting)).toBeUndefined();
+});
+
 it('tells how the runs of each station ended', () => {
   expect(Insights.outcomesOf([SMOOTH, BUMPY])).toEqual([
     { station: 'plan', passed: 2, sentBack: 1, failed: 0 },

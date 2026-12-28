@@ -1,12 +1,15 @@
 import type { Gate, GateKind, RunSummary, Station, Ticket } from '../api/types';
-import { isAgentOn, passCount, passNodes, type PassNode } from './passes';
+import { isAgentOn, isAgentRun, passCount, passNodes, type PassNode } from './passes';
 
 /** The run an agent has now, or is about to take. One left open by a merge on GitHub is neither. */
 export const runNow = (ticket: Ticket): RunSummary | undefined =>
-  ticket.status === 'in_progress' ? ticket.runs.find((r) => isAgentOn(r.status)) : undefined;
+  ticket.status === 'in_progress'
+    ? ticket.runs.find((r) => isAgentRun(r) && isAgentOn(r.status))
+    : undefined;
 
-/** Never sent back, and no run had to be tried again. */
-export const isFirstTry = (ticket: Ticket): boolean => passCount(passNodes(ticket)) === 1;
+/** Never sent back, and no agent's run had to be tried again. */
+export const isFirstTry = (ticket: Ticket): boolean =>
+  passCount(passNodes({ ...ticket, runs: ticket.runs.filter(isAgentRun) })) === 1;
 
 /** Runs that ended, each with whether its work was sent back; not one whose gate is still open. */
 const endsOf = (ticket: Ticket): (PassNode & { isBack: boolean })[] => {
