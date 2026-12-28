@@ -375,13 +375,14 @@ function SlackPost({ node, ticket, read }: { node: PassNode; ticket: Ticket; rea
   const pulls = ticket.pull_requests ?? [];
   return (
     <>
-      {isAgentOn(node.state) ? (
+      {node.state === 'running' ? (
         <p className="text-muted text-body">Posting to Slack…</p>
       ) : !run ? (
         <Unread ticket={ticket} read={read} />
-      ) : run.error ? (
+      ) : node.state !== 'succeeded' ? (
+        // NOTE: by the ticket's state: the run may still be what was read of it before it failed.
         <p className="bg-bad/8 text-bad rounded-lg px-3 py-2 text-body [overflow-wrap:anywhere]">
-          Could not post to Slack: {run.error}
+          Could not post to Slack{run.error && `: ${run.error}`}
         </p>
       ) : (
         <p className="flex flex-wrap items-center gap-x-3 text-body">

@@ -196,9 +196,12 @@ function tokenCount(usage: RunUsage = {}): number | undefined {
   return total;
 }
 
+/** Not deploy's run: it is forge's own post to Slack, which nobody pays for. */
+const hasPayer = ({ station }: RunSummary): boolean => station !== 'deploy';
+
 /** What a station's runs cost together; undefined while none has a cost. */
 export function stationCost(runs: RunSummary[]): number | undefined {
-  const costs = runs.flatMap((r) => r.cost_usd ?? []);
+  const costs = runs.filter(hasPayer).flatMap((r) => r.cost_usd ?? []);
   return costs.length ? costs.reduce((a, b) => a + b, 0) : undefined;
 }
 
@@ -262,7 +265,8 @@ export function spentOn(run: RunSummary, usage?: RunUsage): string | undefined {
 /** What runs cost together, or that the plan paid for all of them. */
 export function costLabel(cost: number | undefined, runs: RunSummary[]): string {
   const isPaidByPlan = (run: RunSummary): boolean => isOnPlan(run) && !couldNotPay(run);
-  const isAllOnPlan: boolean = !cost && runs.length > 0 && runs.every(isPaidByPlan);
+  const paid: RunSummary[] = runs.filter(hasPayer);
+  const isAllOnPlan: boolean = !cost && paid.length > 0 && paid.every(isPaidByPlan);
   const label: string = isAllOnPlan ? PAYER_LABEL.plan : money(cost);
 
   return label;
@@ -270,4 +274,6 @@ export function costLabel(cost: number | undefined, runs: RunSummary[]): string 
 
 /** How many runs ended without a cost they should have, so no total has them. */
 export const uncosted = (runs: RunSummary[]): number =>
-  runs.filter((r) => !isAgentOn(r.status) && r.cost_usd === undefined && !isOnPlan(r)).length;
+  runs.filter(
+    (r) => hasPayer(r) && !isAgentOn(r.status) && r.cost_usd === undefined && !isOnPlan(r),
+  ).length;

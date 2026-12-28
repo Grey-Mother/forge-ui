@@ -233,7 +233,7 @@ describe('the pipeline', () => {
     const at = (status: Run['status'], ticket: Ticket['status']): Partial<Ticket> => ({
       station: 'deploy',
       status: ticket,
-      runs: [{ id: 'post', station: 'deploy', status, attempt: 1 }],
+      runs: [{ id: 'post', station: 'deploy', status, attempt: 1, created: TICKET.created }],
     });
     const deploy = async () => within((await pipelineOf()).getByRole('region', { name: 'Deploy' }));
 
@@ -258,6 +258,13 @@ describe('the pipeline', () => {
         await (await deploy()).findByText(/Could not post to Slack: .*not_in_channel/),
       ).toBeInTheDocument();
       expect(screen.getByText('Shipped.')).toBeInTheDocument();
+    });
+
+    it('never calls a failed post posted, even before its error is read', async () => {
+      renderTicket(at('failed', 'done'), { runs: { post: {} } });
+      const shown = await deploy();
+      expect(await shown.findByText('Could not post to Slack')).toBeInTheDocument();
+      expect(shown.queryByText(/Posted to/)).not.toBeInTheDocument();
     });
 
     it('names no agent while forge posts', async () => {
