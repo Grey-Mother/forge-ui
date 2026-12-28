@@ -1,6 +1,6 @@
 import type { ModelList, PipelineAgent, Pipeline, Effort } from '../api/types';
-import { effortOptions, modelOptions, withSettings } from './agentSettings';
 import { settingText, modelChange, modelOf, agentIn } from './agentSettings';
+import { effortOptions, modelOptions, withSettings } from './agentSettings';
 import type { SettingOption, ModelChange, Setting } from './agentSettings';
 import { describe, expect, it } from 'vitest';
 

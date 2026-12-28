@@ -1,11 +1,11 @@
 import type { ArtifactTicket, ModelList, Pipeline, PipelineAgent, TicketSummary } from './types';
+import { act, renderHook, waitFor, type RenderHookResult } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import { act, renderHook, waitFor, type RenderHookResult } from '@testing-library/react';
 import { onlineManager } from '@tanstack/react-query';
+import { useToast, type Toast } from '../lib/toast';
 import type { SaveAgentSettings } from './types';
 import { Suspense, type ReactNode } from 'react';
-import { useToast, type Toast } from '../lib/toast';
 import { ApiError } from '.';
 import {
   createQueryClient,
@@ -354,6 +354,7 @@ describe('useModels', () => {
   const fetchMock: Mock<typeof fetch> = vi.fn<typeof fetch>();
   const json = (body: unknown, status = 200): Response =>
     new Response(JSON.stringify(body), { status });
+
   let qc: QueryClient;
   const setup = (): RenderHookResult<ReturnType<typeof useModels>, unknown> =>
     renderHook(() => useModels(), {
@@ -483,6 +484,7 @@ describe('useSaveAgentSettings', () => {
 
   const json = (body: unknown, status = 200): Response =>
     new Response(JSON.stringify(body), { status });
+
   let qc: QueryClient;
   /** The saves sent to forge, each with what answers it. */
   let sent: { url: string; body: unknown; answer: (response: Response | Error) => void }[];

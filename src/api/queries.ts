@@ -13,8 +13,8 @@ import {
   useQueries,
   useQuery,
 } from '@tanstack/react-query';
-import { useCallback, useMemo, useState } from 'react';
 import { withSettings, type ModelChange } from '../lib/agentSettings';
+import { useCallback, useMemo, useState } from 'react';
 import { moveOutcome, plainReason } from '../lib/board';
 import type { ColumnId, TicketAction } from '../lib/board';
 import { settleArtifact, type ArtifactEdit } from '../lib/drafts';

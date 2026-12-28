@@ -1,5 +1,5 @@
-import type { ModelList, Pipeline, PipelineAgent, Role, SaveAgentSettings } from '../api/types';
 import { ToastProbe, olderForge, signedIn, toastText, writes, type Answer } from '../test/helpers';
+import type { ModelList, Pipeline, PipelineAgent, Role, SaveAgentSettings } from '../api/types';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -401,6 +401,7 @@ it('starts over on the new pipeline when forge rolls one out, and says so', asyn
 describe('the model and effort of an agent', () => {
   const NOTE: string =
     'Live, not part of your draft. A change applies from the next run, for everyone.';
+
   const LIST: ModelList = {
     metadata: { source: 'gateway', available: true, fetched: '2026-12-28T10:00:00Z' },
     data: [
@@ -479,12 +480,15 @@ describe('the model and effort of an agent', () => {
 
   const open = (role: Role = 'admin'): ReturnType<typeof renderPage> =>
     renderPage(role, signedIn(role), forge);
+
   const select = (name: 'Model' | 'Effort'): Promise<HTMLElement> =>
     screen.findByRole('combobox', { name });
+
   const labels = (list: HTMLElement): (string | null)[] =>
     within(list)
       .getAllByRole('option')
       .map((o) => o.textContent);
+
   const pick = async (user: UserEvent, name: RegExp): Promise<void> => {
     const button: HTMLElement = await screen.findByRole('button', { name });
     await user.click(button);
