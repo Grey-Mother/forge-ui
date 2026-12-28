@@ -8,9 +8,9 @@ import {
   act,
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import type { LinkedTicket, Page, TicketSummary } from '../api/types';
-import { linkedTicket, listedTicket, signedIn } from '../test/helpers';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import { linkedTicket, listedTicket, signedIn } from '../test/helpers';
+import type { LinkedTicket, Page, TicketSummary } from '../api/types';
 import userEvent from '@testing-library/user-event';
 import { WaitsForPicker } from './WaitsForPicker';
 import { useState, type ReactNode } from 'react';

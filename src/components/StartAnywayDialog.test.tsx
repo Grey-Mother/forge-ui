@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { askStartAnyway, type StartAsk } from '../lib/startAnyway';
+import { linkedTicket, type Within } from '../test/helpers';
 import { MemoryRouter, useLocation } from 'react-router';
 import { StartAnywayDialog } from './StartAnywayDialog';
 import userEvent from '@testing-library/user-event';
 import type { LinkedTicket } from '../api/types';
-import { linkedTicket, type Within } from '../test/helpers';
 import type { ReactNode } from 'react';
 
 describe('StartAnywayDialog', () => {

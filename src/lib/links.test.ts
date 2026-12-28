@@ -1,6 +1,6 @@
 import type { LinkedTicket, TicketStatus, TicketSummary } from '../api/types';
-import { beforeEach, describe, expect, it } from 'vitest';
 import { linkedTicket, listedTicket } from '../test/helpers';
+import { beforeEach, describe, expect, it } from 'vitest';
 import * as Links from './links';
 
 describe('the links of a ticket', () => {
