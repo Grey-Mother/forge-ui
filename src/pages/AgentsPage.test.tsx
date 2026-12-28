@@ -182,10 +182,14 @@ describe('when forge has several organizations', () => {
         ? Promise.resolve(new Response(JSON.stringify({ data: organizations })))
         : answer(url, init),
     );
+
     await user.click(await screen.findByRole('button', { name: /^3\. Style checker/ }));
     await user.click(screen.getByRole('switch', { name: 'Run Style checker' }));
     await user.click(screen.getByRole('button', { name: 'Send for review' }));
-    return () => fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
+    const posts = (): typeof fetch.mock.calls =>
+      fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
+
+    return posts;
   }
 
   it.each([
@@ -201,6 +205,7 @@ describe('when forge has several organizations', () => {
         .getAllByRole('option')
         .map((o) => o.textContent),
     ).toEqual(['Acme (default)', 'acme-labs']);
+
     if (pick) await user.selectOptions(picker, pick);
     await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
     expect(JSON.parse(String(posts()[0]?.[1]?.body))).toMatchObject({ organization });
@@ -210,10 +215,8 @@ describe('when forge has several organizations', () => {
 
   it('asks which organization the draft is for when forge names no default', async () => {
     const user = userEvent.setup();
-    const posts = await sendDraft(
-      user,
-      ORGANIZATIONS.map((o) => ({ ...o, default: false })),
-    );
+    const undefaulted: typeof ORGANIZATIONS = ORGANIZATIONS.map((o) => ({ ...o, default: false }));
+    const posts = await sendDraft(user, undefaulted);
     const picker = await screen.findByRole('combobox', { name: /GitHub organization/ });
     expect(picker).toHaveValue('');
     await user.click(screen.getByRole('button', { name: 'Save to backlog' }));

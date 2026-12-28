@@ -614,6 +614,7 @@ describe('with several organizations', () => {
         .getAllByRole('option')
         .map((o) => o.textContent),
     ).toEqual(['Acme (default)', 'acme-labs']);
+
     expect(picker).toHaveAccessibleName(/cannot be changed later/);
     expect(screen.getByText(/^Ready\./)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save to backlog' })).toBeEnabled();
@@ -636,6 +637,7 @@ describe('with several organizations', () => {
       await screen.findByRole('combobox', { name: /GitHub organization/ }),
       'acme-labs',
     );
+
     await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
     expect(postedTicket()).toEqual({
       title: 'T',
@@ -658,7 +660,7 @@ describe('with several organizations', () => {
     await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
     await waitFor(() => expect(toastText()).toBe('GM-001 saved to the backlog.'));
     expect(localStorage.getItem('forge-ui:organization')).toBeNull();
-    // The theme is another preference: creating a ticket leaves it alone.
+    // NOTE: the theme is another preference: creating a ticket leaves it alone.
     expect(document.documentElement).not.toHaveClass('dark');
     await user.click(screen.getByRole('button', { name: 'New ticket' }));
     expect(await screen.findByRole('combobox', { name: /GitHub organization/ })).toHaveValue(
@@ -678,7 +680,8 @@ describe('with several organizations', () => {
 
   it('asks for an organization when forge names no default', async () => {
     const user = userEvent.setup();
-    forgeWith({ data: ORGANIZATIONS.map((o) => ({ ...o, default: false })) });
+    const undefaulted: typeof ORGANIZATIONS = ORGANIZATIONS.map((o) => ({ ...o, default: false }));
+    forgeWith({ data: undefaulted });
     renderBoard();
     await fillTicket(user);
     const picker = await screen.findByRole('combobox', { name: /GitHub organization/ });
@@ -688,6 +691,7 @@ describe('with several organizations', () => {
         .getAllByRole('option')
         .map((o) => o.textContent),
     ).toEqual(['Choose…', 'Acme', 'acme-labs']);
+
     expect(screen.getByText('Which GitHub organization is it for?')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save to backlog' })).toBeDisabled();
     await user.keyboard('{Control>}{Enter}{/Control}');
