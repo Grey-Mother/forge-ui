@@ -43,7 +43,7 @@ export function stationSteps(
   return STATIONS.map((station, i) => {
     const run = t.runs?.findLast((r) => r.station === station);
     const attempt = run?.attempt ?? 1;
-    // Intake and deploy run no agent, so they never have a run of their own.
+    // Intake never has a run, and deploy has one only when forge posts to Slack.
     const agentless = station === 'intake' || station === 'deploy';
     let state: StepState;
     if (i > at) state = 'pending';
@@ -77,6 +77,10 @@ export const STEP_LABEL: Record<StepState, string> = {
   failed: 'failed',
 };
 
+/** A step's state in words. No agent works at deploy: forge posts to Slack there. */
+export const stepLabel = ({ station, state }: Pick<Step, 'station' | 'state'>): string =>
+  station === 'deploy' && state === 'running' ? 'posting to Slack' : STEP_LABEL[state];
+
 export const STATUS_LABEL: Record<TicketStatus, string> = {
   ready: 'Ready',
   in_progress: 'In progress',
@@ -109,7 +113,7 @@ const WORKING: Record<Station, string> = {
   plan: 'Planning…',
   build: 'Building…',
   review: 'Reviewing…',
-  deploy: 'Merging…',
+  deploy: 'Posting to Slack…',
 };
 
 const NEEDS: Record<GateKind, string> = {
@@ -117,6 +121,10 @@ const NEEDS: Record<GateKind, string> = {
   code_review: 'Needs approval',
   budget: 'Needs budget',
 };
+
+/** A Slack channel as people read it: a name gets its #, an ID stays as it is. */
+export const channelName = (channel: string): string =>
+  /^[CG][A-Z0-9]{8,}$/.test(channel) ? channel : `#${channel}`;
 
 /** What happens to the ticket now, in a word or two. */
 export function doingOf(

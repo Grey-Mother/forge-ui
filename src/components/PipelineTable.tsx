@@ -3,7 +3,7 @@ import { STATIONS, type TicketSummary } from '../api/types';
 import { useNameOf } from '../api/queries';
 import { isClosed, isWaiting, isWorking, standingOf } from '../lib/board';
 import { ago, cx } from '../lib/format';
-import { RISK_MEANS, STATION_LABEL, STEP_LABEL, stationSteps, type Step } from '../lib/pipeline';
+import { RISK_MEANS, STATION_LABEL, stationSteps, stepLabel, type Step } from '../lib/pipeline';
 import { Avatar, ColumnIcon, Icon } from './ui';
 
 // NOTE: by the table's own width, which an open ticket beside it takes from.
@@ -39,15 +39,13 @@ function Track({ ticket }: { ticket: TicketSummary }) {
   return (
     <span
       role="img"
-      aria-label={steps
-        .map((s) => `${STATION_LABEL[s.station]}: ${STEP_LABEL[s.state]}`)
-        .join(', ')}
+      aria-label={steps.map((s) => `${STATION_LABEL[s.station]}: ${stepLabel(s)}`).join(', ')}
       className="grid h-6 grid-cols-5 @max-[680px]:order-3 @max-[680px]:col-span-2"
     >
       {steps.map((step, i) => (
         <span
           key={step.station}
-          title={`${STATION_LABEL[step.station]}: ${STEP_LABEL[step.state]}`}
+          title={`${STATION_LABEL[step.station]}: ${stepLabel(step)}`}
           className="relative grid place-items-center"
         >
           {i > 0 && (

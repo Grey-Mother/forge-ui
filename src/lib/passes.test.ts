@@ -366,6 +366,11 @@ describe('who paid for a run', () => {
   ])('adds up $given to $label', ({ others, label }) => {
     const ran: RunSummary[] = [run({ paid_by: 'plan' }), ...others];
     expect(costLabel(stationCost(ran), ran)).toBe(label);
+    // NOTE: forge's own post to Slack changes no total, whether it was sent or cut short.
+    const post: RunSummary = run({ station: 'deploy', cost_usd: 0 });
+    const posted: RunSummary[] = [...ran, post, { ...post, cost_usd: undefined }];
+    expect(costLabel(stationCost(posted), posted)).toBe(label);
+    expect(uncosted(posted)).toBe(uncosted(ran));
   });
 });
 

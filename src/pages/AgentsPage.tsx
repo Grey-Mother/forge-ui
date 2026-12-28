@@ -32,7 +32,7 @@ import {
 } from '../lib/agentsDraft';
 import { hideFocusRing } from '../lib/focus-ring';
 import { cx, plural } from '../lib/format';
-import { STATION_LABEL } from '../lib/pipeline';
+import { STATION_LABEL, channelName } from '../lib/pipeline';
 import { UI_SCALE, rem, scaleQuery } from '../lib/scale';
 
 const ROLE: Record<Role, string> = {
@@ -203,6 +203,13 @@ function Rail({
                   {plural(onCount(draft[station.key] ?? []), 'agent')}
                   {edited.has(station.key) && <span className="text-claude"> · edited</span>}
                 </span>
+                {station.key === 'deploy' && (
+                  <span className="text-muted text-micro whitespace-nowrap">
+                    {station.slack
+                      ? `Posts to ${channelName(station.slack.channel)}`
+                      : 'No Slack channel set'}
+                  </span>
+                )}
               </span>
             </button>
             {pipeline.gates

@@ -6,6 +6,7 @@ import { Block } from './Block';
 import { ago, cx, plural } from '../lib/format';
 import * as Insights from '../lib/insights';
 import { useNow } from '../lib/now';
+import { isAgentRun } from '../lib/passes';
 import { STATION_LABEL } from '../lib/pipeline';
 
 const EVENTS_SHOWN: number = 5;
@@ -137,6 +138,8 @@ function tell(event: Insights.FeedEvent, nameOf: (email: string) => string): [st
   const who = (by?: string): string => (by ? nameOf(by) : 'Someone');
   if (event.what === 'opened') return [`${who(event.by)} opened`, 'bg-dim'];
   if (event.what === 'shipped') return ['Shipped', 'bg-ok'];
+  if (event.what === 'run' && !isAgentRun(event))
+    return event.ok ? ['Posted to Slack', 'bg-ok'] : ['Could not post to Slack', 'bg-bad'];
   if (event.what === 'run')
     return event.ok
       ? [`${STATION_LABEL[event.station]} finished`, 'bg-claude']
