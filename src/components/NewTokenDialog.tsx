@@ -9,10 +9,10 @@ import {
 } from '../api/types';
 import { DAY_MS, day } from '../lib/format';
 import { nudge } from '../lib/nudge';
-import { ACCESS_DOES, ACCESS_NAME, accessFor } from '../lib/tokens';
+import { accessFor, defaultAccess } from '../lib/tokens';
+import { AccessPicker } from './AccessPicker';
 import { Dialog } from './Dialog';
 import { Field, useProblems, type Problems } from './Field';
-import { RadioCards } from './RadioCards';
 
 const MAX_TOKEN_NAME: number = 100;
 
@@ -31,7 +31,7 @@ export function NewTokenDialog({
   const choices: TokenAccess[] = accessFor(me);
   const [name, setName] = useState('');
   const [days, setDays] = useState<TokenDays>(90);
-  const [access, setAccess] = useState<TokenAccess>(choices.includes('write') ? 'write' : 'read');
+  const [access, setAccess] = useState(() => defaultAccess(choices));
   const [opened] = useState(() => Date.now());
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -93,17 +93,7 @@ export function NewTokenDialog({
             </p>
           </div>
           <div>
-            <RadioCards
-              legend="What can it do?"
-              field={{ name: 'access' }}
-              cards={choices.map((choice) => ({
-                value: choice,
-                name: ACCESS_NAME[choice],
-                does: ACCESS_DOES[choice],
-              }))}
-              value={access}
-              onPick={setAccess}
-            />
+            <AccessPicker choices={choices} value={access} onPick={setAccess} />
             {choices.length === 1 && (
               <p className="text-muted mt-1.5 text-caption">
                 Your role can only read, so its tokens too.

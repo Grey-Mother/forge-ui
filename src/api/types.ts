@@ -323,10 +323,12 @@ export type TokenAccess = 'read' | 'write' | 'approve';
 export const TOKEN_DAYS = [7, 30, 60, 90] as const;
 export type TokenDays = (typeof TOKEN_DAYS)[number];
 
-/** A personal token, for a client that is not this UI. Forge never shows its secret again. */
+/** A personal token, or an app that signed in by itself, for a client that is not this UI. */
 export interface Token {
   id: string;
   name: string;
+  /** Who published the app. Left out on a personal token. */
+  host?: string;
   access: TokenAccess;
   expires: string;
   /** To the minute. Left out when nothing has used it. */
@@ -343,6 +345,23 @@ export interface CreateToken extends Pick<Token, 'name' | 'access'> {
 export interface CreatedToken extends Token {
   token: string;
 }
+
+export interface OauthClient {
+  name: string;
+  host: string;
+  /** False when the person should be warned about it. */
+  known: boolean;
+  redirect_host: string;
+}
+
+/** What an AI client that signs in asks for, up to the person's role. */
+export interface OauthInteraction {
+  client: OauthClient;
+  access: TokenAccess[];
+}
+
+/** The body of POST /v1/oauth/interactions/{uid}. */
+export type AnswerInteraction = { decision: 'allow'; access: TokenAccess } | { decision: 'refuse' };
 
 /** The AI providers whose plans can pay for runs. */
 export type AiProvider = 'claude';

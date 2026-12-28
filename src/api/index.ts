@@ -322,6 +322,17 @@ export const createToken = (body: Types.CreateToken) =>
 export const revokeToken = (id: string) =>
   request<void>(`${TOKENS_PATH}/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
+const interactionPath = (uid: string): string =>
+  `/v1/oauth/interactions/${encodeURIComponent(uid)}`;
+
+/** What an AI client asks this person for. A 404 when that sign-in is over. */
+export const getInteraction = (uid: string) =>
+  request<Types.OauthInteraction>(interactionPath(uid));
+
+/** Answers it, and says where the browser goes next. */
+export const answerInteraction = (uid: string, body: Types.AnswerInteraction) =>
+  request<{ url: string }>(interactionPath(uid), { method: 'POST', body: JSON.stringify(body) });
+
 const MY_AI_CREDENTIALS_PATH: string = '/v1/users/me/ai-credentials';
 
 /** The signed-in person's AI plans, without their tokens. A 409 when forge takes none. */

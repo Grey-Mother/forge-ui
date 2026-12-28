@@ -19,3 +19,7 @@ export const accessFor = ({ permissions }: Me): TokenAccess[] => [
   ...(permissions.includes('tickets:write') ? (['write'] as const) : []),
   ...(permissions.includes('gates:decide') ? (['approve'] as const) : []),
 ];
+
+/** Never approve: it can merge code, so a person has to pick that themselves. */
+export const defaultAccess = (choices: TokenAccess[]): TokenAccess =>
+  choices.includes('write') ? 'write' : 'read';

@@ -21,6 +21,7 @@ import { toast } from '../lib/toast';
 import * as api from './index';
 import type {
   AiProvider,
+  AnswerInteraction,
   ArtifactTicket,
   CreateTicket,
   CreateToken,
@@ -700,6 +701,21 @@ export function useRevokeToken() {
     onSettled: () => void qc.invalidateQueries({ queryKey: TOKENS_KEY }),
   });
 }
+
+/** What an AI client asks for. It never changes, and once answered it is gone, so it is asked for once. */
+export const useInteraction = (uid: string) =>
+  useQuery({
+    queryKey: ['interaction', uid],
+    queryFn: () => api.getInteraction(uid),
+    staleTime: Infinity,
+    retry: (failures, error) => !api.isNotFound(error) && retryUnlessOff(failures, error),
+  });
+
+export const useAnswerInteraction = (uid: string) =>
+  useMutation({
+    mutationFn: (body: AnswerInteraction) => api.answerInteraction(uid, body),
+    onSuccess: ({ url }) => window.location.replace(url),
+  });
 
 export const useMyAiCredentials = () =>
   useQuery({

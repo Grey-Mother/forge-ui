@@ -1,10 +1,30 @@
-import { Navigate, createBrowserRouter, redirect } from 'react-router';
+import { Navigate, Outlet, createBrowserRouter, redirect } from 'react-router';
 import { AppShell, PageError, RouteError } from './components/AppShell';
 import { SessionGate } from './components/SessionGate';
 import { SIGN_IN_PARAMETER } from './lib/signIn';
 
 // Each page is its own chunk.
 export const router = createBrowserRouter([
+  {
+    path: 'connect',
+    element: (
+      <SessionGate>
+        <Outlet />
+      </SessionGate>
+    ),
+    errorElement: <RouteError />,
+    hydrateFallbackElement: <></>,
+    children: [
+      {
+        index: true,
+        lazy: async () => ({ Component: (await import('./pages/ConnectPage')).ResumePage }),
+      },
+      {
+        path: ':uid',
+        lazy: async () => ({ Component: (await import('./pages/ConnectPage')).ConnectPage }),
+      },
+    ],
+  },
   {
     element: (
       <SessionGate>

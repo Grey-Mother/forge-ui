@@ -83,17 +83,18 @@ const revoke = async (name: string) => {
 };
 const MCP_URL: string = `${window.location.origin}/mcp`;
 
-it('fills a new token into the setup of every client', async () => {
+it('fills a new token into the setup of every client that cannot sign in by itself', async () => {
   const sent = renderSetup();
-  expect(screen.getByText(/claude mcp add/)).toHaveTextContent('Bearer <your token>');
   await openDialog();
   await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), ' my laptop {Enter}');
   expect(await screen.findByText('forge_secret')).toBeVisible();
   expect(sent).toEqual([{ name: 'my laptop', access: 'write', expires_in_days: 90 }]);
-  expect(screen.getByText(/claude mcp add/)).toHaveTextContent(
-    `claude mcp add --transport http --scope user forge ${MCP_URL} --header "Authorization: Bearer forge_secret"`,
+  expect(screen.getByText(/claude mcp add/).textContent).toBe(
+    `claude mcp add --transport http --scope user forge ${MCP_URL}`,
   );
+  expect(screen.queryByText(/already in the setup/)).toBeNull();
   await userEvent.click(screen.getByRole('radio', { name: 'Cursor' }));
+  expect(screen.getByText(/already in the setup/)).toBeVisible();
   expect(JSON.parse(screen.getByText(/mcpServers/).textContent ?? '')).toEqual({
     mcpServers: { forge: { url: MCP_URL, headers: { Authorization: 'Bearer forge_secret' } } },
   });
@@ -155,7 +156,18 @@ it('offers no one-click link before there is a token to put in it', async () => 
   renderSetup();
   await userEvent.click(screen.getByRole('radio', { name: 'Cursor' }));
   expect(screen.queryByRole('link', { name: 'Add to Cursor' })).toBeNull();
-  expect(screen.getByText(/Create a token first/)).toBeVisible();
+  expect(screen.getByText(/Create a token below first/)).toBeVisible();
+});
+
+it('lists an app with who published it, next to a token, and revokes it', async () => {
+  renderSetup({ tokens: [token('app', { host: 'claude.ai' }), token('laptop')] });
+  expect(await screen.findAllByText(/App by/)).toHaveLength(1);
+  expect(screen.getByText(/App by claude.ai/)).toBeVisible();
+  // NOTE: the name is the same on every computer, so this is what tells two of them apart.
+  expect(screen.getByText(/^connected /)).toBeVisible();
+  await revoke('app');
+  await waitFor(() => expect(screen.queryByText(/App by/)).toBeNull());
+  expect(screen.getByText('laptop')).toBeVisible();
 });
 
 it('tells when each token was last used', async () => {

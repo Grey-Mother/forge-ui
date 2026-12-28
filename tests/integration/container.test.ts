@@ -73,6 +73,16 @@ it('answers 404, not the app, to a client that asks how to sign in', async () =>
   expect(response.status).toBe(404);
 });
 
+// NOTE: the forge of devstack has sign-in off, so it has none of these and answers 404 itself, in JSON.
+it.each([
+  '/.well-known/oauth-protected-resource/mcp',
+  '/.well-known/oauth-authorization-server',
+  '/oauth/authorize',
+])('passes %s to forge, not to the app', async (path) => {
+  const response = await fetch(UI + path, { redirect: 'manual' });
+  expect(response.headers.get('content-type')).not.toContain('text/html');
+});
+
 it('passes /mcp to forge, not to the app', async () => {
   const response = await fetch(`${UI}/mcp`, {
     method: 'POST',
