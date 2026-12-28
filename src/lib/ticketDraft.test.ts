@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest';
-import { toCreateTicket } from '../components/NewTicketDialog';
 import { BLANK_DRAFT, missingField, nextStep, withTags, type TicketDraft } from './ticketDraft';
+import { toCreateTicket } from '../components/NewTicketDialog';
+import { expect, it } from 'vitest';
 
 it('makes the same tags as the other new-ticket form, of any text forge takes', () => {
   const text = 'Release Notes, a/b, ui, ui';

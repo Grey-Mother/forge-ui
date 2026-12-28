@@ -115,7 +115,6 @@ const openTicket = async () =>
   within(await screen.findByRole('complementary', { name: 'Open ticket' }));
 
 type User = ReturnType<typeof userEvent.setup>;
-type Panel = Awaited<ReturnType<typeof openTicket>>;
 
 /** A merge takes two presses, on two buttons. */
 async function merge(user: User, panel: Awaited<ReturnType<typeof openTicket>>): Promise<void> {
@@ -545,6 +544,7 @@ it('sends nothing until the ticket has all it needs, and says what is next', asy
 });
 
 describe('the line under the title of a new ticket', () => {
+  type Panel = Awaited<ReturnType<typeof openTicket>>;
   const field = (name: RegExp): HTMLElement => screen.getByRole('textbox', { name });
 
   it('goes to the field it asks for when pressed', async () => {
