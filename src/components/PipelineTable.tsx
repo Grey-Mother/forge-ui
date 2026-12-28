@@ -1,16 +1,9 @@
 import { useState } from 'react';
 import { STATIONS, type TicketSummary } from '../api/types';
 import { useNameOf } from '../api/queries';
-import { isClosed, isWaiting, isWorking } from '../lib/board';
+import { isClosed, isWaiting, isWorking, standingOf } from '../lib/board';
 import { ago, cx } from '../lib/format';
-import {
-  RISK_MEANS,
-  STATION_LABEL,
-  STEP_LABEL,
-  doingOf,
-  stationSteps,
-  type Step,
-} from '../lib/pipeline';
+import { RISK_MEANS, STATION_LABEL, STEP_LABEL, stationSteps, type Step } from '../lib/pipeline';
 import { Avatar, ColumnIcon, Icon } from './ui';
 
 // NOTE: by the table's own width, which an open ticket beside it takes from.
@@ -111,7 +104,9 @@ function Row({ ticket, selected, onOpen }: Opening & { ticket: TicketSummary }) 
           isWaiting(ticket) ? 'text-(--tk-ask)' : 'text-muted',
         )}
       >
-        <span className={cx(isWorking(ticket) && 'orbit-shimmer tk-shim')}>{doingOf(ticket)}</span>
+        <span className={cx(isWorking(ticket) && 'orbit-shimmer tk-shim')}>
+          {standingOf(ticket)}
+        </span>
       </span>
       <span data-extra title={ticket.user_id}>
         <Avatar name={ticket.user_id} label={nameOf(ticket.user_id)} />

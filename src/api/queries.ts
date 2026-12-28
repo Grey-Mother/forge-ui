@@ -14,32 +14,35 @@ import {
 import { useCallback, useState } from 'react';
 import { moveOutcome, plainReason } from '../lib/board';
 import type { ColumnId, TicketAction } from '../lib/board';
-import { NO_REASON, isTaken, namesByEmail, type InviteOutcome } from '../lib/people';
+import { settleArtifact, type ArtifactEdit } from '../lib/drafts';
+import { namesByEmail } from '../lib/people';
 import { leaveEverywhere } from '../lib/signIn';
 import { toast } from '../lib/toast';
 import * as api from './index';
 import type {
   AiProvider,
   AnswerInteraction,
+  ArtifactTicket,
   CreateTicket,
   CreateToken,
   DecideGate,
   InviteUser,
+  ListedArtifact,
   Me,
   Permission,
-  Role,
   Run,
   RunSummary,
   Ticket,
   TicketSummary,
+  UpdateArtifact,
   UpdateMe,
   UpdateTicket,
   UpdateUser,
-  User,
 } from './types';
 
 // The orchestrator moves tickets on its own, so the board asks again every few seconds.
 const POLL_MS = 5000;
+const STATS_POLL_MS: number = 60_000;
 const LIST_KEY = ['tickets'] as const;
 const ME_KEY = ['me'] as const;
 const USERS_KEY = ['users'] as const;
@@ -161,6 +164,18 @@ export const useTickets = () => useSuspenseQuery(useTicketsQuery()).data;
 /** For the shell: no suspense and no throw, so a forge outage never takes the navigation down. */
 export const useTicketsQuietly = () => useQuery(useTicketsQuery()).data ?? [];
 
+/** The tickets for the search: it says when they are not here yet, or cannot be read. */
+export function useTicketSearch() {
+  const { data, isPending, isError, refetch } = useQuery(useTicketsQuery());
+
+  return {
+    tickets: data ?? [],
+    loading: isPending,
+    failed: isError && !data,
+    retry: () => void refetch(),
+  };
+}
+
 /** Whether the last time the board asked, forge did not answer; what it shows is from `since`. */
 export function useBoardTrouble() {
   const { isRefetchError, error, dataUpdatedAt, isFetching, refetch } = useQuery(useTicketsQuery());
@@ -257,10 +272,9 @@ const isMissing = (error: Error | null): boolean =>
   error instanceof api.ApiError && error.status === 404;
 
 /**
- * Each of the ticket's runs in full, by its id. A run is read again only when the ticket, which is
+ * Runs of the ticket in full, by their id. A run is read again only when the ticket, which is
  * polled, shows that its status or its cost changed, or when the last read of it failed.
  */
-// ponytail: one request per run, for its times; drop it once forge puts them on the ticket's runs.
 export function useRuns(ticketId: string, runs: RunSummary[]): Map<string, RunRead> {
   const qc = useQueryClient();
   const reads = useQueries({
@@ -285,13 +299,43 @@ export function useRuns(ticketId: string, runs: RunSummary[]): Map<string, RunRe
   );
 }
 
-export const useHealth = () =>
-  useQuery({
-    queryKey: ['health'],
-    queryFn: api.getHealth,
-    refetchInterval: POLL_MS,
-    retry: false,
+/** The numbers of the last days. They change when a run ends, so a slow poll is enough. */
+export const useStats = () =>
+  useQuery({ queryKey: ['stats'], queryFn: api.getStats, refetchInterval: STATS_POLL_MS });
+
+const MOST_IN_FULL: number = 50;
+
+/**
+ * The tickets with their runs and gates, the last changed first. One is asked for
+ * again while an agent has it, and when the list says it changed.
+ * ponytail: a request a ticket, so only the last 50. Have forge add these up once there are more.
+ */
+export function useTicketsInFull(list: TicketSummary[]) {
+  const { refetchInterval } = useRefetching();
+  const last = list.toSorted((a, b) => b.modified.localeCompare(a.modified)).slice(0, MOST_IN_FULL);
+  const reads = useQueries({
+    queries: last.map((t) => ({
+      queryKey: ['tickets', t.id],
+      queryFn: () => api.getTicket(t.id),
+      refetchInterval: ({ state }: { state: { data?: Ticket } }) =>
+        t.status === 'in_progress' || state.data?.modified !== t.modified
+          ? refetchInterval
+          : NO_POLL,
+    })),
   });
+
+  // NOTE: a read that failed is pending again each time it is retried, and must not count as new.
+  const isReading: boolean = reads.some((r) => r.isPending && !r.errorUpdateCount);
+  // NOTE: once all were read, a ticket added later must not take the others away.
+  const [wasRead, setWasRead] = useState(false);
+  if (!isReading && !wasRead) setWasRead(true);
+
+  return {
+    tickets: reads.flatMap((r) => r.data ?? []),
+    isPending: isReading && !wasRead,
+    failed: reads.filter((r) => !r.data && r.errorUpdateCount > 0).length,
+  };
+}
 
 const say = (error: Error) => toast(error.message);
 
@@ -329,8 +373,8 @@ export function useDeleteTicket() {
   return useMutation({
     mutationFn: api.deleteTicket,
     onSuccess: async () => {
-      // NOTE: marked, not awaited: its read asks for every ticket.
-      void qc.invalidateQueries({ queryKey: ARTIFACT_TICKETS.queryKey });
+      // NOTE: marked, not awaited: nothing here shows them.
+      void qc.invalidateQueries({ queryKey: ARTIFACTS_KEY });
       // Only the list: the deleted ticket's own page is about to close, and asking for it again is a 404.
       await qc.invalidateQueries({ queryKey: LIST_KEY, exact: true });
     },
@@ -544,23 +588,20 @@ export function useEditTicket() {
   });
 }
 
-export const useArtifacts = () => useQuery({ queryKey: ['artifacts'], queryFn: api.listArtifacts });
+const ARTIFACTS_KEY = ['artifacts'] as const;
+const LINK_MUTATION = [...ARTIFACTS_KEY, 'link'] as const;
 
-const ARTIFACT_TICKETS = { queryKey: ['artifact-tickets'], queryFn: api.listArtifactTickets };
-const ARTIFACT_TICKETS_STALE_MS: number = 60_000;
-const LINK_MUTATION = ['artifact-tickets', 'change'] as const;
-
-/** Which tickets have each artifact. It reads every ticket, so only when `enabled`. */
-export function useArtifactTickets(enabled: boolean) {
+/** Every artifact, with the tickets that have it. */
+export function useArtifacts() {
   const inFlight: number = useIsMutating({ mutationKey: LINK_MUTATION });
   // NOTE: a refetch in the middle of a series of changes would undo the ones forge has yet to hear of.
-  const staleTime: number = isAny(inFlight) ? Infinity : ARTIFACT_TICKETS_STALE_MS;
-  return useQuery({ ...ARTIFACT_TICKETS, enabled, staleTime });
+  const fresh = isAny(inFlight) && { staleTime: Infinity };
+  return useQuery({ queryKey: ARTIFACTS_KEY, queryFn: api.listArtifacts, ...fresh });
 }
 
 export interface ArtifactLinkChange {
   artifactId: string;
-  ticketId: string;
+  ticket: ArtifactTicket;
   /** Attach it, or detach it. */
   on: boolean;
 }
@@ -573,19 +614,22 @@ export function useLinkArtifact() {
   const qc = useQueryClient();
   return useMutation({
     mutationKey: LINK_MUTATION,
-    scope: { id: 'artifact-tickets' },
-    mutationFn: ({ artifactId, ticketId, on }: ArtifactLinkChange): Promise<unknown> =>
-      on ? api.attachArtifact(ticketId, artifactId) : api.detachArtifact(ticketId, artifactId),
-    onMutate: async ({ artifactId, ticketId, on }) => {
-      await qc.cancelQueries({ queryKey: ARTIFACT_TICKETS.queryKey });
-      qc.setQueryData<api.ArtifactTickets>(ARTIFACT_TICKETS.queryKey, (all) => {
-        const others: string[] = (all?.[artifactId] ?? []).filter((id) => id !== ticketId);
-        return all && { ...all, [artifactId]: on ? [...others, ticketId] : others };
-      });
+    scope: { id: 'artifact-links' },
+    mutationFn: ({ artifactId, ticket, on }: ArtifactLinkChange): Promise<unknown> =>
+      on ? api.attachArtifact(ticket.id, artifactId) : api.detachArtifact(ticket.id, artifactId),
+    onMutate: async ({ artifactId, ticket, on }) => {
+      await qc.cancelQueries({ queryKey: ARTIFACTS_KEY });
+      qc.setQueryData<ListedArtifact[]>(ARTIFACTS_KEY, (all) =>
+        all?.map((artifact) => {
+          if (artifact.id !== artifactId) return artifact;
+          const others: ArtifactTicket[] = artifact.tickets.filter(({ id }) => id !== ticket.id);
+          return { ...artifact, tickets: on ? [...others, ticket] : others };
+        }),
+      );
     },
     onError: say,
-    onSuccess: (_, { ticketId }) => qc.invalidateQueries({ queryKey: ['tickets', ticketId] }),
-    onSettled: () => refreshAfterLast(qc, LINK_MUTATION, ARTIFACT_TICKETS.queryKey),
+    onSuccess: (_, { ticket }) => qc.invalidateQueries({ queryKey: ['tickets', ticket.id] }),
+    onSettled: () => refreshAfterLast(qc, LINK_MUTATION, ARTIFACTS_KEY),
   });
 }
 
@@ -716,72 +760,12 @@ export function useRemoveAiCredential() {
   });
 }
 
-/** What forge's refusal of one address, or its silence, means for that address. */
-function refusedInvite(email: string, error: unknown): InviteOutcome {
-  const message: string = error instanceof Error ? error.message : NO_REASON;
-  const refused: InviteOutcome = { email, kind: 'failed', message };
-  if (api.isConflict(error)) return { ...refused, kind: 'taken' };
-  if (api.mayHaveChanged(error)) return { ...refused, kind: 'unsure' };
-
-  return refused;
-}
-
-async function inviteOne(invite: InviteUser): Promise<InviteOutcome> {
-  const { email } = invite;
-  try {
-    const user: User = await api.inviteUser(invite);
-
-    return { email, kind: 'invited', user };
-  } catch (error) {
-    // NOTE: these say something about who asks, not about the address, so the whole invite fails.
-    if (isSessionError(error)) throw error;
-    const outcome: InviteOutcome = refusedInvite(email, error);
-
-    return outcome;
-  }
-}
-
-async function knownUsers(): Promise<User[]> {
-  try {
-    const users: User[] = await api.listUsers();
-
-    return users;
-  } catch {
-    // NOTE: the others still went as they went; the taken ones then say only that.
-    return [];
-  }
-}
-
-/**
- * Invites each address with the same role, and says how each one went. Forge refuses an address it
- * knows, also a removed person's, so those are looked up: what to do next depends on who it is.
- */
-async function invitePeople({
-  emails,
-  role,
-}: {
-  emails: string[];
-  role: Role;
-}): Promise<InviteOutcome[]> {
-  const outcomes: InviteOutcome[] = await Promise.all(
-    emails.map((email) => inviteOne({ email, role })),
-  );
-
-  if (!outcomes.some(isTaken)) return outcomes;
-  const users: User[] = await knownUsers();
-  const known: InviteOutcome[] = outcomes.map((outcome) => ({
-    ...outcome,
-    user: outcome.user ?? users.find(({ email }) => email === outcome.email),
-  }));
-
-  return known;
-}
-
-/** The dialog shows how each address went, and any refusal, so there is no toast. */
-export function useInvitePeople() {
+/** The page shows forge's refusal next to the address, so there is no toast. */
+export function useInviteUser() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: invitePeople,
+    mutationFn: (invite: InviteUser) => api.inviteUser(invite),
+    // NOTE: after a failure too: forge may have saved it and only the answer got lost.
     onSettled: () => qc.invalidateQueries({ queryKey: USERS_KEY }),
   });
 }
@@ -796,23 +780,59 @@ export function useUpdateUser() {
   });
 }
 
+const artifactQuery = (id: string, modified?: string) => ({
+  queryKey: ['artifact', id, modified],
+  queryFn: () => api.getArtifact(id),
+  staleTime: 60_000,
+});
+
 /**
  * One artifact with its content. Forge changes one only by an edit: with `modified`, as its ticket
  * was last read, an edited one is read again at once.
  */
-export const useArtifact = (id: string, modified?: string) =>
-  useQuery({
-    queryKey: ['artifact', id, modified],
-    queryFn: () => api.getArtifact(id),
-    staleTime: 60_000,
-  });
+export const useArtifact = (id: string, modified?: string) => useQuery(artifactQuery(id, modified));
 
 export function useCreateArtifact() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: api.createArtifact,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['artifacts'] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ARTIFACTS_KEY }),
     onError: say,
+  });
+}
+
+interface ArtifactSave {
+  id: string;
+  body: UpdateArtifact;
+  /** The edit the body came from. */
+  edit: ArtifactEdit;
+}
+
+/**
+ * Saves an artifact's edit, unless someone changed the artifact since the edit began.
+ * NOTE: what follows a save is all here, as the editor may be closed by then.
+ */
+export function useUpdateArtifact() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, body, edit }: ArtifactSave) => {
+      // ponytail: a change between this read and the save is still lost; forge would have to compare.
+      const { name, modified } = await qc.fetchQuery({ ...artifactQuery(id), staleTime: 0 });
+      if (modified !== edit.modified)
+        throw new Error(`“${name}” changed since you started, so your edit is not saved yet.`);
+
+      return api.updateArtifact(id, body);
+    },
+    onError: say,
+    onSuccess: async ({ modified }, { id, edit }) => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ARTIFACTS_KEY }),
+        qc.invalidateQueries({ queryKey: ['artifact', id] }),
+        // NOTE: a ticket shows its artifacts' names.
+        qc.invalidateQueries({ queryKey: LIST_KEY }),
+      ]);
+      settleArtifact(id, edit, modified);
+    },
   });
 }
 
@@ -820,7 +840,7 @@ export function useDeleteArtifact() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: api.deleteArtifact,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['artifacts'] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ARTIFACTS_KEY }),
     onError: say,
   });
 }

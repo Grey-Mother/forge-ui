@@ -1,4 +1,5 @@
 import type {
+  RunSummary,
   TicketSummary,
   TicketStatus,
   UpdateTicket,
@@ -8,6 +9,7 @@ import type {
   Station,
   Ticket,
 } from '../api/types';
+import { doingOf } from './pipeline';
 
 export const COLUMNS = [
   {
@@ -69,6 +71,31 @@ export const isWaitingForChecks = (
 /** An agent, or forge itself, works on the ticket now: not while it waits for checks. */
 export const isWorking = (t: Parameters<typeof isWaitingForChecks>[0]): boolean =>
   t.status === 'in_progress' && !isWaitingForChecks(t);
+/** Set by `withoutGate`: the ticket waits at a gate, which this person may not decide. */
+interface Withheld {
+  isGateWithheld?: boolean;
+}
+
+/** It stands still with no gate for a person to decide: only a new try moves it. */
+export const isStopped = (t: Pick<TicketSummary, 'status' | 'gate'> & Withheld): boolean =>
+  t.status === 'failed' || (isWaiting(t) && !t.gate && !t.isGateWithheld);
+
+/** Where it stands, in a few words. */
+export const standingOf = (
+  t: Pick<TicketSummary, 'station' | 'status' | 'gate' | 'pull_requests'> & Withheld,
+): string => (isStopped(t) ? 'Stopped' : doingOf(t));
+
+/** Stopped as its review did not approve, not as a run went wrong. */
+export const isRefused = (t: Pick<Ticket, 'status' | 'gate' | 'station' | 'runs'>): boolean => {
+  const last: RunSummary | undefined = t.runs.at(-1);
+
+  return (
+    isStopped(t) &&
+    t.station === 'review' &&
+    last?.station === 'review' &&
+    last.status === 'succeeded'
+  );
+};
 
 /** Whether two reads of a ticket show the same open gate, so what one has belongs to the other. */
 export const isAtSameGate = (
@@ -76,9 +103,9 @@ export const isAtSameGate = (
   b?: Pick<TicketSummary, 'gate'>,
 ): boolean => !!a.gate && a.gate.id === b?.gate?.id;
 
-/** Cancelled, failed and rolled back: out of the factory without shipping. */
+/** Cancelled and rolled back: out of the factory without shipping. */
 export const isClosed = (t: Pick<TicketSummary, 'status'>) =>
-  t.status === 'cancelled' || t.status === 'failed' || t.status === 'rolled_back';
+  t.status === 'cancelled' || t.status === 'rolled_back';
 
 /** A column's name, or nothing for an id that is no column's. */
 export const columnNamed = (id: string): string | undefined =>
@@ -100,7 +127,7 @@ export interface Move {
   does: string;
 }
 
-type Movable = Pick<TicketSummary, 'station' | 'status' | 'gate' | 'pull_requests'>;
+type Movable = Pick<TicketSummary, 'station' | 'status' | 'gate' | 'pull_requests'> & Withheld;
 
 const isBacklog = (t: Movable): boolean => t.station === 'intake' && t.status === 'ready';
 
@@ -200,6 +227,7 @@ function refusalOf(t: Movable, column: ColumnId): string {
   const from: ColumnId = columnOf(t);
   if (placeOf(column) < placeOf(from)) return 'Tickets don’t go back';
   if (t.status === 'done' || isClosed(t)) return 'This ticket is finished';
+  if (isStopped(t)) return 'It stopped. Open it to try again';
 
   return skippedOf(from, column) ?? waitOf(t, from);
 }
@@ -220,9 +248,10 @@ export const dropSaid = (t: Movable, column: ColumnId): string | undefined =>
 export const dropsOn = (t: Movable, column: ColumnId): boolean => column === moveOf(t)?.to;
 
 /** A ticket as someone who may not decide gates can act on it: it waits, but not for them. */
-export const withoutGate = <T extends Pick<TicketSummary, 'gate'>>(t: T): T => ({
+export const withoutGate = <T extends Pick<TicketSummary, 'gate'>>(t: T): T & Withheld => ({
   ...t,
   gate: undefined,
+  isGateWithheld: !!t.gate,
 });
 
 /** Whether a ticket may be dropped in a column: its own, or one its move takes. */
@@ -463,7 +492,7 @@ export type Facet = (typeof FACETS)[number];
 export interface TicketFilter extends Record<Facet, string[]> {
   q: string;
   scope: Scope;
-  /** Whether cancelled, failed and rolled back tickets show. */
+  /** Whether cancelled and rolled back tickets show. */
   closed: boolean;
 }
 
@@ -531,6 +560,31 @@ export function inScope(t: TicketSummary, scope: Scope, me: string): boolean {
 export const filterCount = (f: TicketFilter): number =>
   FACETS.reduce((n, facet) => n + f[facet].length, 0);
 
+export const wordsOf = (q: string): string[] => q.toLowerCase().split(/\s+/).filter(Boolean);
+
+/** Whether the name, or a word of it, starts with `word`: "co" finds Maya Cohen, "ohen" does not. */
+const nameHas = (name: string, word: string): boolean =>
+  [...name.toLowerCase().split(/\s+/), ...name.toLowerCase().split(/[\s@.]+/)].some((part) =>
+    part.startsWith(word),
+  );
+
+/**
+ * What holds every one of the words: the ticket's own text, or that and who created it. The search
+ * and the board both ask here, so what one counts the other shows.
+ */
+export function foundBy(
+  t: TicketSummary,
+  words: string[],
+  nameOf: (email: string) => string = String,
+): 'text' | 'creator' | undefined {
+  const text: string = [t.key, t.title, t.description, ...t.tags].join('\n').toLowerCase();
+  const left: string[] = words.filter((word) => !text.includes(word));
+  if (!left.length) return 'text';
+  const creator: string = `${nameOf(t.user_id)} ${t.user_id}`;
+
+  return left.every((word) => nameHas(creator, word)) ? 'creator' : undefined;
+}
+
 /** `nameOf` finds a ticket by what its creator is called too, not only by their email. */
 export function matchesFilter(
   t: TicketSummary,
@@ -540,11 +594,8 @@ export function matchesFilter(
   const matchesFacet = (facet: Facet): boolean =>
     !f[facet]?.length || FACET_VALUES[facet](t).some((value) => f[facet]!.includes(value));
   if (!FACETS.every(matchesFacet)) return false;
-  const q = f.q?.trim().toLowerCase();
-  if (!q) return true;
-  return [t.key, t.title, t.description, t.user_id, nameOf(t.user_id), ...t.tags].some((s) =>
-    s.toLowerCase().includes(q),
-  );
+
+  return !!foundBy(t, wordsOf(f.q ?? ''), nameOf);
 }
 
 /** The values of a field across tickets, most used first. */

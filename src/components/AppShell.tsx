@@ -3,8 +3,8 @@ import { Link, NavLink, Outlet, isRouteErrorResponse, useRouteError } from 'reac
 import { isSignedOut } from '../api';
 import { useCan, useSession, useTicketsQuietly } from '../api/queries';
 import { setPref, usePref } from '../lib/prefs';
-import { hasOpenDialog } from '../lib/shortcut';
-import { useToast } from '../lib/toast';
+import { MOD_KEY, hasOpenDialog } from '../lib/shortcut';
+import { holdToast, releaseToast, toast, useToast } from '../lib/toast';
 import { AccountMenu } from './AccountMenu';
 import { CommandBar } from './CommandBar';
 import { CommentMode } from './CommentMode';
@@ -12,10 +12,11 @@ import { NotFound } from './NotFound';
 import { Icon, RAIL_ITEM, RailLabel } from './ui';
 
 const NAV = [
-  { to: '/', label: 'Board', icon: 'ticket' },
+  { to: '/', label: 'Home', icon: 'home' },
+  { to: '/tickets', label: 'Board', icon: 'ticket' },
   { to: '/artifacts', label: 'Artifacts', icon: 'artifact' },
   { to: '/agents', label: 'Agents', icon: 'agent' },
-  { to: '/people', label: 'People', icon: 'people' },
+  { to: '/members', label: 'Members', icon: 'people', admin: true },
   { to: '/settings', label: 'Settings', icon: 'settings' },
 ] as const;
 
@@ -57,17 +58,45 @@ function ThemeToggle() {
 }
 
 function Toaster() {
-  const message = useToast();
+  const { text, action, stays } = useToast();
   return (
     // NOTE: always in the page, or a screen reader misses the first message.
     <div
       role="status"
       className="pointer-events-none fixed bottom-5 left-1/2 z-50 max-w-[min(520px,92vw)] -translate-x-1/2 max-sm:bottom-19"
     >
-      {message && (
-        <p className="bg-ink text-bg rounded-lg px-3 py-2 text-body shadow-lg [overflow-wrap:anywhere]">
-          {message}
-        </p>
+      {text && (
+        <div
+          onPointerEnter={holdToast}
+          onPointerLeave={releaseToast}
+          onFocus={holdToast}
+          onBlur={releaseToast}
+          className="animate-pop pointer-events-auto flex min-h-10.5 items-center gap-2.5 rounded-[10px] bg-(--tk-card) py-1.5 pr-2 pl-3.5 text-[13.5px] shadow-[var(--tk-ring),var(--tk-lift)]"
+        >
+          <p className="min-w-0 pr-2 [overflow-wrap:anywhere]">{text}</p>
+          {action && (
+            <button
+              type="button"
+              onClick={() => {
+                toast('');
+                action.run();
+              }}
+              className="hover:bg-panel2 h-7.5 shrink-0 rounded-md px-2.5 font-medium transition-colors"
+            >
+              {action.label}
+            </button>
+          )}
+          {stays && (
+            <button
+              type="button"
+              aria-label="Close message"
+              onClick={() => toast('')}
+              className="tk-icon"
+            >
+              <Icon name="close" />
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -79,12 +108,11 @@ function PageLoading() {
 
 /** Opens the command bar, as ⌘K does from anywhere. */
 function SearchTrigger({ onOpen }: { onOpen: () => void }) {
-  const mac: boolean = /Mac|iPhone|iPad/.test(navigator.userAgent);
   return (
     <button type="button" onClick={onOpen} className={RAIL_ITEM}>
       <Icon name="search" size={18} />
       <RailLabel>
-        Search forge <kbd className="font-mono text-micro opacity-60">{mac ? '⌘' : 'Ctrl '}K</kbd>
+        Search forge <kbd className="font-mono text-micro opacity-60">{MOD_KEY} K</kbd>
       </RailLabel>
     </button>
   );
@@ -92,6 +120,8 @@ function SearchTrigger({ onOpen }: { onOpen: () => void }) {
 
 export function AppShell() {
   const [searching, setSearching] = useState(false);
+  const isAdmin: boolean = useCan('users:manage');
+  const nav = NAV.filter((item) => isAdmin || !('admin' in item));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -116,10 +146,10 @@ export function AppShell() {
           aria-label="Main"
           className="flex flex-col gap-1 max-sm:contents [@media(max-height:400px)]:gap-0"
         >
-          {NAV.map((item) => (
+          {nav.map((item) => (
             <NavLink key={item.to} to={item.to} end={item.to === '/'} className={RAIL_ITEM}>
               <Icon name={item.icon} size={17} />
-              {item.to === '/' ? (
+              {item.to === '/tickets' ? (
                 <BoardLabel name={item.label} />
               ) : (
                 <RailLabel>{item.label}</RailLabel>
@@ -137,7 +167,7 @@ export function AppShell() {
         </Suspense>
       </main>
       <Toaster />
-      {searching && <CommandBar open onClose={() => setSearching(false)} />}
+      {searching && <CommandBar onClose={() => setSearching(false)} />}
       {import.meta.env.DEV && <CommentMode />}
     </div>
   );
@@ -176,7 +206,7 @@ export function RouteError() {
       <p className="text-muted max-w-[60ch] text-body">
         {error instanceof Error ? error.message : 'An unexpected error.'}
       </p>
-      <Link to="/" className="btn mx-auto">
+      <Link to="/tickets" className="btn mx-auto">
         Back to the board
       </Link>
     </div>

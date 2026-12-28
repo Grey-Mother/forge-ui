@@ -9,12 +9,14 @@ import { GateDialog, NeedsPerson } from '../components/GateDialog';
 import { FoldedMarkdown, Markdown } from '../components/Markdown';
 import { PipelineFlow, type Picked } from '../components/PipelineFlow';
 import { ArtifactList, PullList } from '../components/RunDetail';
+import { TryAgain } from '../components/TryAgain';
 import { PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
 import { Who } from '../components/Who';
 import {
   columnName,
   isSettled,
   isWaitingForChecks,
+  isStopped,
   mergeErrorOf,
   mergesOnMove,
   moveOf,
@@ -26,12 +28,11 @@ import { STATION_LABEL } from '../lib/pipeline';
 import { toast } from '../lib/toast';
 
 const PANEL_TITLE = 'label border-line border-b px-4 py-2.5';
+/** Where the page fits one view, each part scrolls by itself. */
+const SCROLLS = 'fit:max-h-full fit:overflow-y-auto';
 const SUMMARY = 'label hover:text-ink cursor-pointer px-4 py-2.5 select-none';
 /** How many list items show before the rest folds away. */
 const FOLD = 4;
-
-// What forge does not serve yet, in a word each.
-const COMING = [['Plan comments', 'not planned']] as const;
 
 /** The first few items, and the rest behind a native disclosure. */
 function Folded<T>({ items, render }: { items: T[]; render: (item: T, i: number) => ReactNode }) {
@@ -53,7 +54,7 @@ function Folded<T>({ items, render }: { items: T[]; render: (item: T, i: number)
 
 function Description({ text }: { text: string }) {
   return (
-    <section aria-label="Description" className="panel">
+    <section aria-label="Description" className={cx('panel', SCROLLS)}>
       <h2 className={PANEL_TITLE}>description</h2>
       <div className="px-4 py-3.5">
         <FoldedMarkdown text={text} />
@@ -205,7 +206,7 @@ function useDeleteAndLeave(ticket: Ticket) {
     remove.mutate(ticket.id, {
       onSuccess: () => {
         toast(`${ticket.key} deleted.`);
-        void navigate('/');
+        void navigate('/tickets');
       },
     });
 
@@ -405,7 +406,7 @@ function GateFooter({
   };
   const failed: string = `The merge failed: ${mergeError}. Fix it on GitHub, then ${canDecide ? 'approve' : 'an approver approves'} again.`;
   return (
-    <div className="border-line bg-human/5 flex flex-wrap items-center gap-3 border-t px-5 py-2.5">
+    <div className="bg-human/5 mt-2.5 flex flex-wrap items-center gap-3 rounded-xl px-5 py-2.5">
       <p className="text-body mr-auto min-w-0 [overflow-wrap:anywhere]">
         {mergeError && gate.kind === 'code_review' ? failed : waiting[gate.kind]}
       </p>
@@ -426,7 +427,11 @@ function State({ ticket, onDecide }: { ticket: Ticket; onDecide?: () => void }) 
     </span>
   ) : (
     <span className="bg-panel2 rounded-full px-2.5 py-1">
-      <StatusBadge status={ticket.status} checking={isWaitingForChecks(ticket)} />
+      {isStopped(ticket) ? (
+        <span className="text-bad text-caption">Stopped</span>
+      ) : (
+        <StatusBadge status={ticket.status} checking={isWaitingForChecks(ticket)} />
+      )}
     </span>
   );
 }
@@ -471,10 +476,10 @@ export function Component() {
   const mergeError = mergeErrorOf(ticket);
 
   return (
-    <div className="grid grid-cols-1 gap-4 px-6 pt-6 pb-10">
+    <div className="grid grid-cols-1 gap-4 px-6 pt-6 pb-10 fit:-mb-6 fit:flex fit:h-dvh fit:flex-col fit:pb-5">
       <header className="grid gap-2.5">
         <nav aria-label="Breadcrumb" className="label">
-          <Link to="/" className="hover:text-ink">
+          <Link to="/tickets" className="hover:text-ink">
             Tickets
           </Link>{' '}
           / <span className="text-ink font-semibold">{ticket.key}</span>
@@ -503,7 +508,7 @@ export function Component() {
         picked={picked}
         onPick={pick}
         footer={
-          gate && (
+          (gate && (
             <GateFooter
               gate={gate}
               station={ticket.station}
@@ -511,49 +516,40 @@ export function Component() {
               canDecide={canDecide}
               onDecide={decide}
             />
-          )
+          )) ||
+          (isStopped(ticket) && <TryAgain ticket={ticket} />)
         }
-      />
-      {deciding && <GateDialog ticket={deciding} onClose={() => setDeciding(undefined)} />}
+      >
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px] fit:h-full fit:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)] fit:grid-rows-[minmax(0,1fr)]">
+          <Description text={ticket.description} />
 
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <Description text={ticket.description} />
+          <div className="grid grid-cols-1 gap-4 fit:contents">
+            <section aria-label="Done when" className={cx('panel', SCROLLS)}>
+              <h2 className={PANEL_TITLE}>done when · {ticket.dod.length}</h2>
+              <div className="px-4 py-3 text-body">
+                <Folded
+                  items={ticket.dod}
+                  render={(item, i) => (
+                    <li key={i} className="flex gap-2">
+                      <i className="border-dim mt-1 size-3 shrink-0 rounded-sm border" />
+                      <Markdown>{item}</Markdown>
+                    </li>
+                  )}
+                />
+              </div>
+            </section>
 
-        <div className="grid grid-cols-1 gap-4">
-          <section aria-label="Done when" className="panel">
-            <h2 className={PANEL_TITLE}>done when · {ticket.dod.length}</h2>
-            <div className="px-4 py-3 text-body">
-              <Folded
-                items={ticket.dod}
-                render={(item, i) => (
-                  <li key={i} className="flex gap-2">
-                    <i className="border-dim mt-1 size-3 shrink-0 rounded-sm border" />
-                    <Markdown>{item}</Markdown>
-                  </li>
-                )}
-              />
+            <div className={cx('grid grid-cols-1 gap-4 fit:-m-px fit:p-px fit:pb-1', SCROLLS)}>
+              <Made ticket={ticket} />
+
+              <Repositories ticket={ticket} />
+
+              <Details ticket={ticket} />
             </div>
-          </section>
-
-          <Made ticket={ticket} />
-
-          <Repositories ticket={ticket} />
-
-          <Details ticket={ticket} />
-
-          <details className="border-line rounded-xl border border-dashed">
-            <summary className={SUMMARY}>coming with forge</summary>
-            <ul className="border-line grid gap-1.5 border-t border-dashed px-4 py-3 text-caption">
-              {COMING.map(([what, when]) => (
-                <li key={what} className="flex justify-between gap-3">
-                  <span className="text-muted">{what}</span>
-                  <span className="label">{when}</span>
-                </li>
-              ))}
-            </ul>
-          </details>
+          </div>
         </div>
-      </div>
+      </PipelineFlow>
+      {deciding && <GateDialog ticket={deciding} onClose={() => setDeciding(undefined)} />}
     </div>
   );
 }

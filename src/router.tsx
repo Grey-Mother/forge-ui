@@ -1,6 +1,7 @@
-import { Navigate, Outlet, createBrowserRouter } from 'react-router';
+import { Navigate, Outlet, createBrowserRouter, redirect } from 'react-router';
 import { AppShell, PageError, RouteError } from './components/AppShell';
 import { SessionGate } from './components/SessionGate';
+import { SIGN_IN_PARAMETER } from './lib/signIn';
 
 // Each page is its own chunk.
 export const router = createBrowserRouter([
@@ -36,17 +37,27 @@ export const router = createBrowserRouter([
       {
         errorElement: <PageError />,
         children: [
-          { index: true, lazy: () => import('./pages/BoardPage') },
+          {
+            index: true,
+            // NOTE: the board was here before Home, so a link to a ticket or a view of it still works.
+            loader: ({ request }) => {
+              const { search, searchParams } = new URL(request.url);
+              const isBoards: boolean = !!search && !searchParams.has(SIGN_IN_PARAMETER);
+              return isBoards ? redirect(`/tickets${search}`) : null;
+            },
+            lazy: () => import('./pages/HomePage'),
+          },
+          { path: 'tickets', lazy: () => import('./pages/BoardPage') },
           // The pipeline is a view of the board.
-          { path: 'pipeline', element: <Navigate to="/?view=pipeline" replace /> },
-          // NOTE: the board shows all the tickets.
-          { path: 'tickets', element: <Navigate to="/" replace /> },
+          { path: 'pipeline', element: <Navigate to="/tickets?view=pipeline" replace /> },
           { path: 'tickets/:id', lazy: () => import('./pages/TicketPage') },
           // Designs are artifacts of type design.
           { path: 'designs', element: <Navigate to="/artifacts?type=design" replace /> },
           { path: 'artifacts', lazy: () => import('./pages/ArtifactsPage') },
           { path: 'agents', lazy: () => import('./pages/AgentsPage') },
-          { path: 'people', lazy: () => import('./pages/PeoplePage') },
+          { path: 'members', lazy: () => import('./pages/MembersPage') },
+          // The page's old name.
+          { path: 'people', element: <Navigate to="/members" replace /> },
           { path: 'settings', lazy: () => import('./pages/SettingsPage') },
           { path: '*', element: <RouteError /> },
         ],

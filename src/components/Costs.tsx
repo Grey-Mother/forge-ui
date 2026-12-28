@@ -1,17 +1,17 @@
 import type { ReactNode } from 'react';
 import type { Ticket } from '../api/types';
 import { STATIONS } from '../api/types';
-import { isWaitingForChecks } from '../lib/board';
+import { duration } from '../lib/format';
 import { costLabel, stationCost, ticketCost, uncosted } from '../lib/passes';
-import { STATION_LABEL, STATUS_LABEL, WAITING_FOR_CHECKS } from '../lib/pipeline';
+import { STATION_LABEL } from '../lib/pipeline';
 
 const NO_COST = 'This forge does not serve costs yet. They need a forge newer than 1.3.0.';
 
 function Stat({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
   return (
-    <div className="panel px-4 py-3" title={title}>
-      <dt className="label">{label}</dt>
-      <dd className="mt-0.5 text-[22px] leading-7 font-semibold tabular-nums">{children}</dd>
+    <div className="flex flex-col-reverse" title={title}>
+      <dt className="text-muted text-caption">{label}</dt>
+      <dd className="text-[18px] leading-snug font-semibold tabular-nums">{children}</dd>
     </div>
   );
 }
@@ -24,29 +24,38 @@ function costGap({ cost_usd, runs }: Ticket): string | undefined {
   return `${n === 1 ? '1 run' : `${n} runs`} ended without sending a cost, so the total leaves ${n === 1 ? 'it' : 'them'} out.`;
 }
 
+/** From the first run asked for to the last run's end or decision, or to now while it goes on. */
+function elapsed({ runs, gates = [], status }: Ticket): string {
+  const from: number = Date.parse(runs[0]?.created ?? '');
+  const ends: number[] = [...runs.map((r) => r.finished), ...gates.map((g) => g.decided)].flatMap(
+    (end) => (end ? [Date.parse(end)] : []),
+  );
+  const over: boolean = status === 'done' || status === 'cancelled';
+  const to: number = over ? Math.max(...ends) : Date.now();
+  return Number.isFinite(to - from) ? duration(to - from) : '–';
+}
+
 /** The ticket in four numbers. */
-export function CostSummary({ ticket, passes }: { ticket: Ticket; passes: number }) {
+export function CostSummary({ ticket, sentBack }: { ticket: Ticket; sentBack: number }) {
   return (
-    <dl aria-label="Summary" className="grid grid-cols-2 gap-3 md:grid-cols-4">
-      <Stat label="status">
-        {isWaitingForChecks(ticket) ? WAITING_FOR_CHECKS : STATUS_LABEL[ticket.status]}
-      </Stat>
-      <Stat label="passes">{passes}</Stat>
-      <Stat label="station runs">{ticket.runs.length}</Stat>
-      <Stat label="cost so far" title={costGap(ticket)}>
+    <dl aria-label="Summary" className="flex flex-wrap gap-x-8 gap-y-2">
+      <Stat label="Runs">{ticket.runs.length}</Stat>
+      <Stat label="Sent back">{sentBack}</Stat>
+      <Stat label="Elapsed">{elapsed(ticket)}</Stat>
+      <Stat label="Cost so far" title={costGap(ticket)}>
         {costLabel(ticketCost(ticket), ticket.runs)}
       </Stat>
     </dl>
   );
 }
 
-const CELL = 'border-line border-b py-2 tabular-nums';
+const CELL = 'border-line border-b py-2 tabular-nums fit:py-1';
 
 /** What each station cost over all its runs, and the ticket's total. */
 export function StationCosts({ ticket }: { ticket: Ticket }) {
   const gap = costGap(ticket);
   return (
-    <div className="border-line border-t px-5 py-4 lg:border-t-0 lg:border-l">
+    <div className="border-line border-t px-5 py-4">
       <table className="w-full text-body">
         <caption className="label mb-1 text-left">cost by station</caption>
         <thead>

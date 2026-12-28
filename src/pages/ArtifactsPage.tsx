@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useEffectEvent,
   useRef,
   useState,
@@ -12,7 +13,6 @@ import {
 import { useSearchParams } from 'react-router';
 import {
   useArtifact,
-  useArtifactTickets,
   useArtifacts,
   useCan,
   useCreateArtifact,
@@ -20,8 +20,17 @@ import {
   useLinkArtifact,
   useNameOf,
   useTicketsQuietly,
+  useUpdateArtifact,
 } from '../api/queries';
-import type { ArtifactSummary, ArtifactType, CreateArtifact, TicketSummary } from '../api/types';
+import type {
+  Artifact,
+  ArtifactSummary,
+  ArtifactTicket,
+  ArtifactType,
+  CreateArtifact,
+  ListedArtifact,
+  TicketSummary,
+} from '../api/types';
 import { ARTIFACT_TYPES } from '../api/types';
 import { ArtifactContent, ContentSkeleton } from '../components/ArtifactLink';
 import { Dialog } from '../components/Dialog';
@@ -42,6 +51,7 @@ import {
   toCreateArtifact,
 } from '../lib/artifacts';
 import { COLUMNS, columnOf } from '../lib/board';
+import { editArtifact, useDrafts, type ArtifactEdit } from '../lib/drafts';
 import { ago, cx, dateTime, plural } from '../lib/format';
 import { useShortcut } from '../lib/shortcut';
 import { toast } from '../lib/toast';
@@ -219,7 +229,7 @@ function Skeleton() {
 
 const TICKET_ROW_PX = 32;
 
-function TicketLine({ ticket }: { ticket: TicketSummary }) {
+function TicketLine({ ticket }: { ticket: ArtifactTicket }) {
   const column = columnOf(ticket);
   return (
     <>
@@ -330,19 +340,14 @@ function TicketsSkeleton() {
 /** The tickets that have the artifact, on a branch, and the way to change them. */
 function Tickets({
   artifact,
-  attached,
-  error,
   canChange,
   onHover,
   onShow,
 }: {
-  artifact: ArtifactSummary;
+  artifact: ListedArtifact;
   canChange: boolean;
-  /** Ticket ids; nothing when they could not be read. */
-  attached?: string[];
-  error: Error | null;
   onHover: (ticketId?: string) => void;
-  onShow: (ticket: TicketSummary) => void;
+  onShow: (ticket: ArtifactTicket) => void;
 }) {
   const tickets: TicketSummary[] = useTicketsQuietly();
   const link = useLinkArtifact();
@@ -352,25 +357,20 @@ function Tickets({
     setHot(id);
     onHover(id);
   };
-  const change = (ticketId: string, on: boolean) =>
-    link.mutate({ artifactId: artifact.id, ticketId, on });
+  const on: ArtifactTicket[] = artifact.tickets;
+  const attached: string[] = on.map(({ id }) => id);
+  const change = (ticket: ArtifactTicket, attach: boolean) =>
+    link.mutate({ artifactId: artifact.id, ticket, on: attach });
 
-  if (!attached)
-    return (
-      <p className="text-bad flex h-7 items-center text-body">
-        Could not read its tickets. {error?.message}
-      </p>
-    );
   if (picking)
     return (
       <TicketPicker
         tickets={tickets}
         attached={attached}
-        onToggle={({ id }) => change(id, !attached.includes(id))}
+        onToggle={(ticket) => change(ticket, !attached.includes(ticket.id))}
         onDone={() => setPicking(false)}
       />
     );
-  const on: TicketSummary[] = attached.flatMap((id) => tickets.find((t) => t.id === id) ?? []);
   const twig = (i: number): string => {
     const y: number = i * TICKET_ROW_PX + TICKET_ROW_PX / 2;
     return `M 7 -4 L 7 ${y - 10} Q 7 ${y} 17 ${y} L 24 ${y}`;
@@ -440,7 +440,7 @@ function Tickets({
                 type="button"
                 onClick={() => {
                   hover();
-                  change(ticket.id, false);
+                  change(ticket, false);
                 }}
                 aria-label={`Detach from ${ticket.key}`}
                 title="Detach"
@@ -623,22 +623,22 @@ function CloseButton({ onClose }: { onClose: () => void }) {
 
 function Reader({
   artifact,
-  ticketsPending,
   onClose,
+  onEdit,
   onDelete,
   children,
 }: {
   artifact: ArtifactSummary;
-  ticketsPending: boolean;
   onClose: () => void;
+  /** Left out for someone who cannot change artifacts. */
+  onEdit?: (artifact: Artifact) => void;
   /** Left out for someone who cannot delete artifacts. */
   onDelete?: () => void;
   children: ReactNode;
 }) {
-  // The whole card shimmers until both its content and its tickets are in.
   const { data, isPending } = useArtifact(artifact.id);
   const author: string = authorOf(artifact, useNameOf());
-  const loading: boolean = isPending || ticketsPending;
+  const loading: boolean = isPending;
   // A link is a card of its own, all there: no box round it, and nothing more to open.
   const linked: boolean = data ? isLink(data.content) : artifact.type === 'link';
   const [open, setOpen] = useState(false);
@@ -743,8 +743,18 @@ function Reader({
             <span className="flex items-center gap-1.5 max-lg:hidden">
               <Kbd>↑</Kbd>
               <Kbd>↓</Kbd>to move{dot}
-              <Kbd>Esc</Kbd>to close{onDelete && dot}
+              <Kbd>Esc</Kbd>to close{(onEdit || onDelete) && dot}
             </span>
+            {onEdit && data && (
+              <button
+                type="button"
+                data-edit
+                onClick={() => onEdit(data)}
+                className="hover:text-ink flex items-center gap-1.5 transition-colors"
+              >
+                <Kbd>E</Kbd>to edit
+              </button>
+            )}
             {onDelete && (
               <button
                 type="button"
@@ -758,6 +768,123 @@ function Reader({
         )}
       </div>
     </section>
+  );
+}
+
+// ---- an edit ----
+
+const editOf = ({ name, content, modified }: Artifact): ArtifactEdit => ({
+  name,
+  text: content,
+  modified,
+});
+
+/** Changes an artifact's name and content; its type stays, as forge does not change it. */
+function Editor({
+  artifact,
+  edit,
+  setEdit,
+  onDone,
+  onClose,
+}: {
+  artifact: ArtifactSummary;
+  edit: ArtifactEdit;
+  setEdit: (edit: ArtifactEdit) => void;
+  onDone: () => void;
+  onClose: () => void;
+}) {
+  const update = useUpdateArtifact();
+  const { data } = useArtifact(artifact.id);
+  const changed: boolean = edit.name !== data?.name || edit.text !== data.content;
+  /** Someone else's version, which a save would replace. While saving, it is this very edit. */
+  const newer: Artifact | undefined =
+    data && data.modified !== edit.modified && !update.isPending ? data : undefined;
+  const body = toCreateArtifact({ type: artifact.type, name: edit.name, content: edit.text });
+  const problem: string | undefined = isInvalid(body)
+    ? (body.problems.name ?? body.problems.content)
+    : undefined;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (isInvalid(body) || update.isPending || newer) return;
+    if (!changed) return onDone();
+    const { name, content } = body;
+    update.mutate({ id: artifact.id, body: { name, content }, edit });
+  };
+  return (
+    // Escape and ⌘ Enter work from inside the fields; the buttons do the same.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+    <form
+      onSubmit={submit}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          // NOTE: the field is gone by the time the page's own keys hear of it: they would close the card.
+          e.stopPropagation();
+          if (changed) onClose();
+          else onDone();
+        }
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          e.currentTarget.requestSubmit();
+        }
+      }}
+      noValidate
+      aria-label={`Edit ${artifact.name}`}
+      className="bg-panel flex max-h-full flex-col gap-3 rounded-xl px-5 pt-4.5 pb-3.5 shadow-[var(--shadow-card),var(--shadow-lift)]"
+    >
+      <div className="flex items-center gap-2">
+        <input
+          value={edit.name}
+          // NOTE: the editor closes once it is saved, so nothing is added meanwhile.
+          readOnly={update.isPending}
+          onChange={(e) => setEdit({ ...edit, name: e.target.value })}
+          placeholder="Name"
+          aria-label="Name"
+          maxLength={300}
+          autoComplete="off"
+          className="placeholder:text-soft min-w-0 flex-1 bg-transparent text-[18px]/6 font-semibold tracking-[-0.015em] outline-none"
+        />
+        <CloseButton onClose={onClose} />
+      </div>
+      <textarea
+        ref={focusOnce}
+        value={edit.text}
+        readOnly={update.isPending}
+        onChange={(e) => setEdit({ ...edit, text: e.target.value })}
+        aria-label="Content"
+        spellCheck={false}
+        className="bg-panel2/70 block h-80 min-h-0 w-full resize-none rounded-[10px] px-3.5 py-3 font-mono text-caption leading-relaxed outline-none"
+      />
+      {newer && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-caption">
+          <p className="mr-auto">This changed since you started. Saving yours replaces it.</p>
+          <button type="button" className="btn btn-sm" onClick={() => setEdit(editOf(newer))}>
+            Take the new one
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setEdit({ ...edit, modified: newer.modified })}
+          >
+            Keep mine
+          </button>
+        </div>
+      )}
+      <div className="border-line flex items-center gap-2 border-t pt-3">
+        <p role="alert" className="text-bad mr-auto text-caption">
+          {problem}
+        </p>
+        <button type="button" className="btn btn-sm" onClick={onDone} disabled={update.isPending}>
+          Cancel
+        </button>
+        <button
+          type="submit"
+          className="btn btn-sm btn-pri"
+          disabled={isInvalid(body) || update.isPending || !!newer}
+        >
+          {update.isPending ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -849,6 +976,7 @@ export function Component() {
   const [draft, setDraft] = useState<Draft>(NO_DRAFT);
   const [fresh, setFresh] = useState<string>();
   const [hotTicket, setHotTicket] = useState<string>();
+  const { artifacts: edits } = useDrafts();
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const leave = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -857,30 +985,24 @@ export function Component() {
   const create = useCreateArtifact();
 
   const { data, error, isPending } = useArtifacts();
-  const all: ArtifactSummary[] = (data ?? []).filter((a) => !removal.isGone(a.id));
+  const all: ListedArtifact[] = (data ?? []).filter((a) => !removal.isGone(a.id));
   const needle: string = q.trim().toLowerCase();
-  const links = useArtifactTickets(!!needle || side?.show === 'artifact');
-  const tickets: TicketSummary[] = useTicketsQuietly();
-  const ticketsOf = (id: string): string[] => links.data?.[id] ?? [];
-  const keysOf = (id: string): string =>
-    tickets
-      .filter((t) => ticketsOf(id).includes(t.id))
-      .map((t) => t.key)
-      .join(' ');
+  const keysOf = ({ tickets }: ListedArtifact): string => tickets.map(({ key }) => key).join(' ');
 
-  const matching: ArtifactSummary[] = all.filter(
+  const matching: ListedArtifact[] = all.filter(
     (a) =>
       (!type || a.type === type) &&
       (!needle ||
-        `${a.name} ${authorOf(a, nameOf)} ${a.user_id} ${keysOf(a.id)}`
+        `${a.name} ${authorOf(a, nameOf)} ${a.user_id} ${keysOf(a)}`
           .toLowerCase()
           .includes(needle)),
   );
-  const shown: ArtifactSummary[] = matching.slice(0, limit);
-  const days = new Map<string, ArtifactSummary[]>();
+  const shown: ListedArtifact[] = matching.slice(0, limit);
+  const days = new Map<string, ListedArtifact[]>();
   for (const a of shown) days.set(dayOf(a.created), [...(days.get(dayOf(a.created)) ?? []), a]);
-  const read: ArtifactSummary | undefined =
+  const read: ListedArtifact | undefined =
     side?.show === 'artifact' ? all.find((a) => a.id === side.id) : undefined;
+  const edit: ArtifactEdit | undefined = read && edits[read.id];
   const open: boolean = !leaving && (side?.show === 'new' || !!read);
   const picked: string | undefined = open ? read?.id : undefined;
 
@@ -908,15 +1030,9 @@ export function Component() {
     setLimit(PAGE);
   };
   const remove = () => {
-    if (!read || !open || !canDelete) return;
-    if (!links.data)
-      return toast(
-        links.error
-          ? 'Its tickets could not be read, so it cannot be deleted now.'
-          : 'Its tickets are still being read. Try again in a moment.',
-      );
+    if (!read || !open || !canDelete || edit) return;
     // Forge refuses it too (409), but only once the time to undo is up.
-    const count: number = ticketsOf(read.id).length;
+    const count: number = read.tickets.length;
     if (count) return toast(`Detach it from its ${plural(count, 'ticket')} first, then delete it.`);
     const i: number = shown.findIndex((a) => a.id === read.id);
     const next: ArtifactSummary | undefined = shown[i + 1] ?? shown[i - 1];
@@ -924,6 +1040,7 @@ export function Component() {
     if (next) show({ show: 'artifact', id: next.id });
     else close();
   };
+  const startEdit = (artifact: Artifact) => editArtifact(artifact.id, editOf(artifact));
   const move = (by: number) => {
     if (side?.show === 'new' || !matching.length) return;
     const i: number = matching.findIndex((a) => a.id === picked);
@@ -933,6 +1050,8 @@ export function Component() {
   };
 
   useShortcut('n', () => canWrite && show({ show: 'new' }));
+  // NOTE: the card's own button knows whether the content is in, and whether they may change it.
+  useShortcut('e', () => document.querySelector<HTMLElement>('[data-edit]')?.click());
   useShortcut('/', () => search.current?.focus());
   useShortcut('escape', close);
   useShortcut('arrowdown', () => move(1));
@@ -947,8 +1066,9 @@ export function Component() {
   }, [picked]);
 
   /** What is on the page by the time a file is read or a save comes back. */
+  // NOTE: set as the page changes, not after it is painted: a second file must see the first one's text.
   const now = useRef({ draft, composing: false });
-  useEffect(() => {
+  useLayoutEffect(() => {
     now.current = { draft, composing: side?.show === 'new' && !leaving };
   });
   const save = (body: CreateArtifact) =>
@@ -1081,7 +1201,7 @@ export function Component() {
                     key={a.id}
                     artifact={a}
                     on={a.id === picked}
-                    dim={!!hotTicket && !ticketsOf(a.id).includes(hotTicket)}
+                    dim={!!hotTicket && !a.tickets.some(({ id }) => id === hotTicket)}
                     fresh={a.id === fresh}
                     showAuthor={!side}
                     delay={Math.min(400, shown.indexOf(a) * 35)}
@@ -1107,11 +1227,7 @@ export function Component() {
           )}
           {data && !matching.length && (
             <p className="text-muted pt-3 text-subtitle sm:pl-25">
-              {!needle
-                ? `No ${noun} yet`
-                : links.isLoading
-                  ? 'Looking through the tickets…'
-                  : `No ${noun} match “${q.trim()}”`}
+              {needle ? `No ${noun} match “${q.trim()}”` : `No ${noun} yet`}
             </p>
           )}
         </div>
@@ -1119,19 +1235,26 @@ export function Component() {
         {(side?.show === 'new' || read) && (
           <div className="relative min-w-0">
             <div className={cx('art-side', leaving && 'art-leaving')} inert={leaving}>
-              {read ? (
+              {read && edit ? (
+                <Editor
+                  key={read.id}
+                  artifact={read}
+                  edit={edit}
+                  setEdit={(next) => editArtifact(read.id, next)}
+                  onDone={() => editArtifact(read.id)}
+                  onClose={close}
+                />
+              ) : read ? (
                 <Reader
                   artifact={read}
-                  ticketsPending={links.isPending}
                   onClose={close}
+                  onEdit={canWrite ? startEdit : undefined}
                   onDelete={canDelete ? remove : undefined}
                 >
                   <Tickets
                     key={read.id}
                     artifact={read}
                     canChange={canWrite}
-                    attached={links.data && ticketsOf(read.id)}
-                    error={links.error}
                     onHover={setHotTicket}
                     onShow={({ key }) => {
                       pickType();

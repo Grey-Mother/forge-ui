@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Role } from '../api/types';
-import { useToast } from '../lib/toast';
+import { dropDrafts } from '../lib/drafts';
+import { toast, useToast } from '../lib/toast';
 import { signedIn } from '../test/helpers';
 import { Component as ArtifactsPage } from './ArtifactsPage';
 
@@ -15,6 +16,7 @@ const artifact = (id: string, type: string, name: string) => ({
   user_id: '*',
   created: NOW,
   modified: NOW,
+  tickets: [] as unknown[],
 });
 const PLAN = artifact('a1', 'plan', 'Flow metrics');
 const DATA = artifact('a2', 'data', 'Runs and cost');
@@ -29,8 +31,8 @@ const TICKET = {
   created: NOW,
 };
 
-/** What forge has on the ticket. */
-let onTicket = [PLAN];
+/** The tickets that have the plan. */
+let onPlan = [TICKET];
 /** Answers a request in forge's place, for a test that needs it late or refused. */
 let answer: (call: string) => Promise<Response> | undefined;
 
@@ -40,8 +42,7 @@ const bodyOf = (method: string, url: string): unknown => {
   if (method === 'DELETE') return undefined;
   if (url.includes('/v1/users?')) return list([NOA]);
   if (url.includes('/v1/tickets?')) return list([TICKET]);
-  if (url.includes('/v1/artifacts?')) return list([PLAN, DATA, LINK]);
-  if (url.endsWith('/v1/tickets/t1')) return { ...TICKET, artifacts: onTicket };
+  if (url.includes('/v1/artifacts?')) return list([{ ...PLAN, tickets: onPlan }, DATA, LINK]);
   return { ...DATA, content: 'Stage,Runs\nPlan,2' };
 };
 
@@ -49,14 +50,14 @@ const fetchMock = vi.fn((url: string, init?: RequestInit) => {
   const method = init?.method ?? 'GET';
   const own = answer(`${method} ${url}`);
   if (own) return own;
-  if (method === 'DELETE' && url.includes('/v1/tickets/t1/artifacts/')) onTicket = [];
+  if (method === 'DELETE' && url.includes('/v1/tickets/t1/artifacts/')) onPlan = [];
   return Promise.resolve(new Response(JSON.stringify(bodyOf(method, url))));
 });
 const writes = (): string[] =>
   fetchMock.mock.calls.flatMap(([url, init]) => (init?.method ? [`${init.method} ${url}`] : []));
 /** Where the app's shell shows them. */
 function Toast() {
-  return <p data-testid="toast">{useToast()}</p>;
+  return <p data-testid="toast">{useToast().text}</p>;
 }
 const toasted = (text: string) =>
   waitFor(() => expect(screen.getByTestId('toast').textContent).toBe(text));
@@ -77,7 +78,8 @@ const renderAs = (role: Role) => {
 };
 
 beforeEach(() => {
-  onTicket = [PLAN];
+  toast('');
+  onPlan = [TICKET];
   answer = () => undefined;
   vi.stubGlobal('fetch', fetchMock);
   renderAs('admin');
@@ -104,7 +106,7 @@ it('keeps an artifact its ticket has, and detaches it', async () => {
 
 it('opens an artifact in a drawer, and closes it back to its card', async () => {
   fireEvent.click(await screen.findByRole('button', { name: /Runs and cost/ }));
-  // The whole card shimmers until its content and its tickets are in.
+  // The whole card shimmers until its content is in.
   expect(screen.getByRole('region', { name: 'Runs and cost' })).toHaveAttribute(
     'aria-busy',
     'true',
@@ -116,6 +118,105 @@ it('opens an artifact in a drawer, and closes it back to its card', async () => 
   fireEvent.click(drawer.getByRole('button', { name: 'Close' }));
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.getByRole('button', { name: 'Open ↗' }).closest('[inert]')).toBeNull();
+});
+
+it('edits an artifact, and keeps what was typed when the card closes', async () => {
+  fireEvent.click(await screen.findByRole('button', { name: /Runs and cost/ }));
+  await screen.findByRole('cell', { name: 'Plan' });
+  press('e');
+  const name = screen.getByLabelText('Name');
+  fireEvent.change(name, { target: { value: 'Runs' } });
+  fireEvent.keyDown(name, { key: 'Escape' });
+  fireEvent.click(screen.getByRole('button', { name: /Runs and cost/ }));
+  expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Runs');
+
+  // Leaving the page keeps it too.
+  cleanup();
+  renderAs('admin');
+  fireEvent.click(await screen.findByRole('button', { name: /Runs and cost/ }));
+  expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Runs');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(writes()).toEqual(['PATCH /api/v1/artifacts/a2']));
+  const patch = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH');
+  expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
+    name: 'Runs',
+    content: 'Stage,Runs\nPlan,2',
+  });
+  await screen.findByRole('region', { name: 'Runs and cost' });
+});
+
+describe('an edit', () => {
+  const WAS = { ...DATA, content: 'Stage,Runs\nPlan,2' };
+  const THEIRS = { ...WAS, content: 'Theirs', modified: '2030-01-01T00:00:00.000Z' };
+  const open = () => fireEvent.click(screen.getByRole('button', { name: /Runs and cost/ }));
+  const content = () => screen.getByLabelText('Content');
+  const escape = () => fireEvent.keyDown(content(), { key: 'Escape' });
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+  beforeEach(async () => {
+    dropDrafts();
+    await screen.findByRole('button', { name: /Runs and cost/ });
+    open();
+    await screen.findByRole('cell', { name: 'Plan' });
+    press('e');
+    fireEvent.change(content(), { target: { value: 'Mine' } });
+  });
+
+  /** Someone else saved it while this edit was being written. */
+  const changeMeanwhile = async () => {
+    answer = (call) =>
+      call === 'GET /api/v1/artifacts/a2' ? Promise.resolve(reply(THEIRS)) : undefined;
+    save();
+    await screen.findByText(/This changed since you started/);
+  };
+
+  it('is not saved over a newer version until the person says so', async () => {
+    await changeMeanwhile();
+    await toasted('“Runs and cost” changed since you started, so your edit is not saved yet.');
+    expect(writes()).toEqual([]);
+    expect(content()).toHaveValue('Mine');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
+    save();
+    await waitFor(() => expect(writes()).toEqual(['PATCH /api/v1/artifacts/a2']));
+  });
+
+  it('can start over from the newer version', async () => {
+    await changeMeanwhile();
+    fireEvent.click(screen.getByRole('button', { name: 'Take the new one' }));
+    expect(content()).toHaveValue('Theirs');
+    expect(screen.queryByText(/This changed since you started/)).toBeNull();
+  });
+
+  /** Saves, closes the editor, and hands back the way to let forge answer. */
+  const saveAndClose = async () => {
+    let done: (response: Response) => void = () => {};
+    answer = (call) => (call.startsWith('PATCH') ? new Promise((r) => (done = r)) : undefined);
+    save();
+    await waitFor(() => expect(writes()).toEqual(['PATCH /api/v1/artifacts/a2']));
+    escape();
+    return (response: Response) => act(async () => done(response));
+  };
+
+  it('is let go once saved, also when the editor was closed by then', async () => {
+    const respond = await saveAndClose();
+    await respond(reply(WAS));
+    open();
+    await screen.findByRole('cell', { name: 'Plan' });
+    expect(screen.queryByLabelText('Content')).toBeNull();
+  });
+
+  it('says why it was refused, and keeps it, also when the editor was closed by then', async () => {
+    const respond = await saveAndClose();
+    await respond(reply({ error: { message: 'Not allowed' } }, 409));
+    await waitFor(() => expect(screen.getByTestId('toast').textContent).not.toBe(''));
+    open();
+    expect(content()).toHaveValue('Mine');
+  });
 });
 
 it('sends a delete only once it can no longer be undone', async () => {
@@ -169,7 +270,9 @@ describe('deletes', () => {
   const refusal = () => new Response('{"description":"Forge said no"}', { status: 409 });
   /** Opens the first artifact, deletes it, and a second later the other, which opens by itself. */
   const deleteBoth = async () => {
-    onTicket = [];
+    cleanup();
+    onPlan = [];
+    renderAs('admin');
     fireEvent.click(await screen.findByRole('button', { name: /Flow metrics/ }));
     await screen.findByText('No tickets yet');
     vi.useFakeTimers();
@@ -214,30 +317,6 @@ describe('deletes', () => {
     expect(row(/Flow metrics/)).toBeInTheDocument();
     expect(row(/Runs and cost/)).toBeNull();
     expect(screen.getByTestId('toast').textContent).toBe('Forge said no');
-  });
-
-  it.each([
-    {
-      tickets: 'not read yet',
-      reply: () => new Promise<Response>(() => {}),
-      says: 'Its tickets are still being read. Try again in a moment.',
-    },
-    {
-      tickets: 'unreadable',
-      reply: () => Promise.resolve(refusal()),
-      says: 'Its tickets could not be read, so it cannot be deleted now.',
-    },
-  ])('deletes nothing while its tickets are $tickets', async ({ reply, says }) => {
-    answer = (call) => (call === 'GET /api/v1/tickets/t1' ? reply() : undefined);
-    fireEvent.click(await screen.findByRole('button', { name: /Flow metrics/ }));
-    await waitFor(() =>
-      expect(fetchMock.mock.calls.map(([url]) => url)).toContain('/api/v1/tickets/t1'),
-    );
-    await act(async () => {});
-    press('Backspace');
-    await toasted(says);
-    expect(row(/Flow metrics/)).toBeInTheDocument();
-    expect(screen.queryByText('Undo')).toBeNull();
   });
 });
 

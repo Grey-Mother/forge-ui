@@ -5,17 +5,20 @@ import { duration, money } from './format';
 import { stationCost, loopReason, ticketCost, costLabel, paymentOf } from './passes';
 import { passCount, passNodes, uncosted, spentOn } from './passes';
 
+/** Runs are created ten minutes apart, the first at 0. */
+const minute = (m: number): string => new Date(Date.UTC(2026, 11, 20, 10, m)).toISOString();
 const runs = (...list: [Station, RunStatus, number?][]): RunSummary[] =>
   list.map(([station, status, cost_usd], i) => ({
     id: `r${i}`,
     station,
     status,
     attempt: list.slice(0, i + 1).filter(([n]) => n === station).length,
+    created: minute(i * 10),
     cost_usd,
   }));
 
-const walk = (station: Station, status: Ticket['status'], list: RunSummary[]) =>
-  passNodes({ station, status, runs: list });
+const walk = (station: Station, status: Ticket['status'], list: RunSummary[], gates: Gate[] = []) =>
+  passNodes({ station, status, runs: list, gates });
 const read = (nodes: ReturnType<typeof walk>) =>
   nodes.map((n) => `${n.pass + 1} ${n.label}: ${n.state}`);
 
@@ -31,6 +34,7 @@ describe('passNodes', () => {
         ['build', 'succeeded'],
         ['review', 'succeeded'],
       ),
+      [{ id: 'g', kind: 'code_review', status: 'changes_requested', created: minute(25) }],
     );
     expect(read(nodes)).toEqual([
       '1 Intake: succeeded',
@@ -116,12 +120,12 @@ describe('passNodes', () => {
   it('puts each gate after the run it was opened for', () => {
     const gates = (
       [
-        ['plan_approval', 'approved'],
-        ['code_review', 'approved'], // its merge failed
-        ['code_review', 'changes_requested'],
-        ['code_review', 'open'],
-      ] as [GateKind, Gate['status']][]
-    ).map(([kind, status], i): Gate => ({ id: `g${i}`, kind, status, created: '' }));
+        ['plan_approval', 'approved', 15],
+        ['code_review', 'approved', 35], // its merge failed
+        ['code_review', 'changes_requested', 36],
+        ['code_review', 'open', 65],
+      ] as [GateKind, Gate['status'], number][]
+    ).map(([kind, status, m], i): Gate => ({ id: `g${i}`, kind, status, created: minute(m) }));
     const nodes = passNodes({
       station: 'review',
       status: 'waiting',
@@ -145,7 +149,6 @@ describe('passNodes', () => {
   });
 
   it('puts a gate after its run by time, when a review agent sent the code back itself', () => {
-    const minute = (m: number): string => new Date(Date.UTC(2026, 11, 20, 10, m)).toISOString();
     const gates: Gate[] = [
       { id: 'g0', kind: 'code_review', status: 'approved', created: minute(50), decided_by: 'niv' },
     ];
@@ -156,9 +159,7 @@ describe('passNodes', () => {
       ['build', 'succeeded'],
       ['review', 'succeeded'],
     );
-    const nodes = passNodes({ station: 'deploy', status: 'in_progress', gates, runs: ran }, (id) =>
-      minute(Number(id.slice(1)) * 10),
-    );
+    const nodes = passNodes({ station: 'deploy', status: 'in_progress', gates, runs: ran });
     const placed = nodes.filter((n) => n.gates.length);
     expect(placed.map((n) => `${n.label}: ${n.gates.map((g) => g.id).join(' ')}`)).toEqual([
       'Review #2: g0',
@@ -171,8 +172,6 @@ describe('passNodes', () => {
 
   // Forge opens the review gate itself when the checks still fail after its fix runs.
   describe('a review gate with no review run', () => {
-    const minute = (m: number): string => new Date(Date.UTC(2026, 11, 20, 10, m)).toISOString();
-    const createdOf = (id: string): string => minute(Number(id.slice(1)) * 10);
     const gateAt = (m: number, status: Gate['status']): Gate => ({
       id: `g${m}`,
       kind: 'code_review',
@@ -186,15 +185,15 @@ describe('passNodes', () => {
         .map((x) => `${x.pass + 1} ${x.label}: ${x.state} [${x.gates.map((g) => g.id).join()}]`);
 
     it('shows a person sending the build back as changes requested, not as failed checks', () => {
-      const nodes = passNodes(
-        {
-          station: 'build',
-          status: 'in_progress',
-          runs: [...built, { id: 'r3', station: 'build', status: 'running', attempt: 3 }],
-          gates: [gateAt(25, 'changes_requested')],
-        },
-        createdOf,
-      );
+      const nodes = passNodes({
+        station: 'build',
+        status: 'in_progress',
+        runs: [
+          ...built,
+          { id: 'r3', station: 'build', status: 'running', attempt: 3, created: minute(30) },
+        ],
+        gates: [gateAt(25, 'changes_requested')],
+      });
       expect(tail(nodes, 6)).toEqual([
         '1 Build #1: succeeded []',
         '2 Build #2: succeeded []',
@@ -215,10 +214,7 @@ describe('passNodes', () => {
     ] as const)(
       'puts the %s gate on the review, ticket at %s %s',
       (gate, station, status, state) => {
-        const nodes = passNodes(
-          { station, status, runs: built, gates: [gateAt(25, gate)] },
-          createdOf,
-        );
+        const nodes = passNodes({ station, status, runs: built, gates: [gateAt(25, gate)] });
         const review = nodes.findIndex((n) => n.station === 'review');
         expect(tail(nodes.slice(0, review + 1), 2)).toEqual([
           '2 Build #2: succeeded []',
@@ -229,7 +225,10 @@ describe('passNodes', () => {
   });
 
   it('keeps a plan sent back by a person as changes requested', () => {
-    const nodes = walk('plan', 'in_progress', runs(['plan', 'succeeded'], ['plan', 'running']));
+    const ran = runs(['plan', 'succeeded'], ['plan', 'running']);
+    const nodes = walk('plan', 'in_progress', ran, [
+      { id: 'g', kind: 'plan_approval', status: 'changes_requested', created: minute(5) },
+    ]);
     expect(loopReason(nodes[1]!, nodes[2]!)).toBe('Changes requested, back to Plan');
   });
 
@@ -285,6 +284,7 @@ describe('who paid for a run', () => {
     station: 'build',
     status: 'succeeded',
     attempt: 1,
+    created: minute(0),
     ...over,
   });
   const usage: RunUsage = {

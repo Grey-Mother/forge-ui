@@ -192,10 +192,8 @@ it('opens a ticket beside the board, by click or Enter, and Escape goes back to 
   await user.click(card);
   const panel = await openTicket();
   expect(panel.getByRole('heading', { name: 'Rate limit the API' })).toBeInTheDocument();
-  expect(panel.getByRole('link', { name: 'Open full ticket' })).toHaveAttribute(
-    'href',
-    '/tickets/GM-004',
-  );
+  for (const name of ['Rate limit the API', 'Open full ticket'])
+    expect(panel.getByRole('link', { name })).toHaveAttribute('href', '/tickets/GM-004');
   expect(address()).toBe('?ticket=GM-004');
   await user.keyboard('{Escape}');
   expect(address()).toBe('');
@@ -1544,7 +1542,7 @@ describe('while forge has yet to answer', () => {
 
 it('keeps cards lean: a cue only for what needs attention, and no station track', async () => {
   renderBoard();
-  expect((await column('Plan')).getByText('Needs a person')).toBeInTheDocument();
+  expect((await column('Plan')).getByText('Stopped')).toBeInTheDocument();
   expect((await column('Review')).getByText('Review code')).toBeInTheDocument();
   expect((await column('Build')).getByText('Building…')).toBeInTheDocument();
   expect(screen.queryByRole('img', { name: /Intake:/ })).not.toBeInTheDocument();
@@ -1558,7 +1556,8 @@ it('lets a viewer read the board and nothing else', async () => {
     screen.queryByRole('button', { name: /New ticket|Create ticket|Add a ticket/ }),
   ).toBeNull();
   expect((await column('Review')).queryByText('Review code')).toBeNull();
-  expect((await column('Plan')).getByText('Needs a person')).toBeInTheDocument();
+  expect((await column('Review')).getByText('Needs approval')).toBeInTheDocument();
+  expect((await column('Plan')).getByText('Stopped')).toBeInTheDocument();
   expect(screen.queryByRole('complementary')).toBeNull();
 });
 

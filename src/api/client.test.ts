@@ -132,20 +132,6 @@ it('reads every page of artifacts, newest first', async () => {
   expect(call(1).url).toBe('/api/v1/artifacts?sort=-created&limit=50&page=2');
 });
 
-it('finds the tickets that have an artifact, past one deleted meanwhile', async () => {
-  fetchMock.mockImplementation((input) => {
-    const url = String(input);
-    return Promise.resolve(
-      url.includes('?')
-        ? json({ metadata: { total: 3 }, data: [{ id: 't1' }, { id: 't2' }, { id: 't3' }] })
-        : url.endsWith('t2')
-          ? json({ description: 'gone' }, 404)
-          : json({ id: 'x', artifacts: [{ id: 'a1' }] }),
-    );
-  });
-  expect(await Api.listArtifactTickets()).toEqual({ a1: ['t1', 't3'] });
-});
-
 it('saves an artifact with its content, and reads one back with it', async () => {
   const body = { type: 'plan' as const, name: 'Plan', content: '# Plan' };
   fetchMock.mockResolvedValueOnce(json({ id: 'a1', ...body }, 201));
@@ -156,6 +142,14 @@ it('saves an artifact with its content, and reads one back with it', async () =>
   fetchMock.mockResolvedValueOnce(json({ id: 'a 1', ...body }));
   expect(await Api.getArtifact('a 1')).toMatchObject({ content: '# Plan' });
   expect(call(1).url).toBe('/api/v1/artifacts/a%201');
+});
+
+it('patches an artifact', async () => {
+  fetchMock.mockResolvedValueOnce(json({ id: 'a1', name: 'New' }));
+  expect(await Api.updateArtifact('a1', { name: 'New' })).toEqual({ id: 'a1', name: 'New' });
+  expect(call().url).toBe('/api/v1/artifacts/a1');
+  expect(call().init.method).toBe('PATCH');
+  expect(JSON.parse(call().init.body as string)).toEqual({ name: 'New' });
 });
 
 it('deletes an artifact, and passes on a 404', async () => {

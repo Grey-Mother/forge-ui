@@ -94,6 +94,10 @@ export interface RunSummary {
   /** Left out by a forge without AI plans, and on its older runs. */
   paid_by?: Payer;
   fallback_reason?: FallbackReason;
+  created: string;
+  /** When its agent reported it was running. */
+  started?: string;
+  finished?: string;
 }
 
 /** What a run used. Forge keeps only the fields that fit, so any may be missing. */
@@ -131,10 +135,6 @@ export interface Run extends RunSummary {
   summary?: string;
   job_name?: string;
   usage?: RunUsage;
-  created: string;
-  /** When its agent reported it was running. */
-  started?: string;
-  finished?: string;
   modified: string;
 }
 
@@ -213,7 +213,7 @@ export interface UpdateTicket {
   priority?: Priority;
   dod?: string[];
   rank?: number;
-  /** `in_progress` starts a backlog ticket; `cancelled` cancels a ticket. */
+  /** `in_progress` starts a backlog ticket, or a stopped one again; `cancelled` cancels a ticket. */
   status?: 'in_progress' | 'cancelled';
 }
 
@@ -227,9 +227,13 @@ export interface Organization {
   default: boolean;
 }
 
-export interface Health {
-  status: 'ok' | 'degraded';
-  dependencies: { name: string; status: 'healthy' | 'unhealthy' }[];
+/** GET /v1/stats: the last 14 UTC days in numbers. */
+export interface Stats {
+  /** Every day, the oldest first; `day` is `YYYY-MM-DD`. */
+  spend: { day: string; cost_usd: number }[];
+  /** How many shipped tickets the times are averages of. */
+  shipped: number;
+  stations: { station: Station; agent_ms: number; person_ms: number }[];
 }
 
 export const ARTIFACT_TYPES = ['plan', 'design', 'data', 'link'] as const;
@@ -246,6 +250,14 @@ export interface ArtifactSummary {
   modified: string;
 }
 
+/** A ticket that has an artifact, as the artifact shows it. */
+export type ArtifactTicket = Pick<TicketSummary, 'id' | 'key' | 'title' | 'station' | 'status'>;
+
+/** GET /v1/artifacts: an artifact with the tickets that have it, in the order it was attached. */
+export interface ListedArtifact extends ArtifactSummary {
+  tickets: ArtifactTicket[];
+}
+
 /** GET /v1/artifacts/{id}: what a run made or uses, such as a plan's Markdown. */
 export interface Artifact extends ArtifactSummary {
   /** The whole artifact; a link's content is its link. */
@@ -254,6 +266,9 @@ export interface Artifact extends ArtifactSummary {
 
 /** The body of POST /v1/artifacts. */
 export type CreateArtifact = Pick<Artifact, 'type' | 'name' | 'content'>;
+
+/** The body of PATCH /v1/artifacts/{id}. Its type cannot change. */
+export type UpdateArtifact = Partial<Pick<Artifact, 'name' | 'content'>>;
 
 // ---- people ----
 

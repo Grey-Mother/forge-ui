@@ -24,10 +24,10 @@ type IconName =
   | 'filter'
   | 'pr'
   | 'merged'
-  | 'corner'
   | 'alert'
   | 'people'
   | 'person'
+  | 'home'
   | 'crown'
   | 'shield'
   | 'down'
@@ -41,6 +41,12 @@ type IconName =
   | 'no';
 
 const PATHS: Record<IconName, ReactNode> = {
+  home: (
+    <path
+      d="M2.6 7 8 2.5 13.4 7v5.4a1.2 1.2 0 0 1-1.2 1.2H3.8a1.2 1.2 0 0 1-1.2-1.2ZM6.4 13.6v-3.4a1.6 1.6 0 0 1 3.2 0v3.4"
+      strokeLinejoin="round"
+    />
+  ),
   plus: <path d="M8 3v10M3 8h10" />,
   alert: <path d="M8 14.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM8 4.8v3.6M8 11h.01" />,
   close: <path d="m4 4 8 8M12 4l-8 8" />,
@@ -158,7 +164,6 @@ const PATHS: Record<IconName, ReactNode> = {
   rows: <path d="M5.5 4H14M5.5 8H14M5.5 12H14M2.5 4h.01M2.5 8h.01M2.5 12h.01" />,
   lanes: <path d="M2.5 3h11v10h-11ZM6.2 3v10M9.8 3v10" strokeLinejoin="round" />,
   no: <path d="M8 2.2a5.8 5.8 0 1 1 0 11.6A5.8 5.8 0 1 1 8 2.2M4 4l8 8" />,
-  corner: <path d="M5 3v6.5a1.5 1.5 0 0 0 1.5 1.5H12M9.5 8.5 12 11l-2.5 2.5" />,
 };
 
 export function Icon({
@@ -188,9 +193,9 @@ export function Icon({
 export const RAIL_ITEM =
   'rail-item text-muted hover:bg-panel2 hover:text-ink aria-[current=page]:bg-panel2 aria-[current=page]:text-ink relative grid size-8 shrink-0 place-items-center rounded-md transition-colors max-sm:size-10 max-sm:shrink [&_svg]:stroke-[1.4]';
 
-/** The name of a rail item, for a screen reader only. */
+/** The name of a rail item: a tooltip beside it, and for a screen reader only on a phone. */
 export function RailLabel({ children }: { children: ReactNode }) {
-  return <span className="sr-only">{children}</span>;
+  return <span className="rail-label max-sm:sr-only">{children}</span>;
 }
 
 export function Avatar({
@@ -456,94 +461,5 @@ export function PageHeader({
       </div>
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
     </header>
-  );
-}
-
-/**
- * Where a ticket stands, as one glyph: a dashed ring in the backlog, a turning arc while an agent
- * works, a clock while it waits for a person, a check when it shipped, a cross when it stopped.
- */
-export function StatusIcon({ status, size = 14 }: { status: TicketStatus; size?: number }) {
-  const label: string = STATUS_LABEL[status];
-  const common = {
-    width: rem(size),
-    height: rem(size),
-    viewBox: '0 0 16 16',
-    role: 'img',
-    'aria-label': label,
-  };
-  if (status === 'in_progress')
-    return (
-      <svg {...common} className="text-claude shrink-0 animate-spin [animation-duration:1.6s]">
-        <circle
-          cx="8"
-          cy="8"
-          r="5.5"
-          fill="none"
-          stroke="currentColor"
-          strokeOpacity=".2"
-          strokeWidth="1.6"
-        />
-        <path
-          d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
-  if (status === 'waiting')
-    return (
-      <svg {...common} className="text-human shrink-0">
-        <circle cx="8" cy="8" r="6.5" fill="currentColor" />
-        <path
-          d="M8 4.8V8l2 1.4"
-          fill="none"
-          stroke="var(--color-bg)"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
-  if (status === 'done')
-    return (
-      <svg {...common} className="text-ok shrink-0">
-        <circle cx="8" cy="8" r="6.5" fill="currentColor" />
-        <path
-          d="m5.2 8.2 1.9 1.9 3.7-3.9"
-          fill="none"
-          stroke="var(--color-bg)"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
-  if (status === 'ready')
-    return (
-      <svg {...common} className="text-soft shrink-0">
-        <circle
-          cx="8"
-          cy="8"
-          r="5.5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          strokeDasharray="2.2 2.2"
-        />
-      </svg>
-    );
-  return (
-    <svg {...common} className="text-bad shrink-0">
-      <circle cx="8" cy="8" r="6.5" fill="currentColor" />
-      <path
-        d="m5.8 5.8 4.4 4.4m0-4.4-4.4 4.4"
-        fill="none"
-        stroke="var(--color-bg)"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-      />
-    </svg>
   );
 }
