@@ -1,6 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Role } from '../api/types';
 import { dropDrafts } from '../lib/drafts';
@@ -59,6 +59,10 @@ const writes = (): string[] =>
 function Toast() {
   return <p data-testid="toast">{useToast().text}</p>;
 }
+function Address() {
+  return <p data-testid="address">{useLocation().search}</p>;
+}
+const address = () => screen.getByTestId('address').textContent;
 const toasted = (text: string) =>
   waitFor(() => expect(screen.getByTestId('toast').textContent).toBe(text));
 const row = (name: RegExp) => screen.queryByRole('button', { name });
@@ -72,6 +76,7 @@ const renderAs = (role: Role, at: string = '/artifacts') => {
       <MemoryRouter initialEntries={[at]}>
         <ArtifactsPage />
         <Toast />
+        <Address />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -106,10 +111,19 @@ it('keeps an artifact its ticket has, and detaches it', async () => {
 
 it('opens the artifact a link names, and closes it for good', async () => {
   cleanup();
-  renderAs('admin', '/artifacts?id=a2');
+  renderAs('admin', '/artifacts?type=data&id=a2');
   await screen.findByRole('region', { name: 'Runs and cost' });
   press('Escape');
   await waitFor(() => expect(screen.queryByRole('region', { name: 'Runs and cost' })).toBeNull());
+  expect(address()).toBe('?type=data');
+});
+
+it('says so when the artifact a link names is gone', async () => {
+  cleanup();
+  renderAs('admin', '/artifacts?type=data&id=gone');
+  await toasted('That artifact was not found. It may have been deleted.');
+  expect(address()).toBe('?type=data');
+  expect(row(/Runs and cost/)).toBeInTheDocument();
 });
 
 it('opens an artifact in a drawer, and closes it back to its card', async () => {

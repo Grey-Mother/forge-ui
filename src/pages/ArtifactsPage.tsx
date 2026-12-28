@@ -987,7 +987,7 @@ export function Component() {
   // Here, not in the composer: a save goes on when that is closed.
   const create = useCreateArtifact();
 
-  const { data, error, isPending } = useArtifacts();
+  const { data, error, isPending, isFetching } = useArtifacts();
   const all: ListedArtifact[] = (data ?? []).filter((a) => !removal.isGone(a.id));
   const needle: string = q.trim().toLowerCase();
   const keysOf = ({ tickets }: ListedArtifact): string => tickets.map(({ key }) => key).join(' ');
@@ -1010,7 +1010,17 @@ export function Component() {
   const picked: string | undefined = open ? read?.id : undefined;
 
   /** The URL names the artifact a link came for, only until another one or none is open. */
-  const forgetLink = () => linkedId && setParams({}, { replace: true });
+  const forgetLink = () => {
+    if (!linkedId) return;
+    setParams(
+      (now) => {
+        const next: URLSearchParams = new URLSearchParams(now);
+        next.delete('id');
+        return next;
+      },
+      { replace: true },
+    );
+  };
   const show = (next: Side) => {
     forgetLink();
     clearTimeout(leave.current);
@@ -1066,6 +1076,17 @@ export function Component() {
   // A held key must not go on through the list.
   useShortcut('backspace', (e) => !e.repeat && remove());
   useShortcut('delete', (e) => !e.repeat && remove());
+
+  // NOTE: not while forge is asked again: an artifact made since is not in the list from before.
+  const isLost: boolean =
+    !!linkedId && !!data && !isFetching && !error && !data.some((a) => a.id === linkedId);
+  const onLost = useEffectEvent(() => {
+    toast('That artifact was not found. It may have been deleted.');
+    forgetLink();
+  });
+  useEffect(() => {
+    if (isLost) onLost();
+  }, [isLost]);
 
   useEffect(() => {
     if (picked)
@@ -1210,7 +1231,7 @@ export function Component() {
                     on={a.id === picked}
                     dim={!!hotTicket && !a.tickets.some(({ id }) => id === hotTicket)}
                     fresh={a.id === fresh}
-                    showAuthor={!side}
+                    showAuthor={side?.show !== 'new' && !read}
                     delay={Math.min(400, shown.indexOf(a) * 35)}
                     onPick={() => show({ show: 'artifact', id: a.id })}
                   />

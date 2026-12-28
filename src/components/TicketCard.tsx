@@ -62,7 +62,6 @@ function CardTop({ ticket: { id, key, risk, priority } }: { ticket: TicketSummar
         title="Open full ticket"
         draggable={false}
         onClick={hold}
-        onKeyDown={hold}
         className="text-muted hover:text-ink mr-auto inline-flex items-center gap-1 font-mono text-[11.5px] font-medium underline-offset-2 hover:underline"
       >
         {key}
