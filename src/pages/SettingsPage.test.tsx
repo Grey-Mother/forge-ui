@@ -40,9 +40,7 @@ function renderSettings({
         return Promise.resolve(
           organizations ? json(organizations) : json({ description: 'Not Found' }, 404),
         );
-      return Promise.resolve(
-        json(String(input).endsWith('/health') ? { status: 'ok', dependencies: [] } : me),
-      );
+      return Promise.resolve(json(me));
     }),
   );
   const client = signedIn(role);
@@ -55,7 +53,7 @@ function renderSettings({
     </QueryClientProvider>,
   );
 
-  return screen.getByRole('textbox', { name: 'Nickname' });
+  return screen.getByRole('textbox', { name: 'Your name' });
 }
 
 it.each<Role>(['viewer', 'member', 'approver', 'admin'])(
@@ -63,23 +61,24 @@ it.each<Role>(['viewer', 'member', 'approver', 'admin'])(
   async (role) => {
     const field = renderSettings({ role });
     expect(field).toHaveAttribute('placeholder', 'Maya Cohen');
+    await userEvent.clear(field);
     await userEvent.type(field, '  May {Enter}');
     await screen.findByRole('button', { name: 'Account: May' });
     expect(field).toHaveValue('May');
-    expect(toastText()).toBe('You are now May.');
+    expect(await screen.findByText('Saved')).toBeVisible();
     expect(writes()).toEqual([
-      { url: '/api/v1/users/me', method: 'PATCH', body: { nickname: '  May ' } },
+      { url: '/api/v1/users/me', method: 'PATCH', body: { nickname: 'May' } },
     ]);
   },
 );
 
-it('goes back to the Google name when emptied', async () => {
+it('goes back to the Google name when emptied, and saves when the field is left', async () => {
   const field = renderSettings({ nickname: 'May' });
   expect(field).toHaveValue('May');
   await userEvent.clear(field);
-  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await userEvent.tab();
   await screen.findByRole('button', { name: 'Account: Maya Cohen' });
-  expect(toastText()).toContain('gone');
+  await waitFor(() => expect(field).toHaveValue('Maya Cohen'));
 });
 
 it.each([
@@ -87,27 +86,22 @@ it.each([
   { status: 409, says: /Sign-in is off/ },
 ])('keeps what was typed when forge answers $status, and says why', async ({ status, says }) => {
   const field = renderSettings({ refusal: () => json({ description: 'Sign-in is off' }, status) });
-  await userEvent.type(field, 'a@b');
-  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await userEvent.clear(field);
+  await userEvent.type(field, 'a@b{Enter}');
   expect(await screen.findByText(says)).toBeVisible();
-  expect(field).toHaveFocus();
   expect(field).toHaveValue('a@b');
   expect(field).toHaveAccessibleDescription(says);
   await userEvent.type(field, 'c');
   await waitFor(() => expect(screen.queryByText(says)).toBeNull());
 });
 
-it('shows the name as others see it while it is typed, and saves only a change', async () => {
+it('saves only a change, and Escape takes back what was typed', async () => {
   const field = renderSettings({ nickname: 'May' });
-  const save = screen.getByRole('button', { name: 'Save' });
-  expect(save).toHaveAttribute('aria-disabled', 'true');
   await userEvent.type(field, ' {Enter}');
+  expect(field).toHaveValue('May');
+  await userEvent.type(field, 'B{Escape}');
+  expect(field).toHaveValue('May');
   expect(writes()).toEqual([]);
-  await userEvent.type(field, 'B');
-  expect(screen.getByText('May B')).toBeVisible();
-  expect(save).toHaveAttribute('aria-disabled', 'false');
-  await userEvent.clear(field);
-  expect(screen.getByText('Maya Cohen')).toBeVisible();
 });
 
 it('switches the theme from the keyboard, and keeps it', async () => {
@@ -118,14 +112,6 @@ it('switches the theme from the keyboard, and keeps it', async () => {
   expect(document.documentElement).toHaveClass('dark');
   await userEvent.click(screen.getByRole('radio', { name: 'Light' }));
   expect(document.documentElement).not.toHaveClass('dark');
-});
-
-it('keeps what is typed while a save is on its way', async () => {
-  const field = renderSettings();
-  await userEvent.type(field, 'May{Enter} B');
-  await screen.findByRole('button', { name: 'Account: May' });
-  await waitFor(() => expect(toastText()).toBe('You are now May.'));
-  expect(field).toHaveValue('May B');
 });
 
 it('switches the theme back and forth when the browser blocks storage', async () => {
@@ -319,6 +305,9 @@ it('lists the GitHub organizations forge works in, with the default one marked',
 
 it('shows no GitHub section for a forge from before it had organizations', async () => {
   renderSettings();
-  await screen.findByText('forge');
+  await screen.findByRole('heading', { name: 'Theme' });
+  await waitFor(() =>
+    expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/organizations$/), expect.anything()),
+  );
   expect(screen.queryByRole('region', { name: 'GitHub' })).not.toBeInTheDocument();
 });

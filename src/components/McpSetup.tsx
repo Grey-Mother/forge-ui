@@ -2,25 +2,18 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { isConflict } from '../api';
 import { useRevokeToken, useTokens } from '../api/queries';
 import type { CreatedToken, Me, Token, TokenAccess } from '../api/types';
-import { ago, dateTime, day } from '../lib/format';
+import { ago, cx, dateTime, day } from '../lib/format';
 import { toast } from '../lib/toast';
 import { ACCESS_NAME, accessFor } from '../lib/tokens';
 import { CopyButton } from './CopyButton';
 import { NewTokenDialog } from './NewTokenDialog';
 import { TwoClickButton } from './TwoClickButton';
+import { Icon } from './ui';
 
 const TOKEN_PLACEHOLDER: string = '<your token>';
 
 const CLIENTS = ['Claude Code', 'Cursor', 'VS Code', 'Other'] as const;
 type Client = (typeof CLIENTS)[number];
-
-/** What to ask first, each with the access it needs. */
-const PROMPTS: { ask: string; needs: TokenAccess }[] = [
-  { ask: 'Show me the forge board', needs: 'read' },
-  { ask: 'Where is GM-123, and what does its plan say?', needs: 'read' },
-  { ask: 'Create a forge ticket to remove the legacy checkout flag', needs: 'write' },
-  { ask: 'Approve the plan of GM-123', needs: 'approve' },
-];
 
 const isExpired = ({ expires }: Token): boolean => Date.parse(expires) <= Date.now();
 
@@ -38,6 +31,8 @@ const cursorLink = (forge: Server): string =>
 
 interface Setup {
   how: ReactNode;
+  /** Where the code goes. */
+  tab: string;
   code: string;
   /** Adds it in one click, where the client has a link for that. */
   link?: string;
@@ -59,6 +54,7 @@ function setupFor(client: Client, url: string, token?: string): Setup {
           terminal’s history.
         </>
       ),
+      tab: 'Terminal',
       code: authorization ? `${add} --header "Authorization: ${authorization}"` : add,
     };
   }
@@ -72,6 +68,7 @@ function setupFor(client: Client, url: string, token?: string): Setup {
           <code>forge</code> part.
         </>
       ),
+      tab: 'mcp.json',
       code: JSON.stringify({ mcpServers: { forge } }, null, 2),
       link: cursorLink(forge),
     };
@@ -86,36 +83,78 @@ function setupFor(client: Client, url: string, token?: string): Setup {
           every workspace. If the file has other servers, add only the <code>forge</code> part.
         </>
       ),
+      tab: 'mcp-config.json',
       code: JSON.stringify({ mcpServers: { forge } }, null, 2),
     };
   }
 
   return {
     how: 'Any client that supports remote MCP servers over Streamable HTTP needs these.',
+    tab: 'HTTP',
     code: [`URL: ${url}`, ...(authorization ? [`Authorization: ${authorization}`] : [])].join('\n'),
   };
 }
 
-function Code({ text, label, secret }: { text: string; label: string; secret?: boolean }) {
+function Code({
+  text,
+  label,
+  tab,
+  secret,
+}: {
+  text: string;
+  label: string;
+  tab?: string;
+  secret?: boolean;
+}) {
   return (
     <div
       data-secret={secret || undefined}
-      className="bg-panel2 flex flex-wrap items-start gap-2 rounded-lg p-2 pl-3"
+      className="flex flex-wrap items-start gap-x-2 rounded-[9px] bg-(--tk-card) shadow-[var(--tk-ring),var(--tk-shadow)]"
     >
-      <pre className="min-w-0 flex-1 py-1 font-mono text-caption [overflow-wrap:anywhere] whitespace-pre-wrap">
+      {tab && (
+        <span className="text-muted border-line w-full border-b px-3.5 py-2 font-mono text-caption">
+          {tab}
+        </span>
+      )}
+      <pre className="min-w-0 flex-1 py-3 pl-3.5 font-mono text-caption leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">
         {text}
       </pre>
-      <CopyButton text={text} className="btn-sm" aria-label={`Copy ${label}`} />
+      <CopyButton text={text} className="btn-sm m-2" aria-label={`Copy ${label}`} />
     </div>
   );
 }
 
-function Step({ title, children }: { title: string; children: ReactNode }) {
+/** A step on the line that joins them; a check takes its number's place once it is done. */
+function Step({
+  n,
+  title,
+  done = false,
+  children,
+}: {
+  n: number;
+  title: string;
+  done?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <div className="border-line grid gap-3 border-t p-5">
-      <h3 className="text-body font-semibold">{title}</h3>
-      {children}
-    </div>
+    <li className="group relative flex gap-3.5">
+      <i
+        aria-hidden="true"
+        className="bg-line absolute top-5.5 -bottom-8 left-2.75 w-px group-last:hidden"
+      />
+      <span
+        className={cx(
+          'relative grid size-5.5 shrink-0 place-items-center rounded-full text-caption font-medium',
+          done ? 'bg-ok text-white' : 'bg-panel2 text-muted',
+        )}
+      >
+        {done ? <Icon name="check" size={12} aria-label="Done" /> : n}
+      </span>
+      <div className="grid min-w-0 flex-1 gap-3">
+        <h3 className="text-subtitle font-semibold">{title}</h3>
+        {children}
+      </div>
+    </li>
   );
 }
 
@@ -185,31 +224,20 @@ export function McpSetup({ me }: { me: Me }) {
   const url: string = `${window.location.origin}/mcp`;
   // NOTE: a forge that runs without sign-in answers 409: it has no people, so no tokens either.
   const needsToken: boolean = !isConflict(error);
-  const { how, code, link } = setupFor(
+  const { how, tab, code, link } = setupFor(
     client,
     url,
     needsToken ? (created?.token ?? TOKEN_PLACEHOLDER) : undefined,
   );
 
   return (
-    <div className="panel min-w-0 overflow-hidden">
-      <div className="grid gap-3 p-5">
-        <p className="text-body text-pretty">
-          Your AI client can show the board and where a ticket is, read plans and artifacts, create
-          and start tickets, and decide gates if you let it.
-        </p>
-        <Code text={url} label="the server address" />
-        <p className="text-muted text-caption">
-          The client must be able to reach this address: if you need a VPN for this page, so does
-          it.
-        </p>
-      </div>
-      <Step title="1. Create a token">
+    <ol className="grid gap-8">
+      <Step n={1} title="Create a token" done={!needsToken || !!tokens?.some((t) => !isExpired(t))}>
         {needsToken ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-muted min-w-0 flex-1 text-body">
-                Your client signs in with it as you. Use one for each client, so you can revoke them
+                It lets your client act as you. Use one for each client, so you can revoke them
                 apart.
               </p>
               <button
@@ -273,7 +301,7 @@ export function McpSetup({ me }: { me: Me }) {
           <p className="text-muted text-body">Sign-in is off here, so no token is needed.</p>
         )}
       </Step>
-      <Step title="2. Add forge to your client">
+      <Step n={2} title="Add Forge to your client">
         <div
           role="radiogroup"
           aria-label="Client"
@@ -305,15 +333,11 @@ export function McpSetup({ me }: { me: Me }) {
           </p>
         )}
         <p className="text-muted text-caption">{how}</p>
-        <Code text={code} label={`the ${client} setup`} secret={!!created} />
+        <Code text={code} tab={tab} label={`the ${client} setup`} secret={!!created} />
+        <p className="text-muted text-caption">
+          If you need a VPN to open Forge, your client needs it too.
+        </p>
       </Step>
-      <Step title="3. Try it">
-        <ul className="text-muted grid gap-1.5 text-body">
-          {PROMPTS.filter(({ needs }) => accessFor(me).includes(needs)).map(({ ask }) => (
-            <li key={ask}>“{ask}”</li>
-          ))}
-        </ul>
-      </Step>
-    </div>
+    </ol>
   );
 }

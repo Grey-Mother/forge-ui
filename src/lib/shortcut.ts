@@ -1,5 +1,8 @@
 import { useEffect, useEffectEvent } from 'react';
 
+/** The key that goes with K for search, as this computer calls it. */
+export const MOD_KEY: string = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl';
+
 /** Whether a modal is open: what is under it must not change, or text typed into it can be lost. */
 export const hasOpenDialog = (): boolean => !!document.querySelector('dialog[open]');
 

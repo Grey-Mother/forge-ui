@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChecksStatus, PullRequest, Role, Run, RunSummary, Ticket } from '../api/types';
 import { toUpdateTicket } from '../components/EditTicketDialog';
-import { ToastProbe, signedIn, toastText, writes } from '../test/helpers';
+import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
 import { Component as TicketPage } from './TicketPage';
 
 const TICKET: Ticket = {
@@ -31,9 +31,27 @@ const TICKET: Ticket = {
   created: '2026-12-08T10:15:00.000Z',
   modified: '2026-12-08T10:15:00.000Z',
   runs: [
-    { id: 'run-plan-1', station: 'plan', status: 'succeeded', attempt: 1 },
-    { id: 'run-build-1', station: 'build', status: 'failed', attempt: 1 },
-    { id: 'run-build-2', station: 'build', status: 'failed', attempt: 2 },
+    {
+      id: 'run-plan-1',
+      station: 'plan',
+      status: 'succeeded',
+      attempt: 1,
+      created: '2026-12-08T09:00:00.000Z',
+    },
+    {
+      id: 'run-build-1',
+      station: 'build',
+      status: 'failed',
+      attempt: 1,
+      created: '2026-12-08T09:00:00.000Z',
+    },
+    {
+      id: 'run-build-2',
+      station: 'build',
+      status: 'failed',
+      attempt: 2,
+      created: '2026-12-08T09:00:00.000Z',
+    },
   ],
 };
 
@@ -72,11 +90,24 @@ function renderTicket(
     role?: Role;
   } = {},
 ) {
-  const ticket: Ticket = { ...TICKET, ...over };
+  const asked: Ticket = { ...TICKET, ...over };
+  // NOTE: forge tells a run's times on its ticket too.
+  const timesOf = (id: string) => {
+    const has = runs[id];
+    if (typeof has !== 'object') return {};
+    const { started, finished } = has;
+    return { ...(started && { started }), ...(finished && { finished }) };
+  };
+  const ticket: Ticket = {
+    ...asked,
+    runs: asked.runs.map((r) => ({ ...r, ...timesOf(r.id) })),
+  };
   let written = false;
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
+      if (url.endsWith('/users/me'))
+        return Promise.resolve(new Response(JSON.stringify(meAs(role ?? 'admin'))));
       const artifactId = /\/v1\/artifacts\/([^/]+)$/.exec(url)?.[1];
       if (artifactId)
         return Promise.resolve(
@@ -190,6 +221,12 @@ describe('the pipeline', () => {
 
     await user.click(pipeline.getByRole('button', { name: /Intake/ }));
     expect(pipeline.getByText(/no agent runs here/)).toBeInTheDocument();
+
+    // The arrows go from run to run, and Esc back to the latest.
+    await user.keyboard('{ArrowRight}');
+    expect(pipeline.getByRole('region', { name: 'Plan' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(pipeline.getByRole('region', { name: 'Build #2' })).toBeInTheDocument();
   });
 
   it('adds up the cost of each station and of the ticket', async () => {
@@ -200,7 +237,7 @@ describe('the pipeline', () => {
     expect(costs.getByRole('row', { name: 'Build 2 $4.64' })).toBeInTheDocument();
     expect(costs.getByRole('row', { name: 'Review – –' })).toBeInTheDocument();
     expect(costs.getByRole('row', { name: 'Total 3 $5.50' })).toBeInTheDocument();
-    expect(screen.getByText('cost so far').nextSibling).toHaveTextContent('$5.50');
+    expect(screen.getByText('Cost so far').nextSibling).toHaveTextContent('$5.50');
     expect(screen.queryByText(/without sending a cost/)).not.toBeInTheDocument();
   });
 
@@ -236,6 +273,7 @@ describe('the pipeline', () => {
       station: 'plan',
       status: 'succeeded',
       attempt: 1,
+      created: '2026-12-08T10:00:00.000Z',
       ...over,
     };
     const usage = { input_tokens: 412_000 };
@@ -260,6 +298,7 @@ describe('the pipeline', () => {
       station: 'plan',
       status: 'failed',
       attempt: 1,
+      created: '2026-12-08T10:00:00.000Z',
       paid_by: 'plan',
       fallback_reason: 'limit',
     };
@@ -277,14 +316,20 @@ describe('the pipeline', () => {
     const pipeline = await pipelineOf();
     expect(pipeline.getByRole('row', { name: 'Total 3 –' })).toBeInTheDocument();
     expect(pipeline.getByText(/^3 runs ended without sending a cost/)).toBeInTheDocument();
-    expect(screen.getByText('cost so far').nextSibling).toHaveTextContent('–');
+    expect(screen.getByText('Cost so far').nextSibling).toHaveTextContent('–');
   });
 
   it('follows a run at work, and shows how it ended once the ticket says so', async () => {
     vi.useFakeTimers({ now: Date.parse('2026-12-08T10:07:00.000Z'), shouldAdvanceTime: true });
     const started = '2026-12-08T10:00:00.000Z';
     const [plan] = TICKET.runs;
-    const running = { id: 'b', station: 'build', status: 'running', attempt: 1 } as const;
+    const running = {
+      id: 'b',
+      station: 'build',
+      status: 'running',
+      attempt: 1,
+      created: '2026-12-08T09:00:00.000Z',
+    } as const;
     const runs: Record<string, Partial<Run>> = { b: { started } };
     const qc = renderTicket({ status: 'in_progress', runs: [plan!, running] }, { runs });
     const pipeline = await pipelineOf();
@@ -299,7 +344,12 @@ describe('the pipeline', () => {
     act(() => {
       qc.setQueryData<Ticket>(
         ['tickets', 't1'],
-        (now) => now && { ...now, status: 'failed', runs: [plan!, { ...running, ...ended }] },
+        (now) =>
+          now && {
+            ...now,
+            status: 'failed',
+            runs: [plan!, { ...running, ...ended, started, finished: '2026-12-08T10:09:00.000Z' }],
+          },
       );
     });
     expect(await pipeline.findByText('Out of turns')).toBeInTheDocument();
@@ -342,7 +392,7 @@ describe('the pipeline', () => {
   it('claims no approval for a gate that an older forge does not tell of', async () => {
     renderTicket();
     expect(
-      (await pipelineOf()).getByRole('img', { name: /^Plan approval: passed or not needed/ }),
+      (await pipelineOf()).getByRole('button', { name: /^Plan approval: passed or not needed/ }),
     ).toBeInTheDocument();
   });
 
@@ -438,10 +488,34 @@ it('shows who decided a gate, when, why and what came of it, on a click', async 
     station: 'build',
     status: 'in_progress',
     runs: [
-      { id: 'p', station: 'plan', status: 'succeeded', attempt: 1 },
-      { id: 'b', station: 'build', status: 'succeeded', attempt: 1 },
-      { id: 'r', station: 'review', status: 'succeeded', attempt: 1 },
-      { id: 'b2', station: 'build', status: 'running', attempt: 2 },
+      {
+        id: 'p',
+        station: 'plan',
+        status: 'succeeded',
+        attempt: 1,
+        created: '2026-12-08T09:00:00.000Z',
+      },
+      {
+        id: 'b',
+        station: 'build',
+        status: 'succeeded',
+        attempt: 1,
+        created: '2026-12-08T09:00:00.000Z',
+      },
+      {
+        id: 'r',
+        station: 'review',
+        status: 'succeeded',
+        attempt: 1,
+        created: '2026-12-08T09:00:00.000Z',
+      },
+      {
+        id: 'b2',
+        station: 'build',
+        status: 'running',
+        attempt: 2,
+        created: '2026-12-08T09:00:00.000Z',
+      },
     ],
     gates: [
       {
@@ -618,10 +692,46 @@ it.each([
   },
 );
 
-it('shows no plan approval as passed on an R0 ticket that was planned', async () => {
-  renderTicket({ risk: { level: 'R0' } });
+it.each([
+  {
+    level: 'R0',
+    name: 'Plan approval: not needed',
+    says: /risk is R0, so it needs no plan approval\. Forge starts the build by itself/,
+  },
+  {
+    level: 'R1',
+    name: 'Plan approval: not needed',
+    says: /risk is R1, so it needs no plan approval/,
+  },
+  {
+    level: 'R0',
+    name: 'Code review: still ahead',
+    says: /needs no code review\. Forge merges by itself once Review approves/,
+  },
+  {
+    level: 'R2',
+    name: 'Code review: still ahead',
+    says: /risk is R2, so a person approves here before forge merges/,
+  },
+] as const)('opens a gate nobody decided and says why: $name, $level', async (scenario) => {
+  const { level, name, says } = scenario;
+  const user = userEvent.setup();
+  renderTicket({ risk: { level }, status: 'in_progress', gates: [] });
+  const gate = await screen.findByRole('button', { name });
+  await user.click(gate);
+  expect(gate).toHaveAttribute('aria-pressed', 'true');
+  const detail = screen.getByRole('region', { name: name.split(':')[0] });
+  expect(detail).toHaveTextContent(says);
+});
 
-  expect(await screen.findByRole('img', { name: 'Plan approval: not needed' })).toBeInTheDocument();
+it('goes from a gate that is still ahead back to the run before it, not to the start', async () => {
+  const user = userEvent.setup();
+  renderTicket({ risk: { level: 'R2' }, status: 'in_progress', gates: [] });
+  await user.click(await screen.findByRole('button', { name: 'Code review: still ahead' }));
+  await user.keyboard('{ArrowRight}');
+  expect(screen.getByRole('region', { name: 'Code review' })).toBeInTheDocument();
+  await user.keyboard('{ArrowLeft}');
+  expect(screen.getByRole('region', { name: /^Build/ })).toBeInTheDocument();
 });
 
 it('asks twice before deleting', async () => {
@@ -896,7 +1006,15 @@ describe('the ••• menu', () => {
     renderTicket(
       {
         status: 'in_progress',
-        runs: [{ id: 'run-build-1', station: 'build', status: 'succeeded', attempt: 1 }],
+        runs: [
+          {
+            id: 'run-build-1',
+            station: 'build',
+            status: 'succeeded',
+            attempt: 1,
+            created: '2026-12-08T10:00:00.000Z',
+          },
+        ],
         pull_requests: [{ ...PULL, checks: { status: 'pending', failed: [] } }],
       },
       {
@@ -910,15 +1028,23 @@ describe('the ••• menu', () => {
     );
     const pipeline = within(await screen.findByRole('region', { name: 'Pipeline' }));
     expect(pipeline.getByText('Waiting for checks')).toBeInTheDocument();
-    // The pipeline's headline, the status under the title, and the one in the summary.
-    expect(screen.getAllByText('Waiting for checks')).toHaveLength(3);
+    // The pipeline's headline, and the status under the title.
+    expect(screen.getAllByText('Waiting for checks')).toHaveLength(2);
     expect(await pipeline.findByRole('link', { name: 'example/api#99' })).toBeInTheDocument();
   });
 
   it('waits for checks, not merging, after a build that reported no pull request', async () => {
     renderTicket({
       status: 'in_progress',
-      runs: [{ id: 'run-build-1', station: 'build', status: 'succeeded', attempt: 1 }],
+      runs: [
+        {
+          id: 'run-build-1',
+          station: 'build',
+          status: 'succeeded',
+          attempt: 1,
+          created: '2026-12-08T10:00:00.000Z',
+        },
+      ],
       pull_requests: [],
     });
     const pipeline = within(await screen.findByRole('region', { name: 'Pipeline' }));
@@ -929,7 +1055,15 @@ describe('the ••• menu', () => {
     renderTicket({
       station: 'review',
       status: 'waiting',
-      runs: [{ id: 'run-build-1', station: 'build', status: 'succeeded', attempt: 1 }],
+      runs: [
+        {
+          id: 'run-build-1',
+          station: 'build',
+          status: 'succeeded',
+          attempt: 1,
+          created: '2026-12-08T10:00:00.000Z',
+        },
+      ],
       gate: { id: 'g1', kind: 'code_review', created: '2026-12-08T10:15:00.000Z' },
       gates: [
         { id: 'g1', kind: 'code_review', status: 'open', created: '2026-12-08T10:15:00.000Z' },

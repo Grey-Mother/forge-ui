@@ -72,17 +72,12 @@ function isHeld({ gates = [] }: Walked): boolean {
   return last?.kind === 'budget' && (last.status === 'open' || last.status === 'rejected');
 }
 
-/** When a run was created, once its full read is in. */
-export type CreatedOf = (runId: string) => string | undefined;
-
 /**
  * Whether a person sent a build back that no review ran on: forge opens the review gate itself when
  * the checks still fail, do not finish, or a pull request was closed.
  */
-function isSentBack(gates: Gate[], from: RunSummary, to: RunSummary, createdOf?: CreatedOf) {
-  const start: number = Date.parse(createdOf?.(from.id) ?? '');
-  const end: number = Date.parse(createdOf?.(to.id) ?? '');
-  // NOTE: false while a time is missing, as NaN compares false.
+function isSentBack(gates: Gate[], from: RunSummary, to: RunSummary): boolean {
+  const [start, end] = [Date.parse(from.created), Date.parse(to.created)];
   return gates.some(({ kind, status, created }) => {
     const at: number = Date.parse(created);
     return kind === 'code_review' && status === 'changes_requested' && at >= start && at <= end;
@@ -92,30 +87,25 @@ function isSentBack(gates: Gate[], from: RunSummary, to: RunSummary, createdOf?:
 /**
  * Puts each gate after the run it was opened for: the latest run of its station created before it.
  * A review stop without a run counts from the build before it.
- * Until the runs' times are in, it guesses: a gate that asked for changes is the last one of its
- * run, so the next gate of its kind is a later run's.
  */
-function placeGates(nodes: PassNode[], gates: Gate[], createdOf?: CreatedOf): void {
+function placeGates(nodes: PassNode[], gates: Gate[]): void {
   for (const [station, kind] of Object.entries(GATE_AFTER)) {
     const stops = nodes.filter((n) => n.station === station);
     const ran = stops.filter((n) => n.run || (n.state !== 'pending' && n.state !== 'skipped'));
     const at = (n: PassNode): number => {
       const { run } = nodes.slice(0, nodes.indexOf(n) + 1).findLast((m) => m.run) ?? {};
-      return Date.parse((run && createdOf?.(run.id)) ?? '');
+      return Date.parse(run?.created ?? '');
     };
-    const timed: boolean = !!createdOf && stops.every((n) => !Number.isNaN(at(n)));
-    const sentBack = ran.filter((n) => n.state === 'changes');
-    const guess = [...sentBack];
     for (const gate of gates.filter((g) => g.kind === kind)) {
-      const owner = timed ? stops.findLast((n) => at(n) <= Date.parse(gate.created)) : guess[0];
+      const owner = stops.findLast((n) => at(n) <= Date.parse(gate.created));
       (owner ?? ran.at(-1))?.gates.push(gate);
-      if (gate.status === 'changes_requested') guess.shift();
     }
     // NOTE: sent back with no person asking, as when a review agent asks for changes itself.
-    if (timed)
-      sentBack
-        .filter((n) => !n.gates.some((g) => g.status === 'changes_requested'))
-        .forEach((n) => (n.state = 'succeeded'));
+    ran
+      .filter(
+        (n) => n.state === 'changes' && !n.gates.some((g) => g.status === 'changes_requested'),
+      )
+      .forEach((n) => (n.state = 'succeeded'));
   }
   // NOTE: a person let it through with no review.
   nodes
@@ -131,7 +121,7 @@ function placeGates(nodes: PassNode[], gates: Gate[], createdOf?: CreatedOf): vo
  * did not succeed is tried again, a build whose checks did not pass is fixed, and a person asks for
  * changes to a run that succeeded.
  */
-export function passNodes(ticket: Walked, createdOf?: CreatedOf): PassNode[] {
+export function passNodes(ticket: Walked): PassNode[] {
   const steps = stationSteps(ticket);
   const nodes: PassNode[] = [];
   let pass = 0;
@@ -156,8 +146,7 @@ export function passNodes(ticket: Walked, createdOf?: CreatedOf): PassNode[] {
     if (to <= at) {
       const last = nodes.at(-1)!;
       const isRebuild: boolean = last.station === 'build' && run.station === 'build';
-      if (isRebuild && isSentBack(ticket.gates ?? [], last.run!, run, createdOf))
-        add('review', 'changes');
+      if (isRebuild && isSentBack(ticket.gates ?? [], last.run!, run)) add('review', 'changes');
       // NOTE: build after build, with no person between them, is a fix of its checks.
       else if (last.state === 'succeeded' && !isRebuild) last.state = 'changes';
       pass++;
@@ -179,7 +168,7 @@ export function passNodes(ticket: Walked, createdOf?: CreatedOf): PassNode[] {
     add(station, skipped ? 'skipped' : state);
   });
 
-  placeGates(nodes, ticket.gates ?? [], createdOf);
+  placeGates(nodes, ticket.gates ?? []);
   return nodes;
 }
 

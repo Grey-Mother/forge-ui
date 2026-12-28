@@ -23,7 +23,7 @@ import type {
 import { openable } from '../lib/artifacts';
 import * as Board from '../lib/board';
 import { ago, capital, cx, dateTime, money, shortDay } from '../lib/format';
-import { RISK_MEANS, doingOf } from '../lib/pipeline';
+import { RISK_MEANS } from '../lib/pipeline';
 import { MAX_COMMENT } from '../lib/planComments';
 import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
@@ -31,6 +31,7 @@ import { CHOICES } from './GateDialog';
 import { Markdown } from './Markdown';
 import { CHECKS, FailedChecks } from './RunDetail';
 import { Avatar, ColumnIcon, Icon } from './ui';
+import { TryAgain } from './TryAgain';
 
 /** The paper the open ticket and a new one are written on. */
 export function Receipt({ children }: { children: ReactNode }) {
@@ -41,13 +42,25 @@ export function Receipt({ children }: { children: ReactNode }) {
   );
 }
 
-export function ReceiptTop({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+export function ReceiptTop({
+  onClose,
+  action,
+  children,
+}: {
+  onClose: () => void;
+  /** Beside the close button. */
+  action?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div className="flex items-center gap-2">
       {children}
-      <button type="button" aria-label="Close" onClick={onClose} className="tk-icon ml-auto">
-        <Icon name="close" size={12} />
-      </button>
+      <span className="ml-auto flex items-center gap-1">
+        {action}
+        <button type="button" aria-label="Close" onClick={onClose} className="tk-icon">
+          <Icon name="close" size={12} />
+        </button>
+      </span>
     </div>
   );
 }
@@ -252,15 +265,17 @@ function Stopped({ ticket }: { ticket: Ticket }) {
   const last: RunSummary | undefined = ticket.runs.at(-1);
   const failed: RunSummary[] = last && hasFailed(last) ? [last] : [];
   const read = useRuns(ticket.id, failed).get(last?.id ?? '');
-  const why: string = read?.run?.error ?? 'Its last run did not get it to the next step.';
+  const why: string =
+    read?.run?.error ??
+    (Board.isRefused(ticket)
+      ? 'The review did not approve the code.'
+      : 'Its last run did not get it to the next step.');
   return (
     <Cut title="Why it stopped">
       <p className="text-bad line-clamp-6 whitespace-pre-wrap [overflow-wrap:anywhere]">
         {failed.length && !read?.run && !read?.error ? 'Reading its last run…' : why}
       </p>
-      <p className="text-muted mt-1.5">
-        Forge cannot try again yet. Cancel it on its own page, or fix the cause and make a new one.
-      </p>
+      <TryAgain ticket={ticket} />
     </Cut>
   );
 }
@@ -556,17 +571,18 @@ function Footer({
 }
 
 function Status({ ticket }: { ticket: TicketSummary }) {
+  const isStopped: boolean = Board.isStopped(ticket);
   const isWorking: boolean = Board.isWorking(ticket);
   return (
     <p
       className={cx(
         'flex items-center gap-[7px] font-medium',
-        Board.isWaiting(ticket) ? 'text-(--tk-ask)' : 'text-muted',
+        isStopped ? 'text-bad' : Board.isWaiting(ticket) ? 'text-(--tk-ask)' : 'text-muted',
       )}
     >
       {isWorking && <span className="tk-blob mx-px size-3.5" />}
       {ticket.gate && <Icon name="person" size={16} />}
-      <span className={cx(isWorking && 'orbit-shimmer tk-shim')}>{doingOf(ticket)}</span>
+      <span className={cx(isWorking && 'orbit-shimmer tk-shim')}>{Board.standingOf(ticket)}</span>
     </p>
   );
 }
@@ -594,13 +610,23 @@ export function TicketPanel({
   const plan: ArtifactSummary | undefined = latestPlan(full);
   const artifacts: ArtifactSummary[] = full?.artifacts ?? [];
   const commented: Gate[] = full?.gates?.filter(({ comment }) => comment) ?? [];
-  const isStopped: boolean =
-    (Board.isWaiting(ticket) && !ticket.gate) || ticket.status === 'failed';
 
   return (
     <Receipt>
       <header className="flex flex-none flex-col gap-[5px] pt-4 pr-3.5 pb-3 pl-5">
-        <ReceiptTop onClose={onClose}>
+        <ReceiptTop
+          onClose={onClose}
+          action={
+            <Link
+              to={`/tickets/${ticket.id}`}
+              aria-label="Open full ticket"
+              title="Open full ticket"
+              className="tk-icon"
+            >
+              <Icon name="arrow" size={12} />
+            </Link>
+          }
+        >
           {column && (
             <span
               title={column.does}
@@ -614,7 +640,12 @@ export function TicketPanel({
           <span className="text-muted font-mono text-caption font-medium">{ticket.key}</span>
         </ReceiptTop>
         <h2 className="pr-2.5 text-[18px] leading-[1.3] font-semibold tracking-[-0.015em] [overflow-wrap:anywhere]">
-          {ticket.title}
+          <Link
+            to={`/tickets/${ticket.id}`}
+            className="decoration-1 underline-offset-3 hover:underline"
+          >
+            {ticket.title}
+          </Link>
         </h2>
         <Status ticket={ticket} />
       </header>
@@ -624,13 +655,8 @@ export function TicketPanel({
           <Markdown className="text-body leading-[1.5] text-(--tk-text)">
             {ticket.description}
           </Markdown>
-          <Link to={`/tickets/${ticket.id}`} className="tk-row mt-1 font-medium">
-            <Icon name="ticket" size={17} strokeWidth="1.35" className="text-muted" />
-            <span className="flex-1">Open full ticket</span>
-            <Icon name="arrow" size={11} className="text-muted" />
-          </Link>
         </Cut>
-        {isStopped && full && <Stopped ticket={full} />}
+        {Board.isStopped(ticket) && full && <Stopped ticket={full} />}
         {artifacts.length > 0 && (
           <Artifacts
             artifacts={artifacts}
