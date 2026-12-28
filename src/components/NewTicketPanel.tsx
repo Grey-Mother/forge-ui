@@ -14,13 +14,14 @@ import { nextStep, withTags, type TicketDraft } from '../lib/ticketDraft';
 import { toast } from '../lib/toast';
 import { isInvalid } from './Field';
 import {
-  REASON_MAX,
-  TITLE_MAX,
-  createdText,
-  isUngated,
-  rememberOrganization,
-  toCreateTicket,
   useOrganizationChoice,
+  organizationLabel,
+  toCreateTicket,
+  createdText,
+  REASON_MAX,
+  isUnpicked,
+  isUngated,
+  TITLE_MAX,
 } from './NewTicketDialog';
 import { Receipt, ReceiptTop } from './TicketPanel';
 import { ColumnIcon, Icon } from './ui';
@@ -219,7 +220,10 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** Which organization the ticket is for. There is no way back to none: forge would then choose. */
+/**
+ * Which organization the ticket is for, starting at forge's default. "Choose…" shows only while
+ * none is picked, when forge names no default; there is no way back to none.
+ */
 function OrganizationPick({
   offered,
   organization,
@@ -234,15 +238,17 @@ function OrganizationPick({
       <select
         value={organization}
         onChange={(e) => onPick(e.target.value)}
-        aria-label="GitHub organization, required. It cannot be changed later"
+        aria-label="GitHub organization. It cannot be changed later"
         className="tk-field mt-1.5 h-8 px-2.5 py-0 text-body"
       >
-        <option value="" disabled>
-          Choose…
-        </option>
-        {offered.map(({ login, name }) => (
-          <option key={login} value={login}>
-            {name}
+        {isUnpicked(organization) && (
+          <option value="" disabled>
+            Choose…
+          </option>
+        )}
+        {offered.map((o) => (
+          <option key={o.login} value={o.login}>
+            {organizationLabel(o)}
           </option>
         ))}
       </select>
@@ -280,8 +286,7 @@ export function useCreate({ draft, onDraft }: Editing, onCreated: () => void): C
   const [problem, setProblem] = useState<string>();
   const { organization, unknown, askAgain } = useOrganizationChoice(draft.organization);
   const create = useCreateTicket({
-    onSuccess: (ticket, body) => {
-      rememberOrganization(body);
+    onSuccess: (ticket) => {
       toast(createdText(ticket));
       onCreated();
     },

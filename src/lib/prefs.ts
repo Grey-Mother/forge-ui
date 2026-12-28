@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-/** `organization` is the one the last new ticket was given, offered again for the next. */
-type Pref = 'theme' | 'organization';
+type Pref = 'theme';
 const key = (p: Pref) => `forge-ui:${p}`;
 const listeners = new Set<() => void>();
 /** What storage did not take: it lasts until reload. */
