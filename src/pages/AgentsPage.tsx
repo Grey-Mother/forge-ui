@@ -8,10 +8,12 @@ import {
   type CSSProperties,
   type FormEvent,
   type PointerEvent,
+  type ReactNode,
   type RefObject,
 } from 'react';
-import { useCan, usePipeline, usePipelineSettled } from '../api/queries';
-import type { Pipeline } from '../api/types';
+import { useCan, useModels, usePipeline, usePipelineSettled } from '../api/queries';
+import type { ModelList, Pipeline, PipelineAgent } from '../api/types';
+import { AgentSettings, ModelsBanner } from '../components/AgentSettings';
 import { Dialog } from '../components/Dialog';
 import { Markdown } from '../components/Markdown';
 import { NewTicketDialog } from '../components/NewTicketDialog';
@@ -30,6 +32,7 @@ import {
   type Member,
   type Role,
 } from '../lib/agentsDraft';
+import { agentIn } from '../lib/agentSettings';
 import { hideFocusRing } from '../lib/focus-ring';
 import { cx, plural } from '../lib/format';
 import { STATION_LABEL, channelName } from '../lib/pipeline';
@@ -683,12 +686,18 @@ function OnSwitch({ member, onChange }: { member: Member; onChange: (member: Mem
 
 function AgentCard({
   member,
+  live,
+  models,
   promptEdited,
   onChange,
   onRemove,
   onClose,
 }: {
   member: Member;
+  /** The agent as forge has it now, whose model may be newer than the draft's. */
+  live?: PipelineAgent;
+  /** Left out while they load; `null` from a forge that is older than the choice. */
+  models?: ModelList | null;
   promptEdited: boolean;
   onChange: (member: Member) => void;
   onRemove: () => void;
@@ -697,6 +706,8 @@ function AgentCard({
   const [open, setOpen] = useState(false);
   const { agent, role, on } = member;
   const lead: boolean = role === 'work';
+  const { model } = live ?? agent;
+  const settings: ReactNode = live && models && <AgentSettings agent={live} models={models} />;
   const toggleSkill = (name: string) =>
     onChange({
       ...member,
@@ -727,8 +738,8 @@ function AgentCard({
           >
             {ROLE_TAG[role]}
           </span>
-          {agent.model && (
-            <span className="bg-panel2 text-muted rounded-full px-2.5 py-1">{agent.model}</span>
+          {!settings && model && (
+            <span className="bg-panel2 text-muted rounded-full px-2.5 py-1">{model}</span>
           )}
           {agent.skills.map((s) => {
             const off: boolean = isOff(member, s.name);
@@ -749,6 +760,7 @@ function AgentCard({
             );
           })}
         </div>
+        {settings}
         <div className="bg-panel2/70 relative rounded-[10px]">
           <div className="h-[200px] overflow-y-auto px-3.5 pt-3 pb-10 [scrollbar-gutter:stable]">
             <Markdown className="text-body!">{agent.system_prompt}</Markdown>
@@ -1130,15 +1142,16 @@ function useNewPipelineToast(config: string): void {
   }, [config]);
 }
 
-function AgentsPage() {
+function AgentsPage(): ReactNode {
   const pipeline: Pipeline = usePipeline();
   useNewPipelineToast(pipeline.config);
 
   return <PipelinePage key={pipeline.config} pipeline={pipeline} />;
 }
 
-function PipelinePage({ pipeline }: { pipeline: Pipeline }) {
+function PipelinePage({ pipeline }: { pipeline: Pipeline }): ReactNode {
   const canWrite: boolean = useCan('tickets:write');
+  const models: ModelList | null | undefined = useModels();
   const { base, draft, setDraft, changes } = useDraft(pipeline);
   const [sel, setSel] = useState<Loop>(pipeline.stations[0]?.key ?? 'plan');
   const [picked, setPicked] = useState<string>();
@@ -1222,6 +1235,7 @@ function PipelinePage({ pipeline }: { pipeline: Pipeline }) {
   return (
     <>
       <PageHeader title="Agents" />
+      {models && <ModelsBanner models={models} />}
       {station && loop ? (
         <div className={COLUMNS}>
           <Rail pipeline={pipeline} draft={draft} edited={edited} sel={loop} onPick={pickLoop} />
@@ -1244,7 +1258,10 @@ function PipelinePage({ pipeline }: { pipeline: Pipeline }) {
               setAdding(!adding);
             }}
           />
-          <aside aria-label="Agent" className="relative flex min-w-0 flex-col lg:justify-center">
+          <aside
+            aria-label="Agent"
+            className="relative flex min-w-0 flex-col lg:justify-center-safe"
+          >
             {adding ? (
               <AddCard
                 key={loop}
@@ -1261,6 +1278,8 @@ function PipelinePage({ pipeline }: { pipeline: Pipeline }) {
               <AgentCard
                 key={`${loop}:${member.agent.name}`}
                 member={member}
+                live={agentIn(pipeline, member.agent.name)}
+                models={models}
                 promptEdited={changes.some(
                   (c) =>
                     c.loop === loop &&

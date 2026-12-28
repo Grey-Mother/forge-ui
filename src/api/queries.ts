@@ -4,6 +4,7 @@ import {
   useQueryClient,
   useIsMutating,
   useMutationState,
+  type UseMutationResult,
   type MutationState,
   MutationCache,
   QueryClient,
@@ -211,7 +212,7 @@ export interface AgentSave {
   dropped?: Effort;
 }
 
-function usePipelineQuery() {
+function usePipelineQuery(): typeof PIPELINE {
   const inFlight: number = useIsMutating({ mutationKey: SETTINGS_MUTATION });
   // NOTE: read again after the last save, so a read in between would only show older values.
   const fresh = isAny(inFlight) && { staleTime: Infinity };
@@ -252,7 +253,7 @@ function sayDropped({ body, dropped }: AgentSave): void {
  * Saves an agent's model or effort. `usePipeline` shows the choice until forge answers, so a refused
  * one is gone by itself. Forge hears of them one after another, and is read again after the last.
  */
-export function useSaveAgentSettings() {
+export function useSaveAgentSettings(): UseMutationResult<void, Error, AgentSave> {
   const qc = useQueryClient();
   return useMutation({
     mutationKey: SETTINGS_MUTATION,

@@ -1,12 +1,12 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Pipeline, PipelineAgent, Role } from '../api/types';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ModelList, Pipeline, PipelineAgent, Role, SaveAgentSettings } from '../api/types';
 import { membersOf } from '../lib/agentsDraft';
-import { ToastProbe, signedIn, toastText } from '../test/helpers';
+import { ToastProbe, signedIn, toastText, writes } from '../test/helpers';
 import { Component as AgentsPage, roundsOf } from './AgentsPage';
 
 const agent = (name: string, title: string, over: Partial<PipelineAgent> = {}): PipelineAgent => ({
@@ -41,18 +41,31 @@ const PIPELINE: Pipeline = {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function renderPage(role: Role = 'member', client: QueryClient = signedIn(role)) {
+type Answer = (url: string, init?: RequestInit) => Response | undefined;
+
+/** An older forge, unless `answer` has the routes it lacks. */
+const olderForge: Answer = (url) =>
+  url.endsWith('/v1/models')
+    ? new Response(JSON.stringify({ description: 'Not Found' }), { status: 404 })
+    : undefined;
+
+function renderPage(
+  role: Role = 'member',
+  client: QueryClient = signedIn(role),
+  answer: Answer = olderForge,
+) {
   const fetch = vi.fn((url: string, init?: RequestInit) =>
     Promise.resolve(
-      new Response(
-        JSON.stringify(
-          init?.method === 'POST'
-            ? { id: 't1', key: 'GM-002', status: 'ready', station: 'intake' }
-            : url.endsWith('/v1/pipeline')
-              ? PIPELINE
-              : { data: [], metadata: { total: 0 } },
+      answer(url, init) ??
+        new Response(
+          JSON.stringify(
+            init?.method === 'POST'
+              ? { id: 't1', key: 'GM-002', status: 'ready', station: 'intake' }
+              : url.endsWith('/v1/pipeline')
+                ? PIPELINE
+                : { data: [], metadata: { total: 0 } },
+          ),
         ),
-      ),
     ),
   );
   vi.stubGlobal('fetch', fetch);
@@ -390,4 +403,268 @@ it('starts over on the new pipeline when forge rolls one out, and says so', asyn
   expect(toastText()).toBe(
     "Forge's pipeline changed, so this page started over. A draft made on the old one is gone.",
   );
+});
+
+describe('the model and effort of an agent', () => {
+  const NOTE = 'Live, not part of your draft. A change applies from the next run, for everyone.';
+  const LIST: ModelList = {
+    metadata: { source: 'gateway', available: true, fetched: '2026-12-28T10:00:00Z' },
+    data: [
+      { id: 'claude-opus-5-6', efforts: ['low', 'high', 'max'] },
+      { id: 'claude-sonnet-5', efforts: ['low'] },
+      { id: 'claude-haiku-5', efforts: [] },
+    ],
+  };
+  const down = (data: ModelList['data'], fetched?: string): ModelList => ({
+    metadata: { source: 'gateway', available: false, error: 'The gateway is down.', fetched },
+    data,
+  });
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+  /** What admins saved, by agent, and what forge says of models and of a save it refuses. */
+  let saved: Record<string, { model?: string; effort?: string }>;
+  let models: ModelList;
+  let refusal: string | undefined;
+
+  const resolved = (a: PipelineAgent) => {
+    const { model, effort } = saved[a.name] ?? {};
+    return {
+      ...a,
+      model: model ?? 'claude-opus-5-6',
+      model_from: model ? 'agent' : 'default',
+      ...(effort && { effort }),
+      effort_from: effort ? 'agent' : 'default',
+    };
+  };
+  const pipeline = () => ({
+    ...PIPELINE,
+    stations: PIPELINE.stations.map((s) => ({
+      ...s,
+      work: resolved(s.work),
+      checks: s.checks?.map(resolved),
+      advisors: s.advisors?.map(resolved),
+    })),
+  });
+  const save = (name: string, { model, effort }: SaveAgentSettings) => {
+    const now = saved[name] ?? {};
+    saved[name] = {
+      model: model === undefined ? now.model : (model ?? undefined),
+      effort: effort === undefined ? now.effort : (effort ?? undefined),
+    };
+  };
+  const forge: Answer = (url, init) => {
+    if (url.endsWith('/v1/models')) return json(models);
+    if (url.endsWith('/v1/pipeline')) return json(pipeline());
+    const name = /agents\/(\w+)\/settings$/.exec(url)?.[1];
+    if (!name) return undefined;
+    if (refusal) return json({ description: refusal }, 400);
+    save(name, JSON.parse(String(init?.body)) as SaveAgentSettings);
+    return json({ name, ...saved[name] });
+  };
+
+  const open = (role: Role = 'admin') => renderPage(role, signedIn(role), forge);
+  const select = (name: 'Model' | 'Effort') => screen.findByRole('combobox', { name });
+  const labels = (list: HTMLElement) =>
+    within(list)
+      .getAllByRole('option')
+      .map((o) => o.textContent);
+  const pick = async (user: ReturnType<typeof userEvent.setup>, name: RegExp) =>
+    user.click(await screen.findByRole('button', { name }));
+
+  beforeEach(() => {
+    saved = {};
+    models = LIST;
+    refusal = undefined;
+  });
+
+  it.each([
+    { role: 'worker', button: /^1\. Plan agent/, name: 'planner' },
+    { role: 'check', button: /^2\. DoD checker/, name: 'dod' },
+    { role: 'advisor', button: /^4\. Cost estimator/, name: 'cost' },
+  ])('lets an admin choose both for a $role, apart from the draft', async ({ button, name }) => {
+    const user = userEvent.setup();
+    open();
+    await pick(user, button);
+    const model = await select('Model');
+    expect(model).toHaveDisplayValue('Default (claude-opus-5-6)');
+    expect(model).toHaveAccessibleDescription(NOTE);
+    expect(labels(model)).toEqual([
+      'Default (claude-opus-5-6)',
+      'claude-opus-5-6',
+      'claude-sonnet-5',
+      'claude-haiku-5',
+    ]);
+    const effort = await select('Effort');
+    expect(effort).toHaveDisplayValue('Default');
+    expect(effort).toHaveAccessibleDescription(NOTE);
+    expect(labels(effort)).toEqual(['Default', 'low', 'high', 'max']);
+
+    await user.selectOptions(model, 'claude-sonnet-5');
+    await waitFor(() => expect(labels(effort)).toEqual(['Default', 'low']));
+    await user.selectOptions(effort, 'low');
+    const url = `/api/v1/pipeline/agents/${name}/settings`;
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        { url, method: 'PUT', body: { model: 'claude-sonnet-5', effort: null } },
+        { url, method: 'PUT', body: { effort: 'low' } },
+      ]),
+    );
+    expect(model).toHaveDisplayValue('claude-sonnet-5');
+    expect(effort).toHaveDisplayValue('low');
+    expect(screen.queryByRole('region', { name: 'Draft' })).not.toBeInTheDocument();
+    expect(localStorage.getItem('forge-ui:agents-draft')).toBeNull();
+  });
+
+  it('goes back to the default, and names it again', async () => {
+    const user = userEvent.setup();
+    saved = { planner: { model: 'claude-sonnet-5', effort: 'low' } };
+    open();
+    await pick(user, /^1\. Plan agent/);
+    const model = await select('Model');
+    expect(labels(model)[0]).toBe('Default');
+    await user.selectOptions(model, 'Default');
+    await waitFor(() => expect(model).toHaveDisplayValue('Default (claude-opus-5-6)'));
+    const effort = await select('Effort');
+    await user.selectOptions(effort, 'Default');
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    expect(writes().map(({ body }) => body)).toEqual([{ model: null }, { effort: null }]);
+    expect(effort).toHaveDisplayValue('Default');
+  });
+
+  it('drops an effort the new model does not support, and says so', async () => {
+    const user = userEvent.setup();
+    saved = { planner: { effort: 'max' } };
+    open();
+    await pick(user, /^1\. Plan agent/);
+    const model = await select('Model');
+    await user.selectOptions(model, 'claude-haiku-5');
+    await waitFor(() =>
+      expect(toastText()).toBe(
+        'Effort is back to the default: claude-haiku-5 does not support max.',
+      ),
+    );
+    expect(writes()[0]?.body).toEqual({ model: 'claude-haiku-5', effort: null });
+    const effort = await select('Effort');
+    expect(labels(effort)).toEqual(['Default']);
+  });
+
+  it("shows forge's refusal and goes back to the saved value", async () => {
+    const user = userEvent.setup();
+    refusal = 'claude-sonnet-5 is not served';
+    saved = { planner: { model: 'claude-haiku-5' } };
+    open();
+    await pick(user, /^1\. Plan agent/);
+    const model = await select('Model');
+    await user.selectOptions(model, 'claude-sonnet-5');
+    await waitFor(() => expect(toastText()).toBe('claude-sonnet-5 is not served'));
+    expect(model).toHaveDisplayValue('claude-haiku-5');
+  });
+
+  it('shows a saved choice after a reload, also over a draft that has the old model', async () => {
+    const user = userEvent.setup();
+    open();
+    await pick(user, /^3\. Style checker/);
+    await user.click(screen.getByRole('switch', { name: 'Run Style checker' }));
+    const model = await select('Model');
+    await user.selectOptions(model, 'claude-sonnet-5');
+    await waitFor(() => expect(saved.style?.model).toBe('claude-sonnet-5'));
+    expect(localStorage.getItem('forge-ui:agents-draft')).not.toContain('claude-sonnet-5');
+
+    cleanup();
+    open();
+    await pick(user, /^3\. Style checker/);
+    const reloaded = await select('Model');
+    expect(reloaded).toHaveDisplayValue('claude-sonnet-5');
+    expect(screen.getByRole('region', { name: 'Draft' })).toHaveTextContent('1 unsaved change');
+  });
+
+  it('shows a member the values and nothing to change them with', async () => {
+    const user = userEvent.setup();
+    saved = { planner: { effort: 'high' } };
+    open('member');
+    await pick(user, /^1\. Plan agent/);
+    expect(await screen.findByText('claude-opus-5-6 (default)')).toBeVisible();
+    expect(screen.getByText('high')).toBeVisible();
+    expect(screen.getByText(NOTE)).toBeVisible();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  });
+
+  it('says why forge cannot fetch the list, whose last good one can still be chosen from', async () => {
+    const user = userEvent.setup();
+    const fetched = '2026-12-27T08:30:00Z';
+    models = down(LIST.data, fetched);
+    open();
+    const banner = await screen.findByText(/Forge can't fetch the list of models:/);
+    expect(banner.parentElement).toHaveTextContent(
+      "Forge can't fetch the list of models: The gateway is down. " +
+        'Saved settings and runs keep working. ' +
+        `You can still choose from the list of ${new Date(fetched).toLocaleString()}.`,
+    );
+    await pick(user, /^1\. Plan agent/);
+    const model = await select('Model');
+    await user.selectOptions(model, 'claude-sonnet-5');
+    await waitFor(() => expect(saved.planner?.model).toBe('claude-sonnet-5'));
+  });
+
+  it('offers only the default and the current value when there never was a list', async () => {
+    const user = userEvent.setup();
+    saved = { planner: { model: 'claude-sonnet-5', effort: 'low' } };
+    models = down([]);
+    open();
+    const banner = await screen.findByText(/Forge can't fetch the list of models:/);
+    expect(banner.parentElement).toHaveTextContent(
+      "Forge can't fetch the list of models: The gateway is down. Saved settings and runs keep working. " +
+        'Until it can, no other model can be chosen.',
+    );
+    await pick(user, /^1\. Plan agent/);
+    const model = await select('Model');
+    expect(labels(model)).toEqual(['Default', 'claude-sonnet-5']);
+    expect(model).toHaveDisplayValue('claude-sonnet-5');
+    const effort = await select('Effort');
+    expect(labels(effort)).toEqual(['Default', 'low']);
+  });
+
+  it('works with the keyboard, whose keys in a select do not reach the ring', async () => {
+    const user = userEvent.setup();
+    open();
+    await pick(user, /^2\. DoD checker/);
+    const model = await select('Model');
+    const effort = await select('Effort');
+    screen.getByRole('switch', { name: 'Run DoD checker' }).focus();
+    await user.tab();
+    expect(model).toHaveFocus();
+    await user.keyboard('{ArrowDown}{Escape}{Delete}{Backspace}');
+    await user.tab();
+    expect(effort).toHaveFocus();
+    await user.keyboard('{ArrowRight}{Escape}{Delete}{Backspace}');
+    expect(screen.getByRole('heading', { level: 2, name: 'DoD checker' })).toBeVisible();
+    expect(effort).toHaveFocus();
+    expect(screen.queryByRole('region', { name: 'Draft' })).not.toBeInTheDocument();
+  });
+
+  it('shows an older forge as before: the model, and nothing to choose', async () => {
+    const user = userEvent.setup();
+    const fetch = renderPage('admin');
+    await pick(user, /^1\. Plan agent/);
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/v1/models', expect.anything()));
+    expect(screen.getByText('claude-opus-5-5')).toBeVisible();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Forge can't fetch/)).not.toBeInTheDocument();
+  });
+
+  it('has nothing to choose for an agent that is only in the draft', async () => {
+    const user = userEvent.setup();
+    open();
+    await pick(user, /^2\. DoD checker/);
+    expect(await select('Model')).toBeVisible();
+    await pick(user, /^Add an agent to the plan loop/);
+    await user.type(screen.getByLabelText('Name'), 'Security checker');
+    await user.type(screen.getByLabelText('What it does'), 'Checks security');
+    await user.type(screen.getByLabelText('Prompt'), 'Look.');
+    await user.click(screen.getByRole('button', { name: 'Add to the draft' }));
+    expect(screen.getByRole('heading', { level: 2, name: 'Security checker' })).toBeVisible();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
 });
