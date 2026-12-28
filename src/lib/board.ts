@@ -3,6 +3,7 @@ import type {
   TicketSummary,
   TicketStatus,
   UpdateTicket,
+  LinkedTicket,
   GateKind,
   OpenGate,
   Priority,
@@ -82,8 +83,13 @@ export const isStopped = (t: Pick<TicketSummary, 'status' | 'gate'> & Withheld):
 
 /** Where it stands, in a few words. */
 export const standingOf = (
-  t: Pick<TicketSummary, 'station' | 'status' | 'gate' | 'pull_requests'> & Withheld,
-): string => (isStopped(t) ? 'Stopped' : doingOf(t));
+  t: Pick<TicketSummary, 'station' | 'status' | 'gate' | 'pull_requests' | 'waits_for'> & Withheld,
+): string => {
+  if (isStopped(t)) return 'Stopped';
+  const standing: string = isReadyToStart(t) ? 'Ready to start' : doingOf(t);
+
+  return standing;
+};
 
 /** Stopped as its review did not approve, not as a run went wrong. */
 export const isRefused = (t: Pick<Ticket, 'status' | 'gate' | 'station' | 'runs'>): boolean => {
@@ -129,7 +135,22 @@ export interface Move {
 
 type Movable = Pick<TicketSummary, 'station' | 'status' | 'gate' | 'pull_requests'> & Withheld;
 
-const isBacklog = (t: Movable): boolean => t.station === 'intake' && t.status === 'ready';
+export const isBacklog = (t: Pick<TicketSummary, 'station' | 'status'>): boolean =>
+  t.station === 'intake' && t.status === 'ready';
+
+export const isDone = (t: Pick<TicketSummary, 'status'>): boolean => t.status === 'done';
+
+/** Out of the factory, shipped or not. */
+export const isOver = (t: Pick<TicketSummary, 'status'>): boolean => isDone(t) || isClosed(t);
+
+type Waiter = Pick<TicketSummary, 'station' | 'status' | 'waits_for'>;
+
+// NOTE: forge counts only `done`, so a cancelled ticket still holds up the ones that wait for it.
+export const unfinishedWaits = ({ waits_for = [] }: Pick<Waiter, 'waits_for'>): LinkedTicket[] =>
+  waits_for.filter((t) => !isDone(t));
+
+export const isReadyToStart = (t: Waiter): boolean =>
+  isBacklog(t) && !!t.waits_for?.length && !unfinishedWaits(t).length;
 
 type AtGate = Movable & { gate: OpenGate };
 
@@ -418,6 +439,14 @@ function reorderOf(was: string[], ids: string[], id: string, rank?: number): Dro
 type Update = Extract<TicketAction, { kind: 'update' }>;
 
 const isUpdate = (action: TicketAction): action is Update => action.kind === 'update';
+
+/** The same start, for a person who was told what it waits for. */
+export function startedAnyway(action: TicketAction): TicketAction {
+  if (!isUpdate(action)) return action;
+  const started: TicketAction = { kind: 'update', body: { ...action.body, start_anyway: true } };
+
+  return started;
+}
 
 /** The move with the rank it was dropped at. Only a start can carry one; a gate decision cannot. */
 function placedAction(action: TicketAction, rank?: number): TicketAction | undefined {
