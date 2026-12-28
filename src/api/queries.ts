@@ -4,6 +4,7 @@ import {
   useQueryClient,
   useIsMutating,
   useMutationState,
+  type MutationState,
   MutationCache,
   QueryClient,
   QueryCache,
@@ -11,7 +12,8 @@ import {
   useQueries,
   useQuery,
 } from '@tanstack/react-query';
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { withSettings } from '../lib/agentSettings';
 import { moveOutcome, plainReason } from '../lib/board';
 import type { ColumnId, TicketAction } from '../lib/board';
 import { settleArtifact, type ArtifactEdit } from '../lib/drafts';
@@ -26,12 +28,16 @@ import type {
   CreateTicket,
   CreateToken,
   DecideGate,
+  Effort,
   InviteUser,
   ListedArtifact,
   Me,
+  ModelList,
   Permission,
+  Pipeline,
   Run,
   RunSummary,
+  SaveAgentSettings,
   Ticket,
   TicketSummary,
   UpdateArtifact,
@@ -194,9 +200,114 @@ const PIPELINE = {
   queryFn: api.getPipeline,
   staleTime: PIPELINE_STALE_MS,
 };
-export const usePipeline = () => useSuspenseQuery(PIPELINE).data;
+
+const SETTINGS_MUTATION = ['pipeline', 'settings'] as const;
+
+/** A choice of an agent's model, effort or both. */
+export interface AgentSave {
+  name: string;
+  body: SaveAgentSettings;
+  /** The agent's own effort, when the chosen model takes it away. */
+  dropped?: Effort;
+}
+
+function usePipelineQuery() {
+  const inFlight: number = useIsMutating({ mutationKey: SETTINGS_MUTATION });
+  // NOTE: read again after the last save, so a read in between would only show older values.
+  const fresh = isAny(inFlight) && { staleTime: Infinity };
+
+  return { ...PIPELINE, ...fresh };
+}
+
+/** The pipeline as forge has it, with the choices on it that forge has yet to answer. */
+export function usePipeline(): Pipeline {
+  const { data } = useSuspenseQuery(usePipelineQuery());
+  const unanswered = useMutationState<MutationState<unknown, Error, AgentSave>>({
+    filters: { mutationKey: SETTINGS_MUTATION, status: 'pending' },
+  });
+
+  const pipeline: Pipeline = useMemo(
+    () =>
+      unanswered.reduce(
+        (shown, { variables }) =>
+          variables ? withSettings(shown, variables.name, variables.body) : shown,
+        data,
+      ),
+    [data, unanswered],
+  );
+
+  return pipeline;
+}
+
 /** Whether forge has answered, with the pipeline or an error: until then the page shows its skeleton. */
-export const usePipelineSettled = (): boolean => !useQuery(PIPELINE).isPending;
+export const usePipelineSettled = (): boolean => !useQuery(usePipelineQuery()).isPending;
+
+function sayDropped({ body, dropped }: AgentSave): void {
+  if (!dropped) return;
+  const text: string = `Effort is back to the default: ${body.model} does not support ${dropped}.`;
+  toast(text);
+}
+
+/**
+ * Saves an agent's model or effort. `usePipeline` shows the choice until forge answers, so a refused
+ * one is gone by itself. Forge hears of them one after another, and is read again after the last.
+ */
+export function useSaveAgentSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: SETTINGS_MUTATION,
+    scope: { id: 'agent-settings' },
+    mutationFn: ({ name, body }: AgentSave) => api.saveAgentSettings(name, body),
+    // NOTE: a read already on its way may be from before a save, and land after it.
+    onMutate: () => qc.cancelQueries({ queryKey: PIPELINE.queryKey }),
+    onSuccess: (_, save) => {
+      qc.setQueryData<Pipeline>(
+        PIPELINE.queryKey,
+        (saved) => saved && withSettings(saved, save.name, save.body),
+      );
+      sayDropped(save);
+    },
+    onError: (refusal) => toast(refusal.message, { stays: true }),
+    // NOTE: not returned: a refused choice would show until forge is read again.
+    onSettled: () => void refreshAfterLast(qc, SETTINGS_MUTATION, PIPELINE.queryKey),
+  });
+}
+
+/** A list that could not be asked for, as one forge cannot fetch: with the models read before. */
+function unavailable(error: Error, last?: ModelList): ModelList {
+  const list: ModelList = {
+    metadata: {
+      source: 'gateway',
+      available: false,
+      fetched: last?.metadata.fetched,
+      error: error.message,
+    },
+    data: last?.data ?? [],
+  };
+
+  return list;
+}
+
+/**
+ * The models an agent can run on, read each time the page opens. `undefined` until forge has
+ * answered, and `null` from a forge that is older than the choice.
+ */
+export function useModels(): ModelList | null | undefined {
+  const { data, error } = useQuery({
+    queryKey: ['models'],
+    queryFn: api.listModels,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+
+  // NOTE: a session that ended has its own page (SessionGate).
+  const isUnread: boolean = !!error && !api.isSignedOut(error) && data !== null;
+  const models: ModelList | null | undefined =
+    error && isUnread ? unavailable(error, data ?? undefined) : data;
+
+  return models;
+}
 
 // NOTE: they change only with a rollout of forge, but a tab open since before it must not miss a
 // second one: its new tickets would go to the default organization for good.
