@@ -1953,3 +1953,54 @@ describe('a start that comes too early', () => {
     expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
   });
 });
+
+describe('the links on a card', () => {
+  const show = (over: Partial<TicketSummary>): void => {
+    const data: TicketSummary[] = [ticket({ key: 'GM-007', title: 'Audit log', ...over })];
+    const list = { metadata: { ...LIST.metadata, total: 1 }, data };
+    vi.mocked(fetch).mockImplementation((url) =>
+      Promise.resolve(new Response(JSON.stringify(isList(url) ? list : reply))),
+    );
+
+    renderBoard();
+  };
+
+  it('says what the ticket waits for and what waits for it, to a screen reader too', async () => {
+    show({
+      waits_for: [
+        linkedTicket(),
+        linkedTicket({ key: 'GM-7', status: 'done' }),
+        linkedTicket({ key: 'GM-8', status: 'ready' }),
+      ],
+      waited_for_by: [linkedTicket({ key: 'GM-11', status: 'ready' })],
+    });
+
+    const backlog = await column('Backlog');
+    expect(backlog.getByText('Waits for GM-6, GM-8')).toBeInTheDocument();
+    expect(backlog.getByText('GM-11 waits for it')).toBeInTheDocument();
+    expect(backlog.queryByText('Ready to start')).toBeNull();
+    expect(backlog.getByRole('button', { name: /Audit log/ })).toHaveAccessibleName(
+      'GM-007 Audit log, Ready. Waits for GM-6, GM-8. GM-11 waits for it. Enter opens it, Space picks it up to move.',
+    );
+  });
+
+  it('says it is ready to start once all it waits for is done, and starts nothing', async () => {
+    show({ waits_for: [linkedTicket({ status: 'done' })] });
+    const backlog = await column('Backlog');
+    expect(backlog.getByText('Ready to start')).toBeInTheDocument();
+    expect(backlog.getByRole('button', { name: /Audit log, Ready to start\./ })).toBeVisible();
+    expect(writes()).toEqual([]);
+  });
+
+  it.each([
+    { name: 'a ticket without links', over: { waits_for: [], waited_for_by: [] } },
+    { name: 'an older forge', over: {} },
+  ])('says nothing for $name', async ({ over }) => {
+    show(over);
+    const card = (await column('Backlog')).getByRole('button', { name: /Audit log/ });
+    expect(card).not.toHaveTextContent(/waits? for|Ready to start/i);
+    expect(card).toHaveAccessibleName(
+      'GM-007 Audit log, Ready. Enter opens it, Space picks it up to move.',
+    );
+  });
+});

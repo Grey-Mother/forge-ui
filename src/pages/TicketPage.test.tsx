@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { LinkedTicket } from '../api/types';
 import type { ChecksStatus, PullRequest, Role, Run, RunSummary, Ticket } from '../api/types';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toUpdateTicket } from '../components/EditTicketDialog';
@@ -794,6 +795,47 @@ it('asks twice before deleting', async () => {
     expect.anything(),
     expect.objectContaining({ method: 'DELETE' }),
   );
+});
+
+describe('the links of a ticket', () => {
+  it('shows both lists with links and statuses, done ones too', async () => {
+    const done: LinkedTicket = linkedTicket({ status: 'done' });
+    const cancelled: LinkedTicket = linkedTicket({ key: 'GM-8', status: 'cancelled' });
+    const waiter: LinkedTicket = linkedTicket({ key: 'GM-11', title: 'Billing', status: 'ready' });
+    renderTicket({ waits_for: [done, cancelled], waited_for_by: [waiter] });
+    const waits = within(await screen.findByRole('region', { name: 'Waits for' }));
+    expect(waits.getByRole('heading')).toHaveTextContent('waits for · 2');
+    expect(waits.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'GM-6 Audit logDone',
+      'GM-8 Audit logCancelled',
+    ]);
+
+    expect(waits.getByRole('link', { name: 'GM-6 Audit log' })).toHaveAttribute(
+      'href',
+      `/tickets/${done.id}`,
+    );
+
+    const waited = within(screen.getByRole('region', { name: 'Waited for by' }));
+    expect(waited.getByRole('listitem')).toHaveTextContent('GM-11 BillingReady');
+  });
+
+  it.each([
+    { name: 'a ticket without links', over: { waits_for: [], waited_for_by: [] } },
+    { name: 'an older forge', over: {} },
+  ])('shows no lists for $name', async ({ over }) => {
+    renderTicket({ station: 'intake', status: 'ready', ...over });
+    expect(await screen.findByRole('region', { name: 'Repositories' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /^Wait/ })).toBeNull();
+    expect(screen.queryByText('Ready to start')).toBeNull();
+    expect(screen.getByText('Ready')).toBeInTheDocument();
+  });
+
+  it('says a ticket is ready to start once all it waits for is done, and starts nothing', async () => {
+    const waits_for: LinkedTicket[] = [linkedTicket({ status: 'done' })];
+    renderTicket({ station: 'intake', status: 'ready', waits_for });
+    expect(await screen.findByText('Ready to start')).toBeInTheDocument();
+    expect(writes()).toEqual([]);
+  });
 });
 
 describe('the ••• menu', () => {

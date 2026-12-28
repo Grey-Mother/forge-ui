@@ -1,8 +1,17 @@
-import type { SyntheticEvent } from 'react';
+import type { ReactNode, SyntheticEvent } from 'react';
 import { useCan, useNameOf, useSeveralOrganizations } from '../api/queries';
 import type { GateKind, Priority, TicketSummary } from '../api/types';
-import { isClosed, isStopped, isWaiting, isWaitingForChecks, isWorking } from '../lib/board';
+import {
+  isWaitingForChecks,
+  isReadyToStart,
+  standingOf,
+  isStopped,
+  isWaiting,
+  isWorking,
+  isClosed,
+} from '../lib/board';
 import { cx, dateTime, shortDay } from '../lib/format';
+import { waitedText, waitsText } from '../lib/links';
 import { RISK_MEANS, doingOf } from '../lib/pipeline';
 import { rem } from '../lib/scale';
 import { swarm } from '../lib/swarm';
@@ -66,6 +75,8 @@ const REVIEW: Record<GateKind, string> = {
 
 const FOOT = 'mx-[-14px] mt-0.5 mb-[-13px] flex h-[43px] items-center gap-2 px-3.5 font-medium';
 
+const NOTE = 'border-line mt-0.5 border-t pt-2.5 text-[12.5px] font-medium';
+
 /** What the ticket waits for. The card itself opens it, so for a person this is the same press. */
 function CardAsk({ ticket }: { ticket: TicketSummary }) {
   const canDecide: boolean = useCan('gates:decide');
@@ -126,12 +137,24 @@ function CardFoot({ ticket }: { ticket: TicketSummary }) {
       </div>
     );
   if (isWaiting(ticket)) return <CardAsk ticket={ticket} />;
+  if (isReadyToStart(ticket))
+    return <div className={cx(NOTE, 'text-ok')}>{standingOf(ticket)}</div>;
   // NOTE: no agent to show while the checks run.
   if (!isClosed(ticket) && !isWaitingForChecks(ticket)) return null;
-  return (
-    <div className="border-line text-muted mt-0.5 border-t pt-2.5 text-[12.5px] font-medium">
-      {doingOf(ticket)}
-    </div>
+  return <div className={cx(NOTE, 'text-muted')}>{doingOf(ticket)}</div>;
+}
+
+// NOTE: plain text, as the card is a button and can hold no links.
+function CardLinks({ ticket }: { ticket: TicketSummary }): ReactNode {
+  const texts: (string | undefined)[] = [waitsText(ticket), waitedText(ticket)];
+
+  return texts.map(
+    (text) =>
+      text && (
+        <p key={text} title={text} className="text-muted flex-none truncate text-[12.5px]">
+          {text}
+        </p>
+      ),
   );
 }
 
@@ -169,6 +192,7 @@ export function TicketCard({ ticket, q = '' }: { ticket: TicketSummary; q?: stri
           <InlineMarkdown>{about}</InlineMarkdown>
         </p>
       )}
+      <CardLinks ticket={ticket} />
       <span
         title={`${organization ? `In ${organization}. ` : ''}Created by ${ticket.user_id} on ${dateTime(ticket.created)}`}
         className="text-muted mt-auto flex h-[18px] min-w-0 items-center gap-[7px] text-[12.5px] whitespace-nowrap"

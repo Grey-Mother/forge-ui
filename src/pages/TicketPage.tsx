@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useCan, useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
-import type { GateKind, OpenGate, Station, Ticket } from '../api/types';
+import type { GateKind, LinkedTicket, OpenGate, Station, Ticket } from '../api/types';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
 import { Dialog } from '../components/Dialog';
 import { EditTicketDialog } from '../components/EditTicketDialog';
@@ -9,17 +9,20 @@ import { GateDialog, NeedsPerson } from '../components/GateDialog';
 import { FoldedMarkdown, Markdown } from '../components/Markdown';
 import { PipelineFlow, type Picked } from '../components/PipelineFlow';
 import { ArtifactList, PullList } from '../components/RunDetail';
+import { TicketLinks } from '../components/TicketLinks';
 import { TryAgain } from '../components/TryAgain';
 import { PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
 import { Who } from '../components/Who';
 import {
   columnName,
   isSettled,
+  isReadyToStart,
   isWaitingForChecks,
   isStopped,
   mergeErrorOf,
   mergesOnMove,
   moveOf,
+  standingOf,
   withoutGate,
   type Move,
 } from '../lib/board';
@@ -338,6 +341,22 @@ function Made({ ticket }: { ticket: Ticket }) {
   );
 }
 
+function LinkedPanel({ name, tickets }: { name: string; tickets?: LinkedTicket[] }): ReactNode {
+  if (!tickets?.length) return null;
+  const title: string = name.toLowerCase();
+
+  return (
+    <section aria-label={name} className="panel">
+      <h2 className={PANEL_TITLE}>
+        {title} · {tickets.length}
+      </h2>
+      <div className="px-4 py-3">
+        <TicketLinks tickets={tickets} />
+      </div>
+    </section>
+  );
+}
+
 /** Whether a plan run is still to come or under way. */
 const willPlan = ({ station, status }: Ticket): boolean =>
   (station === 'intake' || station === 'plan') && (status === 'ready' || status === 'in_progress');
@@ -419,6 +438,14 @@ function GateFooter({
   );
 }
 
+function Standing({ ticket }: { ticket: Ticket }): ReactNode {
+  const standing: string = standingOf(ticket);
+  if (isStopped(ticket)) return <span className="text-bad text-caption">{standing}</span>;
+  if (isReadyToStart(ticket)) return <span className="text-ok text-caption">{standing}</span>;
+
+  return <StatusBadge status={ticket.status} checking={isWaitingForChecks(ticket)} />;
+}
+
 /** Where the ticket is: its status, or the open gate for someone who can decide it. */
 function State({ ticket, onDecide }: { ticket: Ticket; onDecide?: () => void }) {
   return ticket.gate && onDecide ? (
@@ -427,11 +454,7 @@ function State({ ticket, onDecide }: { ticket: Ticket; onDecide?: () => void }) 
     </span>
   ) : (
     <span className="bg-panel2 rounded-full px-2.5 py-1">
-      {isStopped(ticket) ? (
-        <span className="text-bad text-caption">Stopped</span>
-      ) : (
-        <StatusBadge status={ticket.status} checking={isWaitingForChecks(ticket)} />
-      )}
+      <Standing ticket={ticket} />
     </span>
   );
 }
@@ -541,6 +564,10 @@ export function Component() {
 
             <div className={cx('grid grid-cols-1 gap-4 fit:-m-px fit:p-px fit:pb-1', SCROLLS)}>
               <Made ticket={ticket} />
+
+              <LinkedPanel name="Waits for" tickets={ticket.waits_for} />
+
+              <LinkedPanel name="Waited for by" tickets={ticket.waited_for_by} />
 
               <Repositories ticket={ticket} />
 
