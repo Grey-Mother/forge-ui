@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { toCreateTicket } from '../components/NewTicketDialog';
-import { BLANK_DRAFT, nextStep, withTags } from './ticketDraft';
+import { BLANK_DRAFT, missingField, nextStep, withTags, type TicketDraft } from './ticketDraft';
 
 it('makes the same tags as the other new-ticket form, of any text forge takes', () => {
   const text = 'Release Notes, a/b, ui, ui';
@@ -32,4 +32,16 @@ it('asks for the title, the description, the criteria, then the organization if 
   expect(nextStep({ ...titled, description: 'D', dod: '- one' })).toBeUndefined();
   expect(nextStep({ ...titled, description: 'D', dod: '- one' }, '')).toMatch(/organization/);
   expect(nextStep({ ...titled, description: 'D', dod: '- one' }, 'acme')).toBeUndefined();
+});
+
+it('names the field each step asks for, in the same order', () => {
+  const titled: TicketDraft = { ...BLANK_DRAFT, title: 'T' };
+  const complete: TicketDraft = { ...titled, description: 'D', dod: '- one' };
+  expect(missingField(BLANK_DRAFT)).toBe('title');
+  expect(missingField(titled)).toBe('description');
+  expect(missingField({ ...titled, description: 'D' })).toBe('dod');
+  expect(missingField({ ...titled, description: 'D', dod: '- ' })).toBe('dod');
+  expect(missingField(complete, '')).toBe('organization');
+  expect(missingField(complete)).toBeUndefined();
+  expect(missingField(complete, 'acme')).toBeUndefined();
 });

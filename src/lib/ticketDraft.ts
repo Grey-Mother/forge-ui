@@ -64,15 +64,36 @@ export function withTags(draft: TicketDraft, text: string, all: boolean = false)
   return { ...draft, tags, tag: [...wrong, rest].filter(Boolean).join(', '), tagProblem: problem };
 }
 
+/** The fields of the form the next step can ask for. */
+export type DraftField = 'title' | 'description' | 'dod' | 'organization';
+
+const STEPS: Record<DraftField, string> = {
+  title: 'What should the factory build?',
+  description: 'Describe the change',
+  dod: 'How will we know it’s done?',
+  organization: 'Which GitHub organization is it for?',
+};
+
+const hasNoCriteria = (dod: string): boolean => !dod.replace(/^\s*[-*•]\s*/gm, '').trim();
+const isUnpicked = (organization?: string): boolean => organization === '';
+
 /**
- * What the draft still needs before forge would take it, said as the form's one line. `organization`
+ * The field the draft still needs first, or undefined when forge would take it. `organization`
  * is the one it is for: '' when one has to be picked, and undefined when there is no choice.
  */
-export function nextStep(draft: TicketDraft, organization?: string): string | undefined {
-  if (!draft.title.trim()) return 'What should the factory build?';
-  if (!draft.description.trim()) return 'Describe the change';
-  if (!draft.dod.replace(/^\s*[-*•]\s*/gm, '').trim()) return 'How will we know it’s done?';
-  if (organization === '') return 'Which GitHub organization is it for?';
+export function missingField(draft: TicketDraft, organization?: string): DraftField | undefined {
+  if (!draft.title.trim()) return 'title';
+  if (!draft.description.trim()) return 'description';
+  if (hasNoCriteria(draft.dod)) return 'dod';
+  if (isUnpicked(organization)) return 'organization';
 
   return undefined;
+}
+
+/** What the draft still needs before forge would take it, said as the form's one line. */
+export function nextStep(draft: TicketDraft, organization?: string): string | undefined {
+  const field: DraftField | undefined = missingField(draft, organization);
+  const step: string | undefined = field && STEPS[field];
+
+  return step;
 }
