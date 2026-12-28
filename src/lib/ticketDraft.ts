@@ -1,4 +1,6 @@
-/** A new ticket as it is typed: every field as text, as `toCreateTicket` takes it, but the tags. */
+import type { LinkedTicket } from '../api/types';
+
+/** A new ticket as it is typed: every field as text, as `toCreateTicket` takes it, but the lists. */
 export interface TicketDraft {
   title: string;
   description: string;
@@ -13,6 +15,7 @@ export interface TicketDraft {
   /** The tag being typed. */
   tag: string;
   tagProblem: string;
+  waitsFor: LinkedTicket[];
 }
 
 export const BLANK_DRAFT: TicketDraft = {
@@ -27,6 +30,7 @@ export const BLANK_DRAFT: TicketDraft = {
   tags: [],
   tag: '',
   tagProblem: '',
+  waitsFor: [],
 };
 
 /** The longest tag forge's contract takes. */

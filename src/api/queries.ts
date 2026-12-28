@@ -348,7 +348,7 @@ const say = (error: Error) => toast(error.message);
  */
 export interface OnAnswer<Answer, Sent = unknown> {
   onSuccess?: (answer: Answer, sent: Sent) => void;
-  onError?: (refusal: Error) => void;
+  onError?: (refusal: Error, sent: Sent) => void;
 }
 
 const CREATE_MUTATION = ['create-ticket'] as const;
