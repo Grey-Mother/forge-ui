@@ -1,7 +1,7 @@
-import type { QueryClient } from '@tanstack/react-query';
-import { screen, type BoundFunctions, type queries } from '@testing-library/react';
-import { createQueryClient } from '../api/queries';
 import type { LinkedTicket, Me, Permission, Role, TicketSummary } from '../api/types';
+import { screen, type BoundFunctions, type queries } from '@testing-library/react';
+import type { QueryClient } from '@tanstack/react-query';
+import { createQueryClient } from '../api/queries';
 import { useToast } from '../lib/toast';
 import { vi } from 'vitest';
 

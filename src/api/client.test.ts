@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { linkedTicket } from '../test/helpers';
 import type { LinkedTicket, Ticket } from './types';
+import { linkedTicket } from '../test/helpers';
 import * as Api from './index';
 
 const fetchMock = vi.fn<typeof fetch>();

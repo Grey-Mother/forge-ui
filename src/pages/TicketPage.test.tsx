@@ -5,11 +5,11 @@ import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChecksStatus, PullRequest, Role, Run, RunSummary, Ticket } from '../api/types';
-import type { LinkedTicket, Page } from '../api/types';
-import { StartAnywayDialog } from '../components/StartAnywayDialog';
-import { toUpdateTicket } from '../components/EditTicketDialog';
 import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
+import { StartAnywayDialog } from '../components/StartAnywayDialog';
+import { toUpdateTicket } from '../components/EditTicketDialog';
+import type { LinkedTicket, Page } from '../api/types';
 import { Component as TicketPage } from './TicketPage';
 
 const TICKET: Ticket = {
@@ -1240,6 +1240,7 @@ describe('editing what a ticket waits for', () => {
       metadata: { limit: 50, page: 1, total: listed.length },
       data: listed,
     };
+
     vi.mocked(fetch).mockImplementation((url, init) =>
       String(url).includes('/v1/tickets?')
         ? Promise.resolve(new Response(JSON.stringify(list)))

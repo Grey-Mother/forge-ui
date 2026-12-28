@@ -5,9 +5,9 @@ import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArtifactSummary, Role, Ticket, TicketSummary } from '../api/types';
-import type { CreateTicket, LinkedTicket, Page } from '../api/types';
 import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
+import type { CreateTicket, LinkedTicket, Page } from '../api/types';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toCreateTicket } from '../components/NewTicketDialog';
 import { Component as BoardPage } from './BoardPage';
@@ -1717,6 +1717,7 @@ describe('dragging by keyboard', () => {
     const dialog: Within = within(
       await screen.findByRole('dialog', { name: /^GM-6 is not done yet/ }),
     );
+
     expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
     expect((await column('Plan')).queryByText('Dark theme')).toBeNull();
     expect(toastText()).toBe('');
@@ -1909,6 +1910,7 @@ describe('a start that comes too early', () => {
       linkedTicket(),
       linkedTicket({ key: 'GM-9', title: 'Billing', status: 'failed' }),
     ];
+
     refuseEarlyStarts(unfinished);
   });
 
@@ -2084,6 +2086,7 @@ describe('what a new ticket waits for', () => {
     const dialog: HTMLElement = await screen.findByRole('dialog', {
       name: /^GM-007 is not done yet/,
     });
+
     expect(dialog).toHaveTextContent('The new ticket waits for:');
     expect(toastText()).toBe('');
     await user.click(screen.getByRole('button', { name: 'Not now' }));

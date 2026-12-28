@@ -47,6 +47,7 @@ describe('WaitsForPicker', () => {
     client.setQueryData(['tickets'], tickets, {
       updatedAt: Date.now() + 60_000,
     });
+
     render(
       <QueryClientProvider client={client}>
         <Form start={start} self={self} />
@@ -72,6 +73,7 @@ describe('WaitsForPicker', () => {
       listedTicket({ key: 'GM-6', title: 'Audit log' }),
       listedTicket({ key: 'GM-8', title: 'Audit export', status: 'ready' }),
     ];
+
     vi.stubGlobal(
       'fetch',
       vi.fn(() => new Promise(() => {})),
@@ -132,6 +134,7 @@ describe('WaitsForPicker', () => {
     const row: HTMLElement = within(screen.getByRole('list', { name: 'Waits for' })).getByRole(
       'listitem',
     );
+
     expect(row).toHaveTextContent('GM-6Audit logIn progress');
   });
 
@@ -237,6 +240,7 @@ describe('WaitsForPicker', () => {
       data: tickets,
       metadata: { limit: 50, page: 1, total: tickets.length },
     };
+
     vi.mocked(fetch).mockImplementation(() => Promise.resolve(new Response(JSON.stringify(page))));
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(options()).toHaveLength(2));

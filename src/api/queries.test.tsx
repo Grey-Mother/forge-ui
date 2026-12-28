@@ -191,6 +191,7 @@ describe('useTicketAction', () => {
       expect(fetchMock.mock.calls[1]?.[1]?.body).toBe(
         '{"status":"in_progress","start_anyway":true}',
       );
+
       expect(list()![0]).toMatchObject({ station: 'plan', status: 'in_progress' });
     });
 
