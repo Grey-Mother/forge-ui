@@ -2,7 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChecksStatus, PullRequest, Role, Run, RunSummary, Ticket } from '../api/types';
 import { toUpdateTicket } from '../components/EditTicketDialog';
@@ -145,6 +145,7 @@ function renderTicket(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[entry]}>
         <ToastProbe />
+        <Link to="/tickets/t2">Another ticket</Link>
         <Suspense fallback="loading">
           <Routes>
             <Route path="/tickets/:id" element={<TicketPage />} />
@@ -813,6 +814,42 @@ describe('the ••• menu', () => {
     expect(writes()).toEqual([
       { url: '/api/v1/tickets/t1', method: 'PATCH', body: { status: 'cancelled' } },
     ]);
+  });
+
+  it('says the ticket was cancelled, and closes the dialog', async () => {
+    const user = userEvent.setup();
+    renderTicket({}, { after: { status: 'cancelled' } });
+    await openMenu(user);
+    await user.click(screen.getByRole('button', { name: 'Cancel ticket' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Cancel GM-007?' }));
+    await user.click(dialog.getByRole('button', { name: 'Cancel ticket' }));
+    await waitFor(() => expect(toastText()).toBe('GM-007 cancelled.'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('names the ticket that was cancelled when another one is open by then', async () => {
+    const user = userEvent.setup();
+    renderTicket();
+    await openMenu(user);
+    const other: Ticket = { ...TICKET, id: 't2', key: 'GM-008', title: 'Another one' };
+    const cancelled: Ticket = { ...TICKET, status: 'cancelled' };
+    let resolve: (answer: Response) => void = () => undefined;
+    const promise: Promise<Response> = new Promise((done) => (resolve = done));
+    const forge = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      if (init?.method === 'PATCH') return promise;
+      if (String(url).endsWith('/tickets/t2')) return Promise.resolve(Response.json(other));
+
+      return forge(url, init);
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Cancel ticket' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Cancel GM-007?' }));
+    await user.click(dialog.getByRole('button', { name: 'Cancel ticket' }));
+    await user.click(screen.getByRole('link', { name: 'Another ticket' }));
+    expect(await screen.findByRole('heading', { name: 'Another one' })).toBeInTheDocument();
+    await act(async () => resolve(Response.json(cancelled)));
+    await waitFor(() => expect(toastText()).toBe('GM-007 cancelled.'));
   });
 
   it('keeps the ticket when the confirm is declined', async () => {

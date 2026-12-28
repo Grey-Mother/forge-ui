@@ -1,6 +1,6 @@
 import type { MouseEvent, ReactNode } from 'react';
-import { useTicketAction } from '../api/queries';
 import type { TicketSummary } from '../api/types';
+import { useTicketAction } from '../api/queries';
 import { toast } from '../lib/toast';
 import { Dialog } from './Dialog';
 
@@ -13,9 +13,9 @@ interface Cancelling {
 
 /** Cancelling the ticket in forge; the dialog closes once forge has answered. */
 export function useCancelTicket(ticket: Cancellable, onClose: () => void): Cancelling {
-  // NOTE: not from `mutate`, which says nothing once the person has left the page.
+  // NOTE: not from `mutate`, and with the key that was sent: the person may be on another page.
   const act: ReturnType<typeof useTicketAction> = useTicketAction({
-    onSuccess: () => toast(`${ticket.key} cancelled.`),
+    onSuccess: (_, sent) => toast(`${sent.ticket.key} cancelled.`),
   });
 
   const cancel = (): void =>
@@ -66,7 +66,7 @@ function CancelButtons({ cancelling, onKeep, onCancel }: CancelButtonsProps): Re
   );
 }
 
-/** Asked before a ticket is cancelled. Who opens it sends the cancel, with `useCancelTicket`. */
+// NOTE: whoever opens it calls `useCancelTicket`, so it can disable its own button too.
 export function CancelTicketDialog({
   ticket,
   cancelling,

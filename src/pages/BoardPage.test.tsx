@@ -1606,7 +1606,9 @@ describe('while forge has yet to answer', () => {
       renderBoard('/?ticket=GM-003');
       const panel = await openTicket();
       await user.click(panel.getByRole('button', STOP));
-      const element: HTMLElement = screen.getByRole('dialog', { name: 'Cancel GM-003?' });
+      const element: HTMLDialogElement = screen.getByRole<HTMLDialogElement>('dialog', {
+        name: 'Cancel GM-003?',
+      });
 
       return { panel, element, dialog: within(element) };
     }
@@ -1642,7 +1644,7 @@ describe('while forge has yet to answer', () => {
       expect(writes()).toEqual([]);
     });
 
-    it.each<{ how: string; leave: (dialog: HTMLElement) => Promise<void> }>([
+    it.each<{ how: string; leave: (dialog: HTMLDialogElement) => Promise<void> }>([
       {
         how: 'Keep ticket',
         leave: (dialog) => user.click(within(dialog).getByRole('button', { name: 'Keep ticket' })),
@@ -1657,7 +1659,7 @@ describe('while forge has yet to answer', () => {
         leave: async (dialog) => {
           await user.keyboard('{Escape}');
           // NOTE: jsdom closes no dialog on Escape, as a browser does.
-          act(() => (dialog as HTMLDialogElement).close());
+          act(() => dialog.close());
         },
       },
     ])('leaves the ticket as it is on $how', async ({ leave }) => {
