@@ -2,8 +2,8 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useCan, useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
 import type { GateKind, OpenGate, Station, Ticket } from '../api/types';
+import { CancelTicketDialog, useCancelTicket } from '../components/CancelTicketDialog';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
-import { Dialog } from '../components/Dialog';
 import { EditTicketDialog } from '../components/EditTicketDialog';
 import { GateDialog, NeedsPerson } from '../components/GateDialog';
 import { FoldedMarkdown, Markdown } from '../components/Markdown';
@@ -69,74 +69,6 @@ const isMerge = (dialog?: TicketDialog): boolean => dialog === 'merge';
 
 const ITEM =
   'hover:bg-panel2 flex h-9 items-center rounded-md px-2.5 text-left text-body whitespace-nowrap';
-
-/** Cancelling the ticket in forge; the dialog closes once forge has answered. */
-function useCancel(ticket: Ticket, onClose: () => void) {
-  const act = useTicketAction();
-  const cancel = () =>
-    act.mutate(
-      { ticket, action: { kind: 'update', body: { status: 'cancelled' } } },
-      { onSuccess: () => toast(`${ticket.key} cancelled.`), onSettled: onClose },
-    );
-
-  return { cancel, cancelling: act.isPending };
-}
-
-/** What forge does on a cancel, said before it is sent: it cannot be taken back. */
-function CancelText() {
-  return (
-    <div className="grid gap-2 p-4 text-body">
-      <p>Cancelling stops the ticket for good. Forge then:</p>
-      <ul className="text-muted grid list-disc gap-1 pl-5">
-        <li>ends the open run as failed,</li>
-        <li>rejects the open gate in your name,</li>
-        <li>closes the pull requests that are not merged.</li>
-      </ul>
-      <p className="text-muted">A cancelled ticket cannot be started again.</p>
-    </div>
-  );
-}
-
-function CancelButtons({
-  cancelling,
-  onKeep,
-  onCancel,
-}: {
-  cancelling: boolean;
-  onKeep: () => void;
-  onCancel: () => void;
-}) {
-  return (
-    <div className="border-line flex justify-end gap-2 border-t px-4 py-3">
-      <button type="button" className="btn" onClick={onKeep} disabled={cancelling}>
-        Keep ticket
-      </button>
-      <button
-        type="button"
-        className="btn bg-bad text-white"
-        disabled={cancelling}
-        onClick={onCancel}
-      >
-        {cancelling ? 'Cancelling…' : 'Cancel ticket'}
-      </button>
-    </div>
-  );
-}
-
-function CancelDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) {
-  const { cancel, cancelling } = useCancel(ticket, onClose);
-  return (
-    <Dialog
-      title={`Cancel ${ticket.key}?`}
-      onClose={onClose}
-      busy={cancelling}
-      className="w-[min(460px,94vw)]"
-    >
-      <CancelText />
-      <CancelButtons cancelling={cancelling} onKeep={onClose} onCancel={cancel} />
-    </Dialog>
-  );
-}
 
 type TicketDialog = 'edit' | 'cancel' | 'merge';
 
@@ -272,6 +204,7 @@ function useTicketMenu(ticket: Ticket) {
 
 function Actions({ ticket }: { ticket: Ticket }) {
   const { menu, dialog, busy, close, pick, onMove, onMerge } = useTicketMenu(ticket);
+  const { cancel, cancelling } = useCancelTicket(ticket, close);
   const [armed, setArmed] = useState(false);
   const canWrite: boolean = useCan('tickets:write');
   const canDelete: boolean = useCan('tickets:delete');
@@ -304,7 +237,14 @@ function Actions({ ticket }: { ticket: Ticket }) {
         </details>
       )}
       {isEdit(dialog) && <EditTicketDialog ticket={ticket} onClose={close} />}
-      {isCancel(dialog) && <CancelDialog ticket={ticket} onClose={close} />}
+      {isCancel(dialog) && (
+        <CancelTicketDialog
+          ticket={ticket}
+          cancelling={cancelling}
+          onCancel={cancel}
+          onClose={close}
+        />
+      )}
       {isMerge(dialog) && (
         <ConfirmMergeDialog ticket={ticket} onConfirm={onMerge} onClose={close} />
       )}
