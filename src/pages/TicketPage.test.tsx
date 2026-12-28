@@ -5,7 +5,9 @@ import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChecksStatus, PullRequest, Role, Run, RunSummary, Ticket } from '../api/types';
+import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toUpdateTicket } from '../components/EditTicketDialog';
+import { linkedTicket, refuseEarlyStarts } from '../test/helpers';
 import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
 import { Component as TicketPage } from './TicketPage';
 
@@ -145,6 +147,7 @@ function renderTicket(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[entry]}>
         <ToastProbe />
+        <StartAnywayDialog />
         <Suspense fallback="loading">
           <Routes>
             <Route path="/tickets/:id" element={<TicketPage />} />
@@ -867,6 +870,26 @@ describe('the ••• menu', () => {
       ]),
     );
     await waitFor(() => expect(toastText()).toBe('GM-007 moved to Plan.'));
+  });
+
+  it('asks before Move to Plan starts a ticket too early', async () => {
+    const user = userEvent.setup();
+    renderTicket(
+      { station: 'intake', status: 'ready' },
+      { after: { station: 'plan', status: 'in_progress' } },
+    );
+    refuseEarlyStarts([linkedTicket()]);
+    await openMenu(user);
+    await user.click(screen.getByRole('button', { name: 'Move to Plan' }));
+    await screen.findByRole('dialog', { name: 'GM-6 is not done yet. Start anyway?' });
+    expect(toastText()).toBe('');
+
+    await user.click(screen.getByRole('button', { name: 'Start anyway' }));
+    await waitFor(() => expect(toastText()).toBe('GM-007 moved to Plan.'));
+    expect(writes().map(({ body }) => body)).toEqual([
+      { status: 'in_progress' },
+      { status: 'in_progress', start_anyway: true },
+    ]);
   });
 
   it('asks before Move to Done, which merges, and does not say moved while forge merges', async () => {

@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { screen } from '@testing-library/react';
 import { createQueryClient } from '../api/queries';
-import type { Me, Permission, Role } from '../api/types';
+import type { LinkedTicket, Me, Permission, Role } from '../api/types';
 import { useToast } from '../lib/toast';
 import { vi } from 'vitest';
 
@@ -29,6 +29,32 @@ export function signedIn(role: Role = 'admin'): QueryClient {
   client.setQueryData(['me'], meAs(role));
 
   return client;
+}
+
+export const linkedTicket = (over: Partial<LinkedTicket> = {}): LinkedTicket => ({
+  id: crypto.randomUUID(),
+  key: 'GM-6',
+  title: 'Audit log',
+  station: 'build',
+  status: 'in_progress',
+  ...over,
+});
+
+const isEarlyStart = (init?: RequestInit): boolean => {
+  const body: string = String(init?.body ?? '');
+
+  return body.includes('"status":"in_progress"') && !body.includes('"start_anyway":true');
+};
+
+/** Refuses each start that is not told to go ahead, as forge does, and leaves the rest as stubbed. */
+export function refuseEarlyStarts(unfinished: LinkedTicket[]): void {
+  const answer = vi.mocked(fetch).getMockImplementation();
+  const refusal: string = JSON.stringify({ description: 'It waits for others', unfinished });
+  vi.mocked(fetch).mockImplementation((url, init) =>
+    isEarlyStart(init) || !answer
+      ? Promise.resolve(new Response(refusal, { status: 409 }))
+      : answer(url, init),
+  );
 }
 
 export interface Write {

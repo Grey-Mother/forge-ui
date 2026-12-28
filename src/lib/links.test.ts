@@ -1,15 +1,11 @@
 import type { LinkedTicket, TicketStatus, TicketSummary } from '../api/types';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { linkedTicket } from '../test/helpers';
 import * as Links from './links';
 
 describe('the links of a ticket', () => {
-  const linked = (key: string, status: TicketStatus = 'in_progress'): LinkedTicket => ({
-    id: crypto.randomUUID(),
-    key,
-    title: `Ticket ${key}`,
-    station: 'build',
-    status,
-  });
+  const linked = (key: string, status: TicketStatus = 'in_progress'): LinkedTicket =>
+    linkedTicket({ key, status });
 
   describe('waitsText', () => {
     it.each<Pick<TicketSummary, 'status' | 'waits_for'> & { name: string; text?: string }>([

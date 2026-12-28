@@ -4,8 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ArtifactSummary, Role, Ticket, TicketSummary } from '../api/types';
+import type { ArtifactSummary, LinkedTicket, Role, Ticket, TicketSummary } from '../api/types';
+import { linkedTicket, refuseEarlyStarts } from '../test/helpers';
 import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
+import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toCreateTicket } from '../components/NewTicketDialog';
 import { Component as BoardPage } from './BoardPage';
 
@@ -128,6 +130,7 @@ function renderBoard(url = '/', role?: Role) {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/tickets/GM-009', url]}>
         <ToastProbe />
+        <StartAnywayDialog />
         <Address />
         <Steps />
         <Suspense fallback="loading">
@@ -1706,6 +1709,23 @@ describe('dragging by keyboard', () => {
     await waitFor(() => expect(toastText()).toBe('GM-001 moved to Plan.'));
   });
 
+  it('puts a card dropped on Plan too early back, and starts it anyway where it was dropped', async () => {
+    reply = { ...TICKETS[0]!, station: 'plan', status: 'in_progress' };
+    refuseEarlyStarts([linkedTicket()]);
+    const user = await drag('Backlog', /Dark theme/, '{ArrowRight}');
+    const dialog = within(await screen.findByRole('dialog', { name: /^GM-6 is not done yet/ }));
+    expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
+    expect((await column('Plan')).queryByText('Dark theme')).toBeNull();
+    expect(toastText()).toBe('');
+
+    await user.click(dialog.getByRole('button', { name: 'Start anyway' }));
+    await waitFor(() => expect(toastText()).toBe('GM-001 moved to Plan.'));
+    expect(writes().map(({ body }) => body)).toEqual([
+      { status: 'in_progress', rank: -1 },
+      { status: 'in_progress', rank: -1, start_anyway: true },
+    ]);
+  });
+
   it('moves a card to an empty lane next door, not past it to a card further on', async () => {
     const data = TICKETS.filter(({ station }) => station !== 'plan');
     const list = { metadata: { ...LIST.metadata, total: data.length }, data };
@@ -1864,4 +1884,72 @@ it('shows, filters and finds creators by the name they go by, with the email on 
   await userEvent.click(screen.getByRole('button', { name: 'Remove the creator filter Captain' }));
   expect(screen.queryByText('by Jonas Levi,')).toBeNull();
   expect(screen.getAllByText('by Captain,').length).toBeGreaterThan(0);
+});
+
+describe('a start that comes too early', () => {
+  let user: User;
+  let unfinished: LinkedTicket[];
+
+  beforeEach(() => {
+    user = userEvent.setup();
+    reply = { ...TICKETS[0]!, station: 'plan', status: 'in_progress' };
+    unfinished = [
+      linkedTicket(),
+      linkedTicket({ key: 'GM-9', title: 'Billing', status: 'failed' }),
+    ];
+    refuseEarlyStarts(unfinished);
+  });
+
+  const TITLE: string = '2 tickets are not done yet. Start anyway?';
+
+  it('asks after the Start button, naming what is not done, and starts it anyway', async () => {
+    renderBoard('/?ticket=GM-001');
+    await user.click((await openTicket()).getByRole('button', { name: /^Start/ }));
+    const dialog = within(await screen.findByRole('dialog', { name: TITLE }));
+    expect(dialog.getByText('GM-001 waits for:')).toBeInTheDocument();
+    expect(dialog.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'GM-6 Audit logIn progress',
+      'GM-9 BillingFailed',
+    ]);
+
+    expect(dialog.getByRole('link', { name: 'GM-6 Audit log' })).toHaveAttribute(
+      'href',
+      `/tickets/${unfinished[0]!.id}`,
+    );
+
+    expect(toastText()).toBe('');
+    await user.click(dialog.getByRole('button', { name: 'Start anyway' }));
+    await waitFor(() => expect(toastText()).toBe('GM-001 moved to Plan.'));
+    expect(writes().map(({ body }) => body)).toEqual([
+      { status: 'in_progress' },
+      { status: 'in_progress', start_anyway: true },
+    ]);
+  });
+
+  it('starts nothing on Not now, and leaves the ticket where it is', async () => {
+    renderBoard('/?ticket=GM-001');
+    await user.click((await openTicket()).getByRole('button', { name: /^Start/ }));
+    await user.click(await screen.findByRole('button', { name: 'Not now' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
+    expect(writes()).toHaveLength(1);
+  });
+
+  it('says why a start told to go ahead was still refused, and puts the card back', async () => {
+    renderBoard('/?ticket=GM-001');
+    await user.click((await openTicket()).getByRole('button', { name: /^Start/ }));
+    const start = await screen.findByRole('button', { name: 'Start anyway' });
+    vi.mocked(fetch).mockImplementation((url) =>
+      Promise.resolve(
+        isList(url)
+          ? new Response(JSON.stringify(LIST))
+          : new Response(JSON.stringify({ description: 'boom' }), { status: 500 }),
+      ),
+    );
+
+    await user.click(start);
+    await waitFor(() => expect(toastText()).toBe('boom'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
+  });
 });

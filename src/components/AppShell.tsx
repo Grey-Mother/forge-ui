@@ -9,6 +9,7 @@ import { AccountMenu } from './AccountMenu';
 import { CommandBar } from './CommandBar';
 import { CommentMode } from './CommentMode';
 import { NotFound } from './NotFound';
+import { StartAnywayDialog } from './StartAnywayDialog';
 import { Icon, RAIL_ITEM, RailLabel } from './ui';
 
 const NAV = [
@@ -167,6 +168,7 @@ export function AppShell() {
         </Suspense>
       </main>
       <Toaster />
+      <StartAnywayDialog />
       {searching && <CommandBar onClose={() => setSearching(false)} />}
       {import.meta.env.DEV && <CommentMode />}
     </div>

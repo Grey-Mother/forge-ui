@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LinkedTicket } from './types';
+import { linkedTicket } from '../test/helpers';
 import * as Api from './index';
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -306,15 +307,7 @@ describe('a start that comes too early', () => {
   };
 
   beforeEach(() => {
-    unfinished = [
-      {
-        id: crypto.randomUUID(),
-        key: 'GM-6',
-        title: 'Rate limit the API',
-        station: 'build',
-        status: 'in_progress',
-      },
-    ];
+    unfinished = [linkedTicket()];
   });
 
   it("keeps forge's reason and the unfinished tickets", async () => {

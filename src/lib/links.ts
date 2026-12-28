@@ -6,7 +6,7 @@ export const WAITS_MAX: number = 20;
 const FOUND_MAX: number = 8;
 
 export const keysOf = (tickets: LinkedTicket[]): string[] => tickets.map((t) => t.key);
-const isSingle = (keys: string[]): boolean => keys.length === 1;
+export const isSingle = (keys: string[]): boolean => keys.length === 1;
 
 type Waiting = Pick<TicketSummary, 'status' | 'waits_for'>;
 type WaitedFor = Pick<TicketSummary, 'status' | 'waited_for_by'>;

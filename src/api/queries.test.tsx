@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { settleStartAsk, useStartAsk } from '../lib/startAnyway';
+import { linkedTicket } from '../test/helpers';
 import { useToast } from '../lib/toast';
 import { ApiError } from '.';
 import {
@@ -151,6 +153,70 @@ describe('useTicketAction', () => {
     expect(list()![0]).toMatchObject({ station: 'plan' });
     await act(async () => answers[0]!(json({ ...LIST[0], ...START.patch })));
     await waitFor(() => expect(stale()).toBe(true));
+  });
+
+  describe('refused as the start comes too early', () => {
+    const tooEarly = (): Response =>
+      json({ description: 'It waits', unfinished: [linkedTicket()] }, 409);
+
+    const ask = () => renderHook(() => useStartAsk()).result;
+
+    it('puts the ticket back and asks, with no toast', async () => {
+      fetchMock.mockResolvedValueOnce(tooEarly());
+      const { result } = setup();
+      const asked = ask();
+      act(() => result.current.act.mutate(START));
+      await waitFor(() => expect(asked.current).toMatchObject({ what: 'GM-001' }));
+      expect(asked.current?.unfinished).toMatchObject([{ key: 'GM-6' }]);
+      expect(list()).toEqual(LIST);
+      expect(result.current.toast).toBe('');
+    });
+
+    it('sends the same start again, and moves the ticket, once what asked is gone', async () => {
+      const onSuccess = vi.fn();
+      fetchMock.mockResolvedValueOnce(tooEarly());
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+      );
+
+      const { result, unmount } = renderHook(() => useTicketAction({ onSuccess }), { wrapper });
+      const asked = ask();
+      act(() => result.current.mutate(START));
+      await waitFor(() => expect(asked.current).toBeDefined());
+      unmount();
+      fetchMock.mockResolvedValueOnce(json({ ...LIST[0], ...START.patch }));
+      act(() => asked.current?.start());
+      await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce());
+      expect(fetchMock.mock.calls[1]?.[1]?.body).toBe(
+        '{"status":"in_progress","start_anyway":true}',
+      );
+      expect(list()![0]).toMatchObject({ station: 'plan', status: 'in_progress' });
+    });
+
+    it('asks about two refused starts one after the other', async () => {
+      fetchMock.mockImplementation(() => Promise.resolve(tooEarly()));
+      const { result } = setup();
+      const asked = ask();
+      act(() => result.current.act.mutate(START));
+      await waitFor(() => expect(asked.current?.what).toBe('GM-001'));
+      act(() => result.current.act.mutate({ ...START, ticket: LIST[1]! }));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(result.current.act.isError).toBe(true));
+      expect(asked.current?.what).toBe('GM-001');
+      act(() => settleStartAsk(asked.current!));
+      expect(asked.current?.what).toBe('GM-002');
+      act(() => settleStartAsk(asked.current!));
+      expect(asked.current).toBeUndefined();
+    });
+
+    it('asks nothing on another 409, and says why', async () => {
+      fetchMock.mockResolvedValueOnce(json({ description: 'It has already been started' }, 409));
+      const { result } = setup();
+      const asked = ask();
+      act(() => result.current.act.mutate(START));
+      await waitFor(() => expect(result.current.toast).toBe('It has already been started'));
+      expect(asked.current).toBeUndefined();
+    });
   });
 
   it('does not take an approve back when only the read after it fails', async () => {

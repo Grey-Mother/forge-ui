@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Station, RunSummary, TicketStatus, TicketSummary } from '../api/types';
 import type { ChecksStatus, GateKind, PullRequest, RiskLevel } from '../api/types';
 import type { LinkedTicket, UpdateTicket } from '../api/types';
+import { linkedTicket } from '../test/helpers';
 import * as Board from './board';
 import { doingOf, stationSteps } from './pipeline';
 
@@ -531,13 +532,7 @@ describe('order', () => {
 });
 
 describe('a ticket that waits for others', () => {
-  const linked = (status: TicketStatus): LinkedTicket => ({
-    id: crypto.randomUUID(),
-    key: 'GM-6',
-    title: 'Audit log',
-    station: 'build',
-    status,
-  });
+  const linked = (status: TicketStatus): LinkedTicket => linkedTicket({ status });
 
   it.each<{ name: string; over: Partial<TicketSummary>; ready: boolean }>([
     { name: 'all are done', over: { waits_for: [linked('done'), linked('done')] }, ready: true },
