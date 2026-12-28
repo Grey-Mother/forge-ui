@@ -712,20 +712,20 @@ describe('useSaveAgentSettings', () => {
     });
   });
 
-  it('is not undone by a read from before it, also when the read after it fails', async () => {
+  it('keeps a saved choice when a read from before it lands during the next save', async () => {
     const hook: Hook = await setup();
     let answerRead: (response: Response) => void = () => {};
     held = new Promise((resolve) => (answerRead = resolve));
     act(() => void qc.invalidateQueries({ queryKey: ['pipeline'] }));
     await waitFor(() => expect(reads).toBe(2));
     act(() => hook.current.save.mutate({ name: 'planner', body: { effort: 'max' } }));
+    act(() => hook.current.save.mutate({ name: 'planner', body: { model: 'sonnet' } }));
     await waitFor(() => expect(sent).toHaveLength(1));
-    held = undefined;
-    saved = undefined;
-    await act(async () => answerRead(json(pipelineWith())));
     await answer(0, json({}));
-    await waitFor(() => expect(reads).toBe(3));
-    expect(shown(hook).effort).toBe('max');
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await act(async () => answerRead(json(pipelineWith())));
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    expect(shown(hook)).toMatchObject({ effort: 'max', model: 'sonnet' });
   });
 
   it('sends the name of an agent as one part of the path', async () => {
