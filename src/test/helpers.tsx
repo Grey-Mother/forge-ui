@@ -12,7 +12,7 @@ const PERMISSIONS: Record<Role, Permission[]> = {
   viewer: [],
   member: MEMBER,
   approver: APPROVER,
-  admin: [...APPROVER, 'tickets:delete', 'artifacts:delete', 'users:manage'],
+  admin: [...APPROVER, 'tickets:delete', 'artifacts:delete', 'models:manage', 'users:manage'],
 };
 
 export const meAs = (role: Role): Me => ({
