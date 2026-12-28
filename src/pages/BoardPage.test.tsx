@@ -115,6 +115,7 @@ const openTicket = async () =>
   within(await screen.findByRole('complementary', { name: 'Open ticket' }));
 
 type User = ReturnType<typeof userEvent.setup>;
+type Panel = Awaited<ReturnType<typeof openTicket>>;
 
 /** A merge takes two presses, on two buttons. */
 async function merge(user: User, panel: Awaited<ReturnType<typeof openTicket>>): Promise<void> {
@@ -543,6 +544,84 @@ it('sends nothing until the ticket has all it needs, and says what is next', asy
   expect(panel.getByText(/^Ready\. A person approves/)).toBeInTheDocument();
 });
 
+describe('the line under the title of a new ticket', () => {
+  const field = (name: RegExp): HTMLElement => screen.getByRole('textbox', { name });
+
+  it('goes to the field it asks for when pressed', async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+    const panel = await openTicket();
+    await user.click(panel.getByRole('heading', { name: 'Ticket' }));
+    expect(field(/^Title/)).not.toHaveFocus();
+    await user.click(panel.getByText('What should the factory build?'));
+    expect(field(/^Title/)).toHaveFocus();
+    await user.keyboard('T');
+    await user.click(panel.getByText('Describe the change'));
+    expect(field(/^Description/)).toHaveFocus();
+    await user.keyboard('D');
+    await user.click(panel.getByText('How will we know it’s done?'));
+    expect(field(/^Definition of done/)).toHaveFocus();
+    await user.keyboard('- ');
+    await user.click(panel.getByText('How will we know it’s done?'));
+    expect(field(/^Definition of done/)).toHaveFocus();
+    await user.keyboard('one');
+    const ready = panel.getByText(/^Ready\. A person approves the plan and the code/);
+    expect(ready.closest('label')).toBeNull();
+    await user.click(ready);
+    expect(panel.getByRole('form', { name: 'New ticket' })).toHaveFocus();
+    expect(writes()).toEqual([]);
+  });
+
+  it.each([
+    {
+      name: 'the "Ticket" heading',
+      press: (panel: Panel) => panel.getByRole('heading', { name: 'Ticket' }),
+    },
+    { name: 'the Ready line', press: (panel: Panel) => panel.getByText(/^Ready\./) },
+  ])('keeps the board keys out of the panel after a press on $name', async ({ press }) => {
+    const user = userEvent.setup();
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+    const panel = await openTicket();
+    await write(user);
+    await user.click(press(panel));
+    const before = address();
+    await user.keyboard('fv/n');
+    expect(screen.queryByRole('dialog', { name: 'Filter the board' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'All tickets by station' })).toBeNull();
+    expect(screen.getByRole('searchbox', { name: 'Search tickets' })).not.toHaveFocus();
+    expect(address()).toBe(before);
+    expect(writes()).toEqual([]);
+  });
+
+  it('still closes on Escape after a press in the panel, and keeps the draft', async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+    const panel = await openTicket();
+    await user.keyboard('T');
+    await user.click(panel.getByRole('heading', { name: 'Ticket' }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('form')).toBeNull());
+    expect(address()).toBe('');
+    await user.keyboard('n');
+    expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue('T');
+  });
+
+  it('leaves the board keys to the board while a card has the focus', async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: 'New ticket' }));
+    await openTicket();
+    act(() => screen.getByRole('button', { name: /Audit log/ }).focus());
+    await user.keyboard('v');
+    expect(
+      await screen.findByRole('region', { name: 'All tickets by station' }),
+    ).toBeInTheDocument();
+  });
+});
+
 it.each([
   {
     button: 'Save to backlog',
@@ -630,6 +709,15 @@ describe('with several organizations', () => {
       status: 'ready',
       organization: 'acme-labs',
     });
+  });
+
+  it('goes to the organization picker when its line is pressed', async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await fillTicket(user);
+    const picker = await screen.findByRole('combobox', { name: /GitHub organization/ });
+    await user.click(screen.getByText('Which GitHub organization is it for?'));
+    expect(picker).toHaveFocus();
   });
 
   it('offers the organization of the last new ticket again, and none that forge no longer has', async () => {
