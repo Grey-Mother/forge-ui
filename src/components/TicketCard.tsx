@@ -75,7 +75,7 @@ const REVIEW: Record<GateKind, string> = {
 
 const FOOT = 'mx-[-14px] mt-0.5 mb-[-13px] flex h-[43px] items-center gap-2 px-3.5 font-medium';
 
-const NOTE = 'border-line mt-0.5 border-t pt-2.5 text-[12.5px] font-medium';
+const NOTE: string = 'border-line mt-0.5 border-t pt-2.5 text-[12.5px] font-medium';
 
 /** What the ticket waits for. The card itself opens it, so for a person this is the same press. */
 function CardAsk({ ticket }: { ticket: TicketSummary }) {
@@ -147,8 +147,7 @@ function CardFoot({ ticket }: { ticket: TicketSummary }) {
 // NOTE: plain text, as the card is a button and can hold no links.
 function CardLinks({ ticket }: { ticket: TicketSummary }): ReactNode {
   const texts: (string | undefined)[] = [waitsText(ticket), waitedText(ticket)];
-
-  return texts.map(
+  const notes: ReactNode[] = texts.map(
     (text) =>
       text && (
         <p key={text} title={text} className="text-muted flex-none truncate text-[12.5px]">
@@ -156,6 +155,8 @@ function CardLinks({ ticket }: { ticket: TicketSummary }): ReactNode {
         </p>
       ),
   );
+
+  return notes;
 }
 
 /** How much of a description shows before what the search found in it. */

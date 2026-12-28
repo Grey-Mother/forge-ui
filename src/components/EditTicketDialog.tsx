@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { useEditTicket } from '../api/queries';
 import { RISK_LEVELS } from '../api/types';
-import type { LinkedTicket } from '../api/types';
 import type { CreateTicket, Risk, RiskLevel, Ticket, UpdateTicket } from '../api/types';
+import type { LinkedTicket } from '../api/types';
 import { isBacklog, plainReason } from '../lib/board';
 import { keysOf } from '../lib/links';
 import { nudge } from '../lib/nudge';
@@ -81,14 +81,13 @@ function choiceChanges(next: CreateTicket, changed: (name: string) => boolean): 
   return body;
 }
 
-/** The tickets it waits for, when they are not the same ones as before in whatever order. */
+const isSameSet = (a: string[], b: string[]): boolean =>
+  a.length === b.length && a.every((key) => b.includes(key));
+
 function linksChange(was: LinkedTicket[] = [], now: LinkedTicket[] = was): UpdateTicket {
   const waits_for: string[] = keysOf(now);
   const before: string[] = keysOf(was);
-  const same: boolean =
-    before.length === waits_for.length && before.every((key) => waits_for.includes(key));
-
-  const body: UpdateTicket = { ...(!same && { waits_for }) };
+  const body: UpdateTicket = { ...(!isSameSet(before, waits_for) && { waits_for }) };
 
   return body;
 }

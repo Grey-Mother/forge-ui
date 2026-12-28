@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { LinkedTicket } from './types';
 import { linkedTicket } from '../test/helpers';
+import type { LinkedTicket, Ticket } from './types';
 import * as Api from './index';
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -294,19 +294,24 @@ it('lists the organizations forge works with, and none for a forge from before i
 });
 
 describe('a start that comes too early', () => {
-  const DESCRIPTION: string = "Ticket 't1' waits for tickets that are not done";
+  const DESCRIPTION: string = 'It waits for tickets that are not done';
+  const FALLBACK: string = 'Forge answered 409.';
+  let id: string;
   let unfinished: LinkedTicket[];
 
   const refusalOf = async (response: Response): Promise<unknown> => {
     fetchMock.mockResolvedValue(response);
-    const refusal: unknown = await Api.updateTicket('t1', { status: 'in_progress' }).catch(
-      (error: unknown) => error,
-    );
+    try {
+      const started: Ticket = await Api.updateTicket(id, { status: 'in_progress' });
 
-    return refusal;
+      return started;
+    } catch (refusal) {
+      return refusal;
+    }
   };
 
   beforeEach(() => {
+    id = crypto.randomUUID();
     unfinished = [linkedTicket()];
   });
 
@@ -318,14 +323,22 @@ describe('a start that comes too early', () => {
   });
 
   it.each([
-    { name: 'no list', body: JSON.stringify({ description: DESCRIPTION }) },
-    { name: 'an empty list', body: JSON.stringify({ description: DESCRIPTION, unfinished: [] }) },
-    { name: 'no array', body: JSON.stringify({ description: DESCRIPTION, unfinished: 'GM-6' }) },
-    { name: 'no JSON', body: '<html>Conflict</html>' },
-    { name: 'null', body: 'null' },
-  ])('has no unfinished tickets for a body with $name', async ({ body }) => {
+    { name: 'no list', body: JSON.stringify({ description: DESCRIPTION }), message: DESCRIPTION },
+    {
+      name: 'an empty list',
+      body: JSON.stringify({ description: DESCRIPTION, unfinished: [] }),
+      message: DESCRIPTION,
+    },
+    {
+      name: 'no array',
+      body: JSON.stringify({ description: DESCRIPTION, unfinished: 'GM-6' }),
+      message: DESCRIPTION,
+    },
+    { name: 'no JSON', body: '<html>Conflict</html>', message: FALLBACK },
+    { name: 'null', body: 'null', message: FALLBACK },
+  ])('has no unfinished tickets for a body with $name', async ({ body, message }) => {
     const refusal: unknown = await refusalOf(new Response(body, { status: 409 }));
-    expect(refusal).toMatchObject({ status: 409 });
+    expect(refusal).toMatchObject({ status: 409, message });
     expect(Api.unfinishedOf(refusal)).toBeUndefined();
   });
 

@@ -2,16 +2,18 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
-  Link,
-  MemoryRouter,
-  Route,
-  RouterProvider,
-  Routes,
   createMemoryRouter,
+  RouterProvider,
+  MemoryRouter,
+  Routes,
+  Route,
+  Link,
 } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { linkedTicket, meAs, signedIn } from '../test/helpers';
-import { useTicketAction } from '../api/queries';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useTicketAction, type TicketChange } from '../api/queries';
+import type { UpdateTicket } from '../api/types';
+import type { ReactNode } from 'react';
 import { AppShell, PageError, RouteError } from './AppShell';
 import { Dialog } from './Dialog';
 
@@ -176,14 +178,20 @@ it.each([
 });
 
 describe('a start refused after the person left its page', () => {
-  const body = { status: 'in_progress' } as const;
+  const body: UpdateTicket = { status: 'in_progress' };
+  let id: string;
+
+  beforeEach(() => {
+    id = crypto.randomUUID();
+  });
+
   const sent = (): unknown[] =>
     fetchMock.mock.calls.filter(([, init]) => init?.method).map(([, init]) => init?.body);
 
-  const Starter = () => {
-    const act = useTicketAction();
-    const ticket = { id: 't7', key: 'GM-7' };
-    const start = () => act.mutate({ ticket, action: { kind: 'update', body } });
+  const Starter = (): ReactNode => {
+    const act: ReturnType<typeof useTicketAction> = useTicketAction();
+    const ticket: TicketChange['ticket'] = { id, key: 'GM-7' };
+    const start = (): void => act.mutate({ ticket, action: { kind: 'update', body } });
 
     return (
       <>

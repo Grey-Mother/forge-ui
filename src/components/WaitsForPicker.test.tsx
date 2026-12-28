@@ -1,28 +1,28 @@
 import {
-  act,
   createEvent,
   fireEvent,
+  waitFor,
   render,
   screen,
-  waitFor,
   within,
+  act,
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import type { LinkedTicket, TicketSummary } from '../api/types';
-import { QueryClientProvider } from '@tanstack/react-query';
-import { linkedTicket, signedIn } from '../test/helpers';
-import { WaitsForPicker } from './WaitsForPicker';
+import type { LinkedTicket, Page, TicketSummary } from '../api/types';
+import { linkedTicket, listedTicket, signedIn } from '../test/helpers';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { WaitsForPicker } from './WaitsForPicker';
+import { useState, type ReactNode } from 'react';
 
 describe('WaitsForPicker', () => {
   const FULL: string = 'A ticket can wait for at most 20 others';
   let user: ReturnType<typeof userEvent.setup>;
   let onChange: Mock<(next: LinkedTicket[]) => void>;
   let onSubmit: Mock<() => void>;
-  let tickets: LinkedTicket[];
+  let tickets: TicketSummary[];
 
-  const Form = ({ start, self }: { start: LinkedTicket[]; self?: string }) => {
+  const Form = ({ start, self }: { start: LinkedTicket[]; self?: string }): ReactNode => {
     const [picked, setPicked] = useState<LinkedTicket[]>(start);
     const change = (next: LinkedTicket[]): void => {
       onChange(next);
@@ -42,9 +42,9 @@ describe('WaitsForPicker', () => {
     );
   };
 
-  const show = (start: LinkedTicket[] = [], self?: string) => {
-    const client = signedIn();
-    client.setQueryData(['tickets'], tickets as TicketSummary[], {
+  const show = (start: LinkedTicket[] = [], self?: string): QueryClient => {
+    const client: QueryClient = signedIn();
+    client.setQueryData(['tickets'], tickets, {
       updatedAt: Date.now() + 60_000,
     });
     render(
@@ -68,9 +68,9 @@ describe('WaitsForPicker', () => {
     onChange = vi.fn();
     onSubmit = vi.fn();
     tickets = [
-      linkedTicket({ key: 'GM-60', title: 'Billing export', status: 'done' }),
-      linkedTicket({ key: 'GM-6', title: 'Audit log' }),
-      linkedTicket({ key: 'GM-8', title: 'Audit export', status: 'ready' }),
+      listedTicket({ key: 'GM-60', title: 'Billing export', status: 'done' }),
+      listedTicket({ key: 'GM-6', title: 'Audit log' }),
+      listedTicket({ key: 'GM-8', title: 'Audit export', status: 'ready' }),
     ];
     vi.stubGlobal(
       'fetch',
@@ -129,12 +129,14 @@ describe('WaitsForPicker', () => {
 
   it('shows a picked ticket as it is now', () => {
     show([{ ...tickets[1]!, title: 'Old title', status: 'ready' }]);
-    const row = within(screen.getByRole('list', { name: 'Waits for' })).getByRole('listitem');
+    const row: HTMLElement = within(screen.getByRole('list', { name: 'Waits for' })).getByRole(
+      'listitem',
+    );
     expect(row).toHaveTextContent('GM-6Audit logIn progress');
   });
 
   it('keeps the active ticket when a poll reorders the list', async () => {
-    const client = show();
+    const client: QueryClient = show();
     await user.type(field(), 'audit{ArrowDown}');
     act(() => void client.setQueryData(['tickets'], tickets.toReversed()));
     await waitFor(() => expect(options()[0]).toContain('GM-8'));
@@ -144,12 +146,12 @@ describe('WaitsForPicker', () => {
   it('takes Escape only while its list is open', async () => {
     show();
     await user.type(field(), 'audit');
-    const first = createEvent.keyDown(field(), { key: 'Escape' });
+    const first: Event = createEvent.keyDown(field(), { key: 'Escape' });
     fireEvent(field(), first);
     expect(first.defaultPrevented).toBe(true);
     expect(options()).toEqual([]);
     expect(field()).toHaveValue('audit');
-    const second = createEvent.keyDown(field(), { key: 'Escape' });
+    const second: Event = createEvent.keyDown(field(), { key: 'Escape' });
     fireEvent(field(), second);
     expect(second.defaultPrevented).toBe(false);
   });
@@ -171,7 +173,7 @@ describe('WaitsForPicker', () => {
   ])('leaves $name alone', async ({ init }) => {
     show();
     await user.type(field(), 'audit');
-    const event = createEvent.keyDown(field(), init);
+    const event: Event = createEvent.keyDown(field(), init);
     fireEvent(field(), event);
     expect(event.defaultPrevented).toBe(false);
     expect(onChange).not.toHaveBeenCalled();
@@ -196,6 +198,7 @@ describe('WaitsForPicker', () => {
     const picked: LinkedTicket[] = Array.from({ length: 20 }, (_, i) =>
       linkedTicket({ key: `GM-${100 + i}` }),
     );
+
     show(picked);
     expect(field()).toHaveAttribute('readonly');
     expect(field()).toHaveAccessibleDescription(FULL);
@@ -207,18 +210,33 @@ describe('WaitsForPicker', () => {
     expect(screen.queryByText(FULL)).toBeNull();
   });
 
+  it('takes the 20th, and then no more', async () => {
+    const picked: LinkedTicket[] = Array.from({ length: 19 }, () => linkedTicket());
+    show(picked);
+    await user.type(field(), 'gm-60{Enter}');
+    expect(pickedKeys()).toHaveLength(20);
+    expect(field()).toHaveAttribute('readonly');
+    expect(field()).toHaveFocus();
+    expect(field()).toHaveAccessibleDescription(FULL);
+  });
+
   it('says when the tickets cannot be read, and reads them again when asked', async () => {
     vi.mocked(fetch).mockImplementation(() =>
       Promise.resolve(new Response('{"description":"down"}', { status: 401 })),
     );
+
     render(
       <QueryClientProvider client={signedIn()}>
         <Form start={[]} />
       </QueryClientProvider>,
     );
+
     await user.type(field(), 'audit');
     expect(await screen.findByRole('alert')).toHaveTextContent('Can’t show tickets right now');
-    const page = { data: tickets, metadata: { limit: 50, page: 1, total: tickets.length } };
+    const page: Page<TicketSummary> = {
+      data: tickets,
+      metadata: { limit: 50, page: 1, total: tickets.length },
+    };
     vi.mocked(fetch).mockImplementation(() => Promise.resolve(new Response(JSON.stringify(page))));
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(options()).toHaveLength(2));
@@ -231,6 +249,7 @@ describe('WaitsForPicker', () => {
         <Form start={[]} />
       </QueryClientProvider>,
     );
+
     await user.type(field(), 'audit');
     expect(screen.getByRole('status')).toHaveTextContent('Loading tickets…');
   });

@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { screen } from '@testing-library/react';
+import { screen, type BoundFunctions, type queries } from '@testing-library/react';
 import { createQueryClient } from '../api/queries';
-import type { LinkedTicket, Me, Permission, Role } from '../api/types';
+import type { LinkedTicket, Me, Permission, Role, TicketSummary } from '../api/types';
 import { useToast } from '../lib/toast';
 import { vi } from 'vitest';
 
@@ -31,6 +31,25 @@ export function signedIn(role: Role = 'admin'): QueryClient {
   return client;
 }
 
+export type Within = BoundFunctions<typeof queries>;
+
+export const listedTicket = (over: Partial<TicketSummary> = {}): TicketSummary => ({
+  description: 'What to build',
+  type: 'feature',
+  origin: 'ui',
+  repositories: [],
+  tags: [],
+  dod: ['Done'],
+  pipeline: { id: crypto.randomUUID(), config: '9f2c1e7ab04d5c63', version: 1 },
+  user_id: 'maya',
+  rank: 0,
+  auto_approve: false,
+  created: '2026-12-08T10:15:00.000Z',
+  modified: '2026-12-08T10:15:00.000Z',
+  ...linkedTicket(),
+  ...over,
+});
+
 export const linkedTicket = (over: Partial<LinkedTicket> = {}): LinkedTicket => ({
   id: crypto.randomUUID(),
   key: 'GM-6',
@@ -40,15 +59,19 @@ export const linkedTicket = (over: Partial<LinkedTicket> = {}): LinkedTicket => 
   ...over,
 });
 
+const isStart = (body: string): boolean => body.includes('"status":"in_progress"');
+const isToldToGoAhead = (body: string): boolean => body.includes('"start_anyway":true');
+
 const isEarlyStart = (init?: RequestInit): boolean => {
   const body: string = String(init?.body ?? '');
+  const isEarly: boolean = isStart(body) && !isToldToGoAhead(body);
 
-  return body.includes('"status":"in_progress"') && !body.includes('"start_anyway":true');
+  return isEarly;
 };
 
 /** Refuses each start that is not told to go ahead, as forge does, and leaves the rest as stubbed. */
 export function refuseEarlyStarts(unfinished: LinkedTicket[]): void {
-  const answer = vi.mocked(fetch).getMockImplementation();
+  const answer: typeof fetch | undefined = vi.mocked(fetch).getMockImplementation();
   const refusal: string = JSON.stringify({ description: 'It waits for others', unfinished });
   vi.mocked(fetch).mockImplementation((url, init) =>
     isEarlyStart(init) || !answer

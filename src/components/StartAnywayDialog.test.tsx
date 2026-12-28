@@ -5,15 +5,17 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { StartAnywayDialog } from './StartAnywayDialog';
 import userEvent from '@testing-library/user-event';
 import type { LinkedTicket } from '../api/types';
-import { linkedTicket } from '../test/helpers';
+import { linkedTicket, type Within } from '../test/helpers';
+import type { ReactNode } from 'react';
 
 describe('StartAnywayDialog', () => {
   let user: ReturnType<typeof userEvent.setup>;
   let start: Mock<() => void>;
   let ticket: LinkedTicket;
 
-  const Where = () => <output aria-label="where">{useLocation().pathname}</output>;
+  const Where = (): ReactNode => <output aria-label="where">{useLocation().pathname}</output>;
   const where = (): string | null => screen.getByRole('status', { name: 'where' }).textContent;
+  const isEnter = (how: string): boolean => how === 'Enter';
   const button = (name: string): HTMLElement => screen.getByRole('button', { name });
   const ask = (over: Partial<StartAsk> = {}): void =>
     act(() => askStartAnyway({ what: 'GM-7', unfinished: [ticket], start, ...over }));
@@ -46,7 +48,7 @@ describe('StartAnywayDialog', () => {
 
   it('lists what the ticket waits for, with its status', () => {
     ask();
-    const dialog = within(screen.getByRole('dialog'));
+    const dialog: Within = within(screen.getByRole('dialog'));
     expect(dialog.getByText('GM-7 waits for:')).toBeInTheDocument();
     expect(dialog.getByRole('listitem')).toHaveTextContent('GM-6 Audit logIn progress');
   });
@@ -97,11 +99,16 @@ describe('StartAnywayDialog', () => {
     expect(button('Not now')).toHaveFocus();
   });
 
-  it('follows a link, and starts nothing', async () => {
-    ask();
-    await user.click(screen.getByRole('link', { name: 'GM-6 Audit log' }));
-    expect(where()).toBe(`/tickets/${ticket.id}`);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(start).not.toHaveBeenCalled();
-  });
+  it.each([{ how: 'a click' }, { how: 'Enter' }])(
+    'follows a link on $how, and starts nothing',
+    async ({ how }) => {
+      ask();
+      const link: HTMLElement = screen.getByRole('link', { name: 'GM-6 Audit log' });
+      link.focus();
+      await (isEnter(how) ? user.keyboard('{Enter}') : user.click(link));
+      expect(where()).toBe(`/tickets/${ticket.id}`);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(start).not.toHaveBeenCalled();
+    },
+  );
 });

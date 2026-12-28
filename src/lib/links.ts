@@ -1,9 +1,6 @@
-import type { LinkedTicket, TicketSummary } from '../api/types';
 import { isDone, isOver, unfinishedWaits, wordsOf } from './board';
-
-/** The most tickets forge lets one wait for. */
-export const WAITS_MAX: number = 20;
-const FOUND_MAX: number = 8;
+import type { LinkedTicket, TicketSummary } from '../api/types';
+import { FOUND_MAX, FOUND_PLACE } from './constants';
 
 export const keysOf = (tickets: LinkedTicket[]): string[] => tickets.map((t) => t.key);
 export const isSingle = (keys: string[]): boolean => keys.length === 1;
@@ -20,8 +17,9 @@ export function waitsText(t: Waiting): string | undefined {
 }
 
 export function waitedText(t: WaitedFor): string | undefined {
+  const { waited_for_by = [] } = t;
   // NOTE: one that is done or cancelled waits for nothing any more.
-  const waiters: LinkedTicket[] = (t.waited_for_by ?? []).filter((by) => !isOver(by));
+  const waiters: LinkedTicket[] = waited_for_by.filter((by) => !isOver(by));
   const keys: string[] = keysOf(waiters);
   if (isDone(t) || !keys.length) return undefined;
   const text: string = `${keys.join(', ')} ${isSingle(keys) ? 'waits' : 'wait'} for it`;
@@ -40,15 +38,13 @@ const holdsAll = ({ key, title }: Named, words: string[]): boolean => {
   return holds;
 };
 
-/** Lower is higher in the list. */
 function placeOf(t: TicketSummary, q: string): number {
-  if (isNamed(t, q)) return 0;
-  const place: number = isOver(t) ? 2 : 1;
+  if (isNamed(t, q)) return FOUND_PLACE.named;
+  const place: number = isOver(t) ? FOUND_PLACE.over : FOUND_PLACE.open;
 
   return place;
 }
 
-/** The tickets with every word of `q` in their key or title, but those whose id is in `leftOut`. */
 export function findToLink(
   tickets: TicketSummary[],
   q: string,

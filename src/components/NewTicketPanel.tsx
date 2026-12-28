@@ -286,16 +286,23 @@ function checked(draft: TicketDraft, status: Start, organization?: string): Chec
   // NOTE: a repeated tag is only dropped; one that is still in the field needs fixing.
   if (tag) return { fix: { tags, tag, tagProblem } };
   const body = toCreateTicket({ ...text, tags: tags.join(','), status, organization });
-  if (isInvalid(body)) return { problem: Object.values(body.problems).join(' ') };
+  if (isInvalid(body)) {
+    const problem: string = Object.values(body.problems).join(' ');
+
+    return { problem };
+  }
+
   const waits_for: string[] = keysOf(waitsFor);
   const result: Checked = { body: { ...body, ...(waits_for.length && { waits_for }) } };
 
   return result;
 }
 
+type SendTicket = ReturnType<typeof useCreateTicket>;
+
 /** Sends a new ticket. One that forge refuses to start as it comes too early is asked about. */
-function useSendTicket(onProblem: (message: string) => void, onCreated: () => void) {
-  const create = useCreateTicket({
+function useSendTicket(onProblem: (message: string) => void, onCreated: () => void): SendTicket {
+  const create: SendTicket = useCreateTicket({
     onSuccess: (ticket) => {
       toast(createdText(ticket));
       onCreated();
@@ -304,7 +311,12 @@ function useSendTicket(onProblem: (message: string) => void, onCreated: () => vo
       const { message } = refusal;
       const unfinished: LinkedTicket[] | undefined = unfinishedOf(refusal);
       const start = (): void => create.mutate({ ...sent, start_anyway: true });
-      if (unfinished) return askStartAnyway({ what: 'The new ticket', unfinished, start });
+      if (unfinished) {
+        askStartAnyway({ what: 'The new ticket', unfinished, start });
+
+        return;
+      }
+
       onProblem(message);
       toast(`New ticket: ${message}`);
     },
@@ -326,7 +338,7 @@ interface Creating {
 export function useCreate({ draft, onDraft }: Editing, onCreated: () => void): Creating {
   const [problem, setProblem] = useState<string>();
   const { organization, unknown, askAgain } = useOrganizationChoice(draft.organization);
-  const create = useSendTicket(setProblem, onCreated);
+  const create: SendTicket = useSendTicket(setProblem, onCreated);
   const pending: boolean = useIsCreating();
   const submit = (status: Start) => {
     if (nextStep(draft, organization) || pending) return;

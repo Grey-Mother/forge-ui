@@ -1,4 +1,5 @@
 import {
+  type UseMutationResult,
   skipToken,
   useSuspenseQuery,
   useQueryClient,
@@ -8,7 +9,6 @@ import {
   QueryClient,
   QueryCache,
   useMutation,
-  type UseMutationResult,
   useQueries,
   useQuery,
 } from '@tanstack/react-query';
@@ -511,9 +511,11 @@ function sayRefusal(
   const { ticket, action } = change;
   const unfinished: LinkedTicket[] | undefined = api.unfinishedOf(error);
   if (unfinished) {
-    const start = (): void => send({ ...change, action: startedAnyway(action) });
+    const again: TicketChange = { ...change, action: startedAnyway(action) };
+    const start = (): void => send(again);
+    askStartAnyway({ what: ticket.key, unfinished, start });
 
-    return askStartAnyway({ what: ticket.key, unfinished, start });
+    return;
   }
 
   const reason: string = plainReason(error.message, ticket);

@@ -13,19 +13,7 @@ import { TicketLinks } from '../components/TicketLinks';
 import { TryAgain } from '../components/TryAgain';
 import { PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
 import { Who } from '../components/Who';
-import {
-  columnName,
-  isSettled,
-  isReadyToStart,
-  isWaitingForChecks,
-  isStopped,
-  mergeErrorOf,
-  mergesOnMove,
-  moveOf,
-  standingOf,
-  withoutGate,
-  type Move,
-} from '../lib/board';
+import * as Board from '../lib/board';
 import { ago, cx, dateTime } from '../lib/format';
 import { STATION_LABEL } from '../lib/pipeline';
 import { toast } from '../lib/toast';
@@ -157,9 +145,9 @@ function MoveItem({
   busy,
   onMove,
 }: {
-  move: Move;
+  move: Board.Move;
   busy: boolean;
-  onMove: (move: Move) => void;
+  onMove: (move: Board.Move) => void;
 }) {
   return (
     <button
@@ -169,7 +157,7 @@ function MoveItem({
       disabled={busy}
       onClick={() => onMove(move)}
     >
-      Move to {columnName(move.to)}
+      Move to {Board.columnName(move.to)}
     </button>
   );
 }
@@ -183,13 +171,13 @@ function TicketMenuItems({
   onMove,
 }: {
   ticket: Ticket;
-  move?: Move;
+  move?: Board.Move;
   busy: boolean;
   onPick: (dialog: TicketDialog) => void;
-  onMove: (move: Move) => void;
+  onMove: (move: Board.Move) => void;
 }) {
   // NOTE: forge takes no edit and no cancel on a done or cancelled ticket.
-  const open: boolean = !isSettled(ticket);
+  const open: boolean = !Board.isSettled(ticket);
   return (
     <>
       {open && <MenuItem onClick={() => onPick('edit')}>Edit</MenuItem>}
@@ -245,17 +233,17 @@ function useTicketMenu(ticket: Ticket) {
   const act = useTicketAction();
   const menu = useRef<HTMLDetailsElement>(null);
   const [dialog, setDialog] = useState<TicketDialog>();
-  const [merge, setMerge] = useState<Move>();
+  const [merge, setMerge] = useState<Board.Move>();
   const close = () => setDialog(undefined);
   const pick = (which: TicketDialog) => {
     menu.current?.removeAttribute('open');
     setDialog(which);
   };
 
-  const send = (move: Move) => act.mutate({ ticket, action: move.action, to: move.to });
+  const send = (move: Board.Move) => act.mutate({ ticket, action: move.action, to: move.to });
   // NOTE: a move to Done merges the pull requests, so it asks first, and keeps the move it asked about.
-  const onMove = (move: Move) => {
-    if (!mergesOnMove(move)) {
+  const onMove = (move: Board.Move) => {
+    if (!Board.mergesOnMove(move)) {
       menu.current?.removeAttribute('open');
       send(move);
       return;
@@ -279,7 +267,7 @@ function Actions({ ticket }: { ticket: Ticket }) {
   const canWrite: boolean = useCan('tickets:write');
   const canDelete: boolean = useCan('tickets:delete');
   const canDecide: boolean = useCan('gates:decide');
-  const move: Move | undefined = moveOf(canDecide ? ticket : withoutGate(ticket));
+  const move: Board.Move | undefined = Board.moveOf(canDecide ? ticket : Board.withoutGate(ticket));
   return (
     <>
       {(canWrite || canDelete) && (
@@ -439,11 +427,11 @@ function GateFooter({
 }
 
 function Standing({ ticket }: { ticket: Ticket }): ReactNode {
-  const standing: string = standingOf(ticket);
-  if (isStopped(ticket)) return <span className="text-bad text-caption">{standing}</span>;
-  if (isReadyToStart(ticket)) return <span className="text-ok text-caption">{standing}</span>;
+  const standing: string = Board.standingOf(ticket);
+  if (Board.isStopped(ticket)) return <span className="text-bad text-caption">{standing}</span>;
+  if (Board.isReadyToStart(ticket)) return <span className="text-ok text-caption">{standing}</span>;
 
-  return <StatusBadge status={ticket.status} checking={isWaitingForChecks(ticket)} />;
+  return <StatusBadge status={ticket.status} checking={Board.isWaitingForChecks(ticket)} />;
 }
 
 /** Where the ticket is: its status, or the open gate for someone who can decide it. */
@@ -496,7 +484,7 @@ export function Component() {
   // NOTE: the ticket as it was when its gate was clicked; a poll must not swap the gate under you.
   const [deciding, setDeciding] = useState<Ticket>();
   const decide = () => setDeciding(ticket);
-  const mergeError = mergeErrorOf(ticket);
+  const mergeError = Board.mergeErrorOf(ticket);
 
   return (
     <div className="grid grid-cols-1 gap-4 px-6 pt-6 pb-10 fit:-mb-6 fit:flex fit:h-dvh fit:flex-col fit:pb-5">
@@ -540,7 +528,7 @@ export function Component() {
               onDecide={decide}
             />
           )) ||
-          (isStopped(ticket) && <TryAgain ticket={ticket} />)
+          (Board.isStopped(ticket) && <TryAgain ticket={ticket} />)
         }
       >
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px] fit:h-full fit:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)] fit:grid-rows-[minmax(0,1fr)]">

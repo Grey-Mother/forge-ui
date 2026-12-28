@@ -1,12 +1,10 @@
-import { useSyncExternalStore } from 'react';
 import type { LinkedTicket } from '../api/types';
+import { useSyncExternalStore } from 'react';
 
 export interface StartAsk {
   id: string;
-  /** What was to start, such as "GM-7". */
   what: string;
   unfinished: LinkedTicket[];
-  /** Sends the same start again, told to go ahead. */
   start: () => void;
 }
 
@@ -21,14 +19,21 @@ function change(next: StartAsk[]): void {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
+  const unsubscribe = (): boolean => listeners.delete(listener);
 
-  return () => listeners.delete(listener);
+  return unsubscribe;
 }
 
-export const askStartAnyway = (ask: Omit<StartAsk, 'id'>): void =>
-  change([...asks, { ...ask, id: crypto.randomUUID() }]);
+export function askStartAnyway(ask: Omit<StartAsk, 'id'>): void {
+  const id: string = crypto.randomUUID();
+  const next: StartAsk[] = [...asks, { ...ask, id }];
+  change(next);
+}
 
-export const settleStartAsk = ({ id }: StartAsk): void => change(asks.filter((a) => a.id !== id));
+export function settleStartAsk({ id }: StartAsk): void {
+  const next: StartAsk[] = asks.filter((ask) => ask.id !== id);
+  change(next);
+}
 
 export const dropStartAsks = (): void => change([]);
 

@@ -1,28 +1,43 @@
-import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import type { LinkedTicket, TicketSummary } from '../api/types';
-import { WAITS_MAX, findToLink } from '../lib/links';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTicketSearch } from '../api/queries';
+import { WAITS_FOR_MAX } from '../lib/constants';
+import { findToLink } from '../lib/links';
 import { Icon, StatusBadge } from './ui';
 import { cx } from '../lib/format';
 
 interface Props {
   picked: LinkedTicket[];
   onChange: (next: LinkedTicket[]) => void;
-  /** The id of the ticket that waits, which cannot wait for itself. */
+  // NOTE: the id of the ticket that waits, as it cannot wait for itself.
   self?: string;
 }
 
 const LABEL: string = 'Waits for. Find a ticket by key or title';
+const FULL: string = `A ticket can wait for at most ${WAITS_FOR_MAX} others`;
 const STEP: Partial<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
 const isEnter = (e: KeyboardEvent): boolean => e.key === 'Enter';
 const isEscape = (e: KeyboardEvent): boolean => e.key === 'Escape';
 const isDown = (e: KeyboardEvent): boolean => e.key === 'ArrowDown';
-const isFull = (picked: LinkedTicket[]): boolean => picked.length >= WAITS_MAX;
+const isFull = (picked: LinkedTicket[]): boolean => picked.length >= WAITS_FOR_MAX;
 
-/** The search: what is typed, what it finds, and which one Enter picks. */
-function useFinder({ picked, onChange, self }: Props) {
-  const read = useTicketSearch();
+type TicketSearch = ReturnType<typeof useTicketSearch>;
+
+interface Finder extends TicketSearch {
+  q: string;
+  isOpen: boolean;
+  found: TicketSummary[];
+  active?: TicketSummary;
+  search: (text: string) => void;
+  move: (step: number) => void;
+  close: () => void;
+  pick: (ticket: TicketSummary) => void;
+  setActiveId: (id: string) => void;
+}
+
+function useFinder({ picked, onChange, self }: Props): Finder {
+  const read: TicketSearch = useTicketSearch();
   const [q, setQ] = useState<string>('');
   const [isOpen, setIsOpen] = useState<boolean>(false);
   // NOTE: by id, as a poll can reorder the results under the person's keys.
@@ -38,7 +53,8 @@ function useFinder({ picked, onChange, self }: Props) {
 
   const move = (step: number): void => {
     const at: number = found.findIndex((t) => t.id === active?.id);
-    const next: TicketSummary | undefined = found.at((at + step) % found.length);
+    const index: number = (at + step) % found.length;
+    const next: TicketSummary | undefined = found.at(index);
     setActiveId(next?.id);
   };
 
@@ -46,38 +62,42 @@ function useFinder({ picked, onChange, self }: Props) {
   const pick = (ticket: TicketSummary): void => {
     setQ('');
     close();
-    onChange([...picked, ticket]);
+    const next: LinkedTicket[] = [...picked, ticket];
+    onChange(next);
   };
 
   return { ...read, q, isOpen, found, active, search, move, close, pick, setActiveId };
 }
 
-type Finder = ReturnType<typeof useFinder>;
-
 // NOTE: ⌘ Enter is the form's own, and an IME takes its keys itself.
 const isForOthers = (e: KeyboardEvent): boolean =>
   e.nativeEvent.isComposing || e.metaKey || e.ctrlKey;
 
-/** What the field does on a key, or nothing for one that goes on to the form and the page. */
+// NOTE: a key without an action goes on to the form and the page.
 function actionOf(e: KeyboardEvent, finder: Finder, canOpen: boolean): (() => void) | undefined {
   const { q, isOpen, active, search, move, close, pick } = finder;
   const step: number | undefined = STEP[e.key];
   const onOpen = (): void => search(q);
-  const onStep = (): void => move(step ?? 0);
   const onEnter = (): void => {
     if (active) pick(active);
   };
 
   if (isEnter(e) && (isOpen || q)) return onEnter;
-  if (!isOpen) return canOpen && isDown(e) ? onOpen : undefined;
-  if (isEscape(e)) return close;
+  if (!isOpen) {
+    const opening: (() => void) | undefined = canOpen && isDown(e) ? onOpen : undefined;
 
-  return step ? onStep : undefined;
+    return opening;
+  }
+
+  if (isEscape(e)) return close;
+  if (!step) return undefined;
+  const onStep = (): void => move(step);
+
+  return onStep;
 }
 
-/** What the field has to say when there is nothing to choose from. */
 function saidOf({ isOpen, loading, failed, found }: Finder, picked: LinkedTicket[]): string {
-  if (isFull(picked)) return `A ticket can wait for at most ${WAITS_MAX} others`;
+  if (isFull(picked)) return FULL;
   if (!isOpen || failed || found.length) return '';
   const said: string = loading ? 'Loading tickets…' : 'No ticket matches';
 
@@ -128,7 +148,7 @@ function Result({
   onPick: () => void;
 }): ReactNode {
   return (
-    // The keys work from the field, which keeps the focus.
+    // NOTE: the keys work from the field, which keeps the focus.
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events
     <div
       id={id}
@@ -153,7 +173,7 @@ function Result({
 
 function Results({ id, finder }: { id: string; finder: Finder }): ReactNode {
   const { found, active, setActiveId, pick } = finder;
-  const list = useRef<HTMLDivElement>(null);
+  const list: RefObject<HTMLDivElement | null> = useRef(null);
   useEffect(() => {
     // NOTE: the form around it scrolls, so the active one can be out of view.
     list.current?.querySelector('[aria-selected=true]')?.scrollIntoView?.({ block: 'nearest' });
@@ -229,7 +249,6 @@ function SearchField({ id, finder, picked, field }: SearchProps & { id: string }
   );
 }
 
-/** The field and what opens under it. */
 function Search({ finder, picked, field }: SearchProps): ReactNode {
   const { isOpen, failed, found, close, retry } = finder;
   const id: string = useId();
@@ -250,18 +269,18 @@ function Search({ finder, picked, field }: SearchProps): ReactNode {
   );
 }
 
-/** Picks the tickets that one waits for: the picked ones as rows, and a field that finds more. */
 export function WaitsForPicker(props: Props): ReactNode {
   const { picked, onChange } = props;
   const finder: Finder = useFinder(props);
-  const field = useRef<HTMLInputElement>(null);
+  const field: RefObject<HTMLInputElement | null> = useRef(null);
   // NOTE: a draft can be old, and forge knows how its tickets are doing by now.
   const current: LinkedTicket[] = picked.map(
     (t) => finder.tickets.find(({ id }) => id === t.id) ?? t,
   );
 
   const remove = (id: string): void => {
-    onChange(picked.filter((t) => t.id !== id));
+    const next: LinkedTicket[] = picked.filter((t) => t.id !== id);
+    onChange(next);
     field.current?.focus();
   };
 

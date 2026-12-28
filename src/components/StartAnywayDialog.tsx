@@ -44,7 +44,7 @@ function Question({ ask }: { ask: StartAsk }): ReactNode {
   );
 }
 
-/** Asks about a start that forge refused as it came too early, wherever it was made. */
+// NOTE: mounted once in the shell, as the person can leave the page before forge answers.
 export function StartAnywayDialog(): ReactNode {
   const ask: StartAsk | undefined = useStartAsk();
   if (!ask) return null;

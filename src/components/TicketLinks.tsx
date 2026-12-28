@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
 import type { LinkedTicket } from '../api/types';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { StatusBadge } from './ui';
 

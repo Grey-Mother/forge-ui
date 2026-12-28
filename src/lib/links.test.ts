@@ -1,6 +1,6 @@
 import type { LinkedTicket, TicketStatus, TicketSummary } from '../api/types';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { linkedTicket } from '../test/helpers';
+import { linkedTicket, listedTicket } from '../test/helpers';
 import * as Links from './links';
 
 describe('the links of a ticket', () => {
@@ -64,25 +64,8 @@ describe('the links of a ticket', () => {
   describe('findToLink', () => {
     let tickets: TicketSummary[];
 
-    const listed = (key: string, title: string, status: TicketStatus = 'ready'): TicketSummary => ({
-      id: key,
-      key,
-      title,
-      description: 'Nothing the picker looks in: webhooks',
-      type: 'feature',
-      status,
-      origin: 'ui',
-      repositories: [],
-      tags: ['webhooks'],
-      dod: [],
-      pipeline: { id: 'p1', config: '9f2c1e7ab04d5c63', version: 1 },
-      user_id: 'maya',
-      station: 'intake',
-      rank: 0,
-      auto_approve: false,
-      created: '2026-12-08T10:15:00.000Z',
-      modified: '2026-12-08T10:15:00.000Z',
-    });
+    const listed = (key: string, title: string, status: TicketStatus = 'ready'): TicketSummary =>
+      listedTicket({ key, title, status, description: 'webhooks', tags: ['webhooks'] });
 
     beforeEach(() => {
       tickets = [
@@ -93,7 +76,7 @@ describe('the links of a ticket', () => {
       ];
     });
 
-    it.each([
+    it.each<{ q: string; leftOut: string[]; keys: string[] }>([
       { q: 'gm-6', leftOut: [], keys: ['GM-6', 'GM-61', 'GM-62', 'GM-60'] },
       { q: 'DARK', leftOut: [], keys: ['GM-61'] },
       { q: ' the  limit ', leftOut: [], keys: ['GM-62', 'GM-6'] },
@@ -101,7 +84,8 @@ describe('the links of a ticket', () => {
       { q: '', leftOut: ['GM-6', 'GM-61'], keys: ['GM-62', 'GM-60'] },
       { q: 'webhooks', leftOut: [], keys: [] },
     ])('finds $keys for "$q" without $leftOut', ({ q, leftOut, keys }) => {
-      const found: TicketSummary[] = Links.findToLink(tickets, q, leftOut);
+      const ids: string[] = tickets.filter((t) => leftOut.includes(t.key)).map((t) => t.id);
+      const found: TicketSummary[] = Links.findToLink(tickets, q, ids);
       expect(Links.keysOf(found)).toEqual(keys);
     });
 

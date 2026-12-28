@@ -532,6 +532,7 @@ describe('order', () => {
 });
 
 describe('a ticket that waits for others', () => {
+  const saysReady = (t: TicketSummary): boolean => Board.standingOf(t) === 'Ready to start';
   const linked = (status: TicketStatus): LinkedTicket => linkedTicket({ status });
 
   it.each<{ name: string; over: Partial<TicketSummary>; ready: boolean }>([
@@ -552,7 +553,7 @@ describe('a ticket that waits for others', () => {
   ])('when $name, is ready to start: $ready', ({ over, ready }) => {
     const t: TicketSummary = ticket(over);
     expect(Board.isReadyToStart(t)).toBe(ready);
-    expect(Board.standingOf(t) === 'Ready to start').toBe(ready);
+    expect(saysReady(t)).toBe(ready);
   });
 
   it('starts anyway with the same body, and leaves an approve as it is', () => {

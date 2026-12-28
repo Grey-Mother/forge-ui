@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { settleStartAsk, useStartAsk } from '../lib/startAnyway';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { settleStartAsk, useStartAsk, type StartAsk } from '../lib/startAnyway';
 import { linkedTicket } from '../test/helpers';
 import { useToast } from '../lib/toast';
 import { ApiError } from '.';
@@ -156,15 +156,16 @@ describe('useTicketAction', () => {
   });
 
   describe('refused as the start comes too early', () => {
+    type Asked = { current: StartAsk | undefined };
     const tooEarly = (): Response =>
       json({ description: 'It waits', unfinished: [linkedTicket()] }, 409);
 
-    const ask = () => renderHook(() => useStartAsk()).result;
+    const ask = (): Asked => renderHook(() => useStartAsk()).result;
 
     it('puts the ticket back and asks, with no toast', async () => {
       fetchMock.mockResolvedValueOnce(tooEarly());
       const { result } = setup();
-      const asked = ask();
+      const asked: Asked = ask();
       act(() => result.current.act.mutate(START));
       await waitFor(() => expect(asked.current).toMatchObject({ what: 'GM-001' }));
       expect(asked.current?.unfinished).toMatchObject([{ key: 'GM-6' }]);
@@ -173,14 +174,14 @@ describe('useTicketAction', () => {
     });
 
     it('sends the same start again, and moves the ticket, once what asked is gone', async () => {
-      const onSuccess = vi.fn();
+      const onSuccess: Mock<() => void> = vi.fn();
       fetchMock.mockResolvedValueOnce(tooEarly());
-      const wrapper = ({ children }: { children: ReactNode }) => (
+      const wrapper = ({ children }: { children: ReactNode }): ReactNode => (
         <QueryClientProvider client={qc}>{children}</QueryClientProvider>
       );
 
       const { result, unmount } = renderHook(() => useTicketAction({ onSuccess }), { wrapper });
-      const asked = ask();
+      const asked: Asked = ask();
       act(() => result.current.mutate(START));
       await waitFor(() => expect(asked.current).toBeDefined());
       unmount();
@@ -196,7 +197,7 @@ describe('useTicketAction', () => {
     it('asks about two refused starts one after the other', async () => {
       fetchMock.mockImplementation(() => Promise.resolve(tooEarly()));
       const { result } = setup();
-      const asked = ask();
+      const asked: Asked = ask();
       act(() => result.current.act.mutate(START));
       await waitFor(() => expect(asked.current?.what).toBe('GM-001'));
       act(() => result.current.act.mutate({ ...START, ticket: LIST[1]! }));
@@ -212,7 +213,7 @@ describe('useTicketAction', () => {
     it('asks nothing on another 409, and says why', async () => {
       fetchMock.mockResolvedValueOnce(json({ description: 'It has already been started' }, 409));
       const { result } = setup();
-      const asked = ask();
+      const asked: Asked = ask();
       act(() => result.current.act.mutate(START));
       await waitFor(() => expect(result.current.toast).toBe('It has already been started'));
       expect(asked.current).toBeUndefined();
