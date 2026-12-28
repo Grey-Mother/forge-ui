@@ -7,7 +7,7 @@ export interface TicketDraft {
   priority: string;
   risk: string;
   reason: string;
-  /** The login of the GitHub organization picked for it; '' while none is. */
+  /** The login of the GitHub organization picked for it; '' while none is: forge's default then. */
   organization: string;
   tags: string[];
   /** The tag being typed. */

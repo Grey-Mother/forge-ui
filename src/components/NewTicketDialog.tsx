@@ -5,7 +5,6 @@ import type { CreateTicket, Priority, RiskLevel, Ticket, TicketType } from '../a
 import type { Organization } from '../api/types';
 import { PRIORITIES, RISK_LEVELS, TICKET_TYPES } from '../api/types';
 import { nudge } from '../lib/nudge';
-import { getPref, setPref } from '../lib/prefs';
 import { TAG_MAX, isTagTooLong, tagsIn } from '../lib/ticketDraft';
 import { toast } from '../lib/toast';
 import { Field, invalidIf, isInvalid, useProblems, type Invalid, type Problems } from './Field';
@@ -85,8 +84,8 @@ function choicesOf(form: FormText): Choices {
 }
 
 /**
- * The form has the organization field only when forge works with several. It is then never left
- * to forge: a ticket cannot change its organization later, so a person picks it.
+ * The form has the organization field only when forge works with several. It starts at forge's
+ * default and is sent as shown; it is empty, and must be picked, only when forge names no default.
  */
 const organizationProblems = (form: FormText): Problems => ({
   ...(form.organization === '' && { organization: 'Choose the organization.' }),
@@ -314,6 +313,16 @@ export function createdText(ticket: Ticket): string {
   return said;
 }
 
+/** Whether no organization is picked yet, so the form must ask for one. */
+export const isUnpicked = (organization?: string): boolean => organization === '';
+
+/** An organization as its pickers show it, marked when it is forge's default. */
+export function organizationLabel({ name, default: isDefault }: Organization): string {
+  const label: string = isDefault ? `${name} (default)` : name;
+
+  return label;
+}
+
 /** Which organization the ticket is for, shown only when forge works with several. */
 function OrganizationField({
   organizations,
@@ -332,10 +341,10 @@ function OrganizationField({
     >
       {(props) => (
         <select {...props} defaultValue={start} required className="field w-full">
-          <option value="">choose…</option>
-          {organizations.map(({ login, name }) => (
-            <option key={login} value={login}>
-              {name}
+          {isUnpicked(start) && <option value="">choose…</option>}
+          {organizations.map((organization) => (
+            <option key={organization.login} value={organization.login}>
+              {organizationLabel(organization)}
             </option>
           ))}
         </select>
@@ -362,7 +371,7 @@ function organizationsProblem({
 interface OrganizationChoice {
   /** The organizations to pick from; empty when there is no choice to make. */
   offered: Organization[];
-  /** The one the ticket is for: '' until one is picked, and undefined when there is no choice. */
+  /** The one the ticket is for: forge's default unless one is picked, '' without either. */
   organization?: string;
   /** Why nothing can be sent yet. */
   unknown?: string;
@@ -370,13 +379,11 @@ interface OrganizationChoice {
   askAgain: () => void;
 }
 
-/**
- * The organization of a new ticket: the one `picked`, or else the one the last new ticket was given
- * in this browser, while forge still has it.
- */
+/** The organization of a new ticket: the one `picked`, or else forge's default, while forge has it. */
 export function useOrganizationChoice(picked: string = ''): OrganizationChoice {
   const { data: choices = [], isPending, error, refetch } = useOrganizations();
-  const wanted: string = picked || getPref('organization');
+  const fallback: string = choices.find((o) => o.default)?.login ?? '';
+  const wanted: string = picked || fallback;
   const known: string = choices.some(({ login }) => login === wanted) ? wanted : '';
   // NOTE: one organization is no choice: forge gives the ticket its only one.
   const isChoice: boolean = choices.length > 1;
@@ -390,11 +397,6 @@ export function useOrganizationChoice(picked: string = ''): OrganizationChoice {
       if (error) void refetch();
     },
   };
-}
-
-/** Keeps the organization a ticket was given, to start the next one at. */
-export function rememberOrganization({ organization }: CreateTicket): void {
-  if (organization) setPref('organization', organization);
 }
 
 /** Creating a ticket: what is wrong with each field, or forge's refusal as the form's problem. */
@@ -425,7 +427,6 @@ function useCreateSubmit(onClose: () => void, onCreated?: (ticket: Ticket) => vo
     create.mutate(body, {
       onSuccess: (ticket) => {
         const said: string = createdText(ticket);
-        rememberOrganization(body);
         toast(said);
         onCreated?.(ticket);
         onClose();

@@ -603,24 +603,41 @@ const postedTicket = (): unknown => {
 describe('with several organizations', () => {
   beforeEach(() => forgeWith({ data: ORGANIZATIONS }));
 
-  it('asks which organization a new ticket is for, and sends none before one is picked', async () => {
+  it("starts at forge's default organization", async () => {
     const user = userEvent.setup();
     renderBoard();
     await fillTicket(user);
     const picker = await screen.findByRole('combobox', { name: /GitHub organization/ });
-    expect(picker).toHaveValue('');
+    expect(picker).toHaveValue('acme');
     expect(
       within(picker)
         .getAllByRole('option')
         .map((o) => o.textContent),
-    ).toEqual(['Choose…', 'Acme', 'acme-labs']);
+    ).toEqual(['Acme (default)', 'acme-labs']);
+
     expect(picker).toHaveAccessibleName(/cannot be changed later/);
-    expect(screen.getByText('Which GitHub organization is it for?')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save to backlog' })).toBeDisabled();
-    await user.keyboard('{Control>}{Enter}{/Control}');
-    expect(postedTicket()).toBeUndefined();
-    await user.selectOptions(picker, 'acme-labs');
     expect(screen.getByText(/^Ready\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save to backlog' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
+    expect(postedTicket()).toEqual({
+      title: 'T',
+      description: 'D',
+      origin: 'ui',
+      dod: ['one'],
+      status: 'ready',
+      organization: 'acme',
+    });
+  });
+
+  it('sends the organization picked instead of the default', async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await fillTicket(user);
+    await user.selectOptions(
+      await screen.findByRole('combobox', { name: /GitHub organization/ }),
+      'acme-labs',
+    );
+
     await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
     expect(postedTicket()).toEqual({
       title: 'T',
@@ -632,7 +649,7 @@ describe('with several organizations', () => {
     });
   });
 
-  it('offers the organization of the last new ticket again, and none that forge no longer has', async () => {
+  it('starts the next new ticket at the default again, and keeps nothing in the browser', async () => {
     const user = userEvent.setup();
     renderBoard();
     await fillTicket(user);
@@ -642,21 +659,43 @@ describe('with several organizations', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
     await waitFor(() => expect(toastText()).toBe('GM-001 saved to the backlog.'));
-    expect(localStorage.getItem('forge-ui:organization')).toBe('acme-labs');
-    // The theme is another preference: saving this one leaves it alone.
+    expect(localStorage.getItem('forge-ui:organization')).toBeNull();
+    // NOTE: the theme is another preference: creating a ticket leaves it alone.
     expect(document.documentElement).not.toHaveClass('dark');
     await user.click(screen.getByRole('button', { name: 'New ticket' }));
     expect(await screen.findByRole('combobox', { name: /GitHub organization/ })).toHaveValue(
-      'acme-labs',
+      'acme',
     );
   });
 
-  it('starts the picker at the remembered organization only while forge still has it', async () => {
+  it('ignores an organization an earlier version of the UI remembered', async () => {
     const user = userEvent.setup();
-    localStorage.setItem('forge-ui:organization', 'gone-org');
+    localStorage.setItem('forge-ui:organization', 'acme-labs');
     renderBoard();
     await user.click(await screen.findByRole('button', { name: 'New ticket' }));
-    expect(await screen.findByRole('combobox', { name: /GitHub organization/ })).toHaveValue('');
+    expect(await screen.findByRole('combobox', { name: /GitHub organization/ })).toHaveValue(
+      'acme',
+    );
+  });
+
+  it('asks for an organization when forge names no default', async () => {
+    const user = userEvent.setup();
+    const undefaulted: typeof ORGANIZATIONS = ORGANIZATIONS.map((o) => ({ ...o, default: false }));
+    forgeWith({ data: undefaulted });
+    renderBoard();
+    await fillTicket(user);
+    const picker = await screen.findByRole('combobox', { name: /GitHub organization/ });
+    expect(picker).toHaveValue('');
+    expect(
+      within(picker)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Choose…', 'Acme', 'acme-labs']);
+
+    expect(screen.getByText('Which GitHub organization is it for?')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save to backlog' })).toBeDisabled();
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(postedTicket()).toBeUndefined();
   });
 
   it("shows each card's organization, and filters the board by it", async () => {
@@ -748,7 +787,7 @@ it('asks for the organizations again when a ticket is sent after reading them fa
   expect(screen.getByRole('alert')).toHaveTextContent('Internal Server Error');
   const picker = await screen.findByRole('combobox', { name: /GitHub organization/ });
   expect(screen.getByRole('textbox', { name: /^Title/ })).toHaveValue('T');
-  await user.selectOptions(picker, 'acme');
+  expect(picker).toHaveValue('acme');
   await user.click(screen.getByRole('button', { name: 'Save to backlog' }));
   expect(postedTicket()).toMatchObject({ title: 'T', organization: 'acme' });
 });
@@ -769,7 +808,9 @@ describe('in a tab left open', () => {
     forgeWith({ data: ORGANIZATIONS });
     age(client);
     await user.click(await screen.findByRole('button', { name: 'New ticket' }));
-    expect(await screen.findByRole('combobox', { name: /GitHub organization/ })).toHaveValue('');
+    expect(await screen.findByRole('combobox', { name: /GitHub organization/ })).toHaveValue(
+      'acme',
+    );
   });
 
   it('still sends a ticket with its organization picked when reading them again fails', async () => {
