@@ -1,12 +1,12 @@
-import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Pipeline, PipelineAgent, Role } from '../api/types';
 import { membersOf } from '../lib/agentsDraft';
-import { signedIn } from '../test/helpers';
+import { ToastProbe, signedIn, toastText } from '../test/helpers';
 import { Component as AgentsPage, roundsOf } from './AgentsPage';
 
 const agent = (name: string, title: string, over: Partial<PipelineAgent> = {}): PipelineAgent => ({
@@ -41,7 +41,7 @@ const PIPELINE: Pipeline = {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function renderPage(role: Role = 'member') {
+function renderPage(role: Role = 'member', client: QueryClient = signedIn(role)) {
   const fetch = vi.fn((url: string, init?: RequestInit) =>
     Promise.resolve(
       new Response(
@@ -57,11 +57,12 @@ function renderPage(role: Role = 'member') {
   );
   vi.stubGlobal('fetch', fetch);
   render(
-    <QueryClientProvider client={signedIn(role)}>
+    <QueryClientProvider client={client}>
       <MemoryRouter>
         <Suspense fallback="loading">
           <AgentsPage />
         </Suspense>
+        <ToastProbe />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -366,4 +367,27 @@ it('shows the Slack channel of deploy, or that there is none', async () => {
   expect(await screen.findByText('Posts to #deploys')).toBeInTheDocument();
   expect(screen.getByText('No Slack channel set')).toBeInTheDocument();
   PIPELINE.stations.splice(-2);
+});
+
+it('starts over on the new pipeline when forge rolls one out, and says so', async () => {
+  const user = userEvent.setup();
+  const client = signedIn('member');
+  renderPage('member', client);
+  await user.click(await screen.findByRole('button', { name: /^3\. Style checker/ }));
+  await user.click(screen.getByRole('switch', { name: 'Run Style checker' }));
+  expect(screen.getByRole('region', { name: 'Draft' })).toBeVisible();
+
+  const [plan, build] = PIPELINE.stations;
+  const rolledOut: Pipeline = {
+    ...PIPELINE,
+    config: 'decade0123456789',
+    stations: [{ ...plan!, checks: [agent('dod', 'New DoD checker')] }, build!],
+  };
+  act(() => client.setQueryData(['pipeline'], rolledOut));
+  expect(await screen.findByRole('button', { name: /^2\. New DoD checker/ })).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Draft' })).not.toBeInTheDocument();
+  expect(localStorage.getItem('forge-ui:agents-draft')).toBeNull();
+  expect(toastText()).toBe(
+    "Forge's pipeline changed, so this page started over. A draft made on the old one is gone.",
+  );
 });

@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import type { ModelList, PipelineAgent, Pipeline } from '../api/types';
-import { effortOptions, modelOptions, withSettings } from './agentSettings';
 import { settingText, modelChange, modelOf, agentIn } from './agentSettings';
+import { effortOptions, modelOptions, withSettings } from './agentSettings';
+import type { ModelList, PipelineAgent, Pipeline } from '../api/types';
+import { describe, expect, it } from 'vitest';
 
 const agent = (over: Partial<PipelineAgent> = {}): PipelineAgent => ({
   name: 'dod',

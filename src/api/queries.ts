@@ -52,6 +52,8 @@ const AI_CREDENTIALS_KEY = ['ai-credentials'] as const;
 const ME_STALE_MS: number = 60_000;
 /** How old the list of organizations may get before a new ticket or a return to the tab asks again. */
 const ORGANIZATIONS_STALE_MS: number = 60_000;
+/** How old the pipeline may get before the Agents page or a return to the tab asks again. */
+const PIPELINE_STALE_MS: number = 60_000;
 const MAX_RETRIES: number = 1;
 
 const isSessionError = (error: unknown): boolean =>
@@ -185,8 +187,13 @@ export function useBoardTrouble() {
   return { down, since: dataUpdatedAt, trying: isFetching, retry: () => void refetch() };
 }
 
-/** The pipeline changes only with a rollout of forge, so one read lasts the visit. */
-const PIPELINE = { queryKey: ['pipeline'], queryFn: api.getPipeline, staleTime: Infinity };
+// NOTE: admins change its models and efforts, and a rollout of forge all of it, so a return to the
+// page or the tab asks again.
+const PIPELINE = {
+  queryKey: ['pipeline'],
+  queryFn: api.getPipeline,
+  staleTime: PIPELINE_STALE_MS,
+};
 export const usePipeline = () => useSuspenseQuery(PIPELINE).data;
 /** Whether forge has answered, with the pipeline or an error: until then the page shows its skeleton. */
 export const usePipelineSettled = (): boolean => !useQuery(PIPELINE).isPending;

@@ -34,6 +34,7 @@ import { hideFocusRing } from '../lib/focus-ring';
 import { cx, plural } from '../lib/format';
 import { STATION_LABEL, channelName } from '../lib/pipeline';
 import { UI_SCALE, rem, scaleQuery } from '../lib/scale';
+import { toast } from '../lib/toast';
 
 const ROLE: Record<Role, string> = {
   work: 'does the work',
@@ -1081,6 +1082,9 @@ function Skeleton({ leaving }: { leaving: boolean }) {
   );
 }
 
+const NEW_PIPELINE: string =
+  "Forge's pipeline changed, so this page started over. A draft made on the old one is gone.";
+
 /** How long the skeleton shows at least, so it reads as loading and not as a flash. */
 const HOLD_MS = 700;
 const LEAVE_MS = 350;
@@ -1116,8 +1120,24 @@ export const Component = () => {
   );
 };
 
+/** Says that the page starts over, once the pipeline it was drafting on is replaced. */
+function useNewPipelineToast(config: string): void {
+  const shown = useRef(config);
+  useEffect(() => {
+    if (shown.current === config) return;
+    shown.current = config;
+    toast(NEW_PIPELINE, { stays: true });
+  }, [config]);
+}
+
 function AgentsPage() {
-  const pipeline = usePipeline();
+  const pipeline: Pipeline = usePipeline();
+  useNewPipelineToast(pipeline.config);
+
+  return <PipelinePage key={pipeline.config} pipeline={pipeline} />;
+}
+
+function PipelinePage({ pipeline }: { pipeline: Pipeline }) {
   const canWrite: boolean = useCan('tickets:write');
   const { base, draft, setDraft, changes } = useDraft(pipeline);
   const [sel, setSel] = useState<Loop>(pipeline.stations[0]?.key ?? 'plan');
