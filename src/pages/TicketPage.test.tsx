@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LinkedTicket } from '../api/types';
 import type { ChecksStatus, PullRequest, Role, Run, RunSummary, Ticket } from '../api/types';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
@@ -1222,6 +1222,90 @@ describe('the ••• menu', () => {
   });
 });
 
+describe('editing what a ticket waits for', () => {
+  let user: ReturnType<typeof userEvent.setup>;
+  let listed: LinkedTicket[];
+  const PICKER = { name: /^Waits for/ };
+  const BACKLOG: Partial<Ticket> = { station: 'intake', status: 'ready' };
+
+  /** Opens the edit dialog of a ticket on a board with `listed`. */
+  const openEdit = async (
+    over: Partial<Ticket>,
+    refusal?: { status: number; description: string },
+  ) => {
+    renderTicket(over, { refusal });
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    const list = { metadata: { limit: 50, page: 1, total: listed.length }, data: listed };
+    vi.mocked(fetch).mockImplementation((url, init) =>
+      String(url).includes('/v1/tickets?')
+        ? Promise.resolve(new Response(JSON.stringify(list)))
+        : answer(url, init),
+    );
+
+    await user.click(await screen.findByLabelText('Ticket actions'));
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+
+    return within(screen.getByRole('dialog', { name: 'Edit GM-007' }));
+  };
+
+  beforeEach(() => {
+    user = userEvent.setup();
+    listed = [
+      linkedTicket(),
+      linkedTicket({ key: 'GM-8', title: 'Audit export' }),
+      { ...linkedTicket({ key: 'GM-007', title: 'Audit itself' }), id: TICKET.id },
+    ];
+  });
+
+  it('sends the whole new list, and never offers the ticket itself', async () => {
+    const dialog = await openEdit({ ...BACKLOG, waits_for: [listed[0]!] });
+    await user.type(dialog.getByRole('combobox', PICKER), 'audit');
+    expect(await dialog.findAllByRole('option', { name: /^GM/ })).toHaveLength(1);
+    await user.keyboard('{Enter}');
+    expect(writes()).toEqual([]);
+    await user.click(dialog.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(toastText()).toBe('GM-007 saved.'));
+    expect(writes().map(({ body }) => body)).toEqual([{ waits_for: ['GM-6', 'GM-8'] }]);
+  });
+
+  it('sends an empty list once all are removed', async () => {
+    const dialog = await openEdit({ ...BACKLOG, waits_for: [listed[0]!] });
+    await user.click(dialog.getByRole('button', { name: 'Stop waiting for GM-6' }));
+    await user.click(dialog.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]?.body).toEqual({ waits_for: [] });
+  });
+
+  it.each([
+    {
+      status: 400,
+      description: "Ticket 'GM-8' does not exist",
+      said: "Ticket 'GM-8' does not exist",
+    },
+    {
+      status: 409,
+      description: "Ticket 't1' is in_progress; what it waits for can change only in the backlog",
+      said: 'GM-007 is in progress; what it waits for can change only in the backlog',
+    },
+  ])('shows a $status in the form, which keeps its picks', async ({ said, ...refusal }) => {
+    const dialog = await openEdit({ ...BACKLOG, waits_for: [] }, refusal);
+    await user.type(dialog.getByRole('combobox', PICKER), 'gm-8');
+    await dialog.findByRole('option', { name: /GM-8/ });
+    await user.keyboard('{Enter}');
+    await user.click(dialog.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent(said));
+    expect(dialog.getByRole('button', { name: 'Stop waiting for GM-8' })).toBeInTheDocument();
+  });
+
+  it.each([
+    { name: 'a ticket out of the backlog', over: { waits_for: [] } },
+    { name: 'an older forge', over: BACKLOG },
+  ])('has no picker for $name', async ({ over }) => {
+    const dialog = await openEdit(over);
+    expect(dialog.queryByRole('combobox', PICKER)).toBeNull();
+  });
+});
+
 describe('toUpdateTicket', () => {
   const FORM = {
     title: TICKET.title,
@@ -1253,6 +1337,16 @@ describe('toUpdateTicket', () => {
       type: 'bug',
       priority: 'low',
     });
+  });
+
+  it('sends what the ticket waits for only when the set of tickets changed', () => {
+    const [first, second] = [linkedTicket(), linkedTicket({ key: 'GM-8' })];
+    const waiting: Ticket = { ...TICKET, waits_for: [first, second] };
+    const nothing = { problems: { form: 'Nothing changed.' } };
+    expect(toUpdateTicket(waiting, FORM)).toEqual(nothing);
+    expect(toUpdateTicket(waiting, FORM, [second, first])).toEqual(nothing);
+    expect(toUpdateTicket(waiting, FORM, [second])).toEqual({ waits_for: ['GM-8'] });
+    expect(toUpdateTicket(waiting, FORM, [])).toEqual({ waits_for: [] });
   });
 
   it.each([
