@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Role } from '../api/types';
-import { useToast } from '../lib/toast';
+import { dropDrafts } from '../lib/drafts';
+import { toast, useToast } from '../lib/toast';
 import { signedIn } from '../test/helpers';
 import { Component as ArtifactsPage } from './ArtifactsPage';
 
@@ -77,6 +78,7 @@ const renderAs = (role: Role) => {
 };
 
 beforeEach(() => {
+  toast('');
   onPlan = [TICKET];
   answer = () => undefined;
   vi.stubGlobal('fetch', fetchMock);
@@ -143,6 +145,78 @@ it('edits an artifact, and keeps what was typed when the card closes', async () 
     content: 'Stage,Runs\nPlan,2',
   });
   await screen.findByRole('region', { name: 'Runs and cost' });
+});
+
+describe('an edit', () => {
+  const WAS = { ...DATA, content: 'Stage,Runs\nPlan,2' };
+  const THEIRS = { ...WAS, content: 'Theirs', modified: '2030-01-01T00:00:00.000Z' };
+  const open = () => fireEvent.click(screen.getByRole('button', { name: /Runs and cost/ }));
+  const content = () => screen.getByLabelText('Content');
+  const escape = () => fireEvent.keyDown(content(), { key: 'Escape' });
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+  beforeEach(async () => {
+    dropDrafts();
+    await screen.findByRole('button', { name: /Runs and cost/ });
+    open();
+    await screen.findByRole('cell', { name: 'Plan' });
+    press('e');
+    fireEvent.change(content(), { target: { value: 'Mine' } });
+  });
+
+  /** Someone else saved it while this edit was being written. */
+  const changeMeanwhile = async () => {
+    answer = (call) =>
+      call === 'GET /api/v1/artifacts/a2' ? Promise.resolve(reply(THEIRS)) : undefined;
+    save();
+    await screen.findByText(/This changed since you started/);
+  };
+
+  it('is not saved over a newer version until the person says so', async () => {
+    await changeMeanwhile();
+    await toasted('“Runs and cost” changed since you started, so your edit is not saved yet.');
+    expect(writes()).toEqual([]);
+    expect(content()).toHaveValue('Mine');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
+    save();
+    await waitFor(() => expect(writes()).toEqual(['PATCH /api/v1/artifacts/a2']));
+  });
+
+  it('can start over from the newer version', async () => {
+    await changeMeanwhile();
+    fireEvent.click(screen.getByRole('button', { name: 'Take the new one' }));
+    expect(content()).toHaveValue('Theirs');
+    expect(screen.queryByText(/This changed since you started/)).toBeNull();
+  });
+
+  /** Saves, closes the editor, and hands back the way to let forge answer. */
+  const saveAndClose = async () => {
+    let done: (response: Response) => void = () => {};
+    answer = (call) => (call.startsWith('PATCH') ? new Promise((r) => (done = r)) : undefined);
+    save();
+    await waitFor(() => expect(writes()).toEqual(['PATCH /api/v1/artifacts/a2']));
+    escape();
+    return (response: Response) => act(async () => done(response));
+  };
+
+  it('is let go once saved, also when the editor was closed by then', async () => {
+    const respond = await saveAndClose();
+    await respond(reply(WAS));
+    open();
+    await screen.findByRole('cell', { name: 'Plan' });
+    expect(screen.queryByLabelText('Content')).toBeNull();
+  });
+
+  it('says why it was refused, and keeps it, also when the editor was closed by then', async () => {
+    const respond = await saveAndClose();
+    await respond(reply({ error: { message: 'Not allowed' } }, 409));
+    await waitFor(() => expect(screen.getByTestId('toast').textContent).not.toBe(''));
+    open();
+    expect(content()).toHaveValue('Mine');
+  });
 });
 
 it('sends a delete only once it can no longer be undone', async () => {

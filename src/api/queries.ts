@@ -14,6 +14,7 @@ import {
 import { useCallback, useState } from 'react';
 import { moveOutcome, plainReason } from '../lib/board';
 import type { ColumnId, TicketAction } from '../lib/board';
+import { settleArtifact, type ArtifactEdit } from '../lib/drafts';
 import { namesByEmail } from '../lib/people';
 import { leaveEverywhere } from '../lib/signIn';
 import { toast } from '../lib/toast';
@@ -763,16 +764,17 @@ export function useUpdateUser() {
   });
 }
 
+const artifactQuery = (id: string, modified?: string) => ({
+  queryKey: ['artifact', id, modified],
+  queryFn: () => api.getArtifact(id),
+  staleTime: 60_000,
+});
+
 /**
  * One artifact with its content. Forge changes one only by an edit: with `modified`, as its ticket
  * was last read, an edited one is read again at once.
  */
-export const useArtifact = (id: string, modified?: string) =>
-  useQuery({
-    queryKey: ['artifact', id, modified],
-    queryFn: () => api.getArtifact(id),
-    staleTime: 60_000,
-  });
+export const useArtifact = (id: string, modified?: string) => useQuery(artifactQuery(id, modified));
 
 export function useCreateArtifact() {
   const qc = useQueryClient();
@@ -783,19 +785,38 @@ export function useCreateArtifact() {
   });
 }
 
-/** Changes an artifact's name or content. The page that edits it shows forge's refusal itself. */
+interface ArtifactSave {
+  id: string;
+  body: UpdateArtifact;
+  /** The edit the body came from. */
+  edit: ArtifactEdit;
+}
+
+/**
+ * Saves an artifact's edit, unless someone changed the artifact since the edit began.
+ * NOTE: what follows a save is all here, as the editor may be closed by then.
+ */
 export function useUpdateArtifact() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, body }: { id: string; body: UpdateArtifact }) =>
-      api.updateArtifact(id, body),
-    onSuccess: (_, { id }) =>
-      Promise.all([
+    mutationFn: async ({ id, body, edit }: ArtifactSave) => {
+      // ponytail: a change between this read and the save is still lost; forge would have to compare.
+      const { name, modified } = await qc.fetchQuery({ ...artifactQuery(id), staleTime: 0 });
+      if (modified !== edit.modified)
+        throw new Error(`“${name}” changed since you started, so your edit is not saved yet.`);
+
+      return api.updateArtifact(id, body);
+    },
+    onError: say,
+    onSuccess: async ({ modified }, { id, edit }) => {
+      await Promise.all([
         qc.invalidateQueries({ queryKey: ARTIFACTS_KEY }),
         qc.invalidateQueries({ queryKey: ['artifact', id] }),
         // NOTE: a ticket shows its artifacts' names.
         qc.invalidateQueries({ queryKey: LIST_KEY }),
-      ]),
+      ]);
+      settleArtifact(id, edit, modified);
+    },
   });
 }
 

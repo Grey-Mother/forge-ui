@@ -560,6 +560,31 @@ export function inScope(t: TicketSummary, scope: Scope, me: string): boolean {
 export const filterCount = (f: TicketFilter): number =>
   FACETS.reduce((n, facet) => n + f[facet].length, 0);
 
+export const wordsOf = (q: string): string[] => q.toLowerCase().split(/\s+/).filter(Boolean);
+
+/** Whether the name, or a word of it, starts with `word`: "co" finds Maya Cohen, "ohen" does not. */
+const nameHas = (name: string, word: string): boolean =>
+  [...name.toLowerCase().split(/\s+/), ...name.toLowerCase().split(/[\s@.]+/)].some((part) =>
+    part.startsWith(word),
+  );
+
+/**
+ * What holds every one of the words: the ticket's own text, or that and who created it. The search
+ * and the board both ask here, so what one counts the other shows.
+ */
+export function foundBy(
+  t: TicketSummary,
+  words: string[],
+  nameOf: (email: string) => string = String,
+): 'text' | 'creator' | undefined {
+  const text: string = [t.key, t.title, t.description, ...t.tags].join('\n').toLowerCase();
+  const left: string[] = words.filter((word) => !text.includes(word));
+  if (!left.length) return 'text';
+  const creator: string = `${nameOf(t.user_id)} ${t.user_id}`;
+
+  return left.every((word) => nameHas(creator, word)) ? 'creator' : undefined;
+}
+
 /** `nameOf` finds a ticket by what its creator is called too, not only by their email. */
 export function matchesFilter(
   t: TicketSummary,
@@ -569,11 +594,8 @@ export function matchesFilter(
   const matchesFacet = (facet: Facet): boolean =>
     !f[facet]?.length || FACET_VALUES[facet](t).some((value) => f[facet]!.includes(value));
   if (!FACETS.every(matchesFacet)) return false;
-  const q = f.q?.trim().toLowerCase();
-  if (!q) return true;
-  return [t.key, t.title, t.description, t.user_id, nameOf(t.user_id), ...t.tags].some((s) =>
-    s.toLowerCase().includes(q),
-  );
+
+  return !!foundBy(t, wordsOf(f.q ?? ''), nameOf);
 }
 
 /** The values of a field across tickets, most used first. */

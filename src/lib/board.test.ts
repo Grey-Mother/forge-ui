@@ -132,6 +132,13 @@ describe('filters', () => {
     expect(Board.matchesFilter(t, { q: 'webhook' })).toBe(false);
     expect(Board.matchesFilter(t, { q: 'cohen' }, () => 'Maya Cohen')).toBe(true);
     expect(Board.matchesFilter(t, { q: 'maya' }, () => 'May')).toBe(true);
+    expect(Board.matchesFilter(t, { q: t.user_id })).toBe(true);
+  });
+
+  it('finds words that are apart, as the search does', () => {
+    const t = ticket({ title: 'Checkout behind a flag' });
+    expect(Board.matchesFilter(t, { q: 'checkout flag' })).toBe(true);
+    expect(Board.matchesFilter(t, { q: 'checkout banner' })).toBe(false);
   });
 
   it('counts values, most used first', () => {

@@ -773,6 +773,12 @@ function Reader({
 
 // ---- an edit ----
 
+const editOf = ({ name, content, modified }: Artifact): ArtifactEdit => ({
+  name,
+  text: content,
+  modified,
+});
+
 /** Changes an artifact's name and content; its type stays, as forge does not change it. */
 function Editor({
   artifact,
@@ -790,16 +796,19 @@ function Editor({
   const update = useUpdateArtifact();
   const { data } = useArtifact(artifact.id);
   const changed: boolean = edit.name !== data?.name || edit.text !== data.content;
+  /** Someone else's version, which a save would replace. While saving, it is this very edit. */
+  const newer: Artifact | undefined =
+    data && data.modified !== edit.modified && !update.isPending ? data : undefined;
   const body = toCreateArtifact({ type: artifact.type, name: edit.name, content: edit.text });
   const problem: string | undefined = isInvalid(body)
     ? (body.problems.name ?? body.problems.content)
-    : update.error?.message;
+    : undefined;
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (isInvalid(body) || update.isPending) return;
+    if (isInvalid(body) || update.isPending || newer) return;
     if (!changed) return onDone();
     const { name, content } = body;
-    update.mutate({ id: artifact.id, body: { name, content } }, { onSuccess: onDone });
+    update.mutate({ id: artifact.id, body: { name, content }, edit });
   };
   return (
     // Escape and ⌘ Enter work from inside the fields; the buttons do the same.
@@ -845,6 +854,21 @@ function Editor({
         spellCheck={false}
         className="bg-panel2/70 block h-80 min-h-0 w-full resize-none rounded-[10px] px-3.5 py-3 font-mono text-caption leading-relaxed outline-none"
       />
+      {newer && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-caption">
+          <p className="mr-auto">This changed since you started. Saving yours replaces it.</p>
+          <button type="button" className="btn btn-sm" onClick={() => setEdit(editOf(newer))}>
+            Take the new one
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setEdit({ ...edit, modified: newer.modified })}
+          >
+            Keep mine
+          </button>
+        </div>
+      )}
       <div className="border-line flex items-center gap-2 border-t pt-3">
         <p role="alert" className="text-bad mr-auto text-caption">
           {problem}
@@ -855,7 +879,7 @@ function Editor({
         <button
           type="submit"
           className="btn btn-sm btn-pri"
-          disabled={isInvalid(body) || update.isPending}
+          disabled={isInvalid(body) || update.isPending || !!newer}
         >
           {update.isPending ? 'Saving…' : 'Save'}
         </button>
@@ -1016,7 +1040,7 @@ export function Component() {
     if (next) show({ show: 'artifact', id: next.id });
     else close();
   };
-  const startEdit = ({ id, name, content }: Artifact) => editArtifact(id, { name, text: content });
+  const startEdit = (artifact: Artifact) => editArtifact(artifact.id, editOf(artifact));
   const move = (by: number) => {
     if (side?.show === 'new' || !matching.length) return;
     const i: number = matching.findIndex((a) => a.id === picked);

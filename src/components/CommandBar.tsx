@@ -7,7 +7,7 @@ import { useBackdrop } from '../lib/dismiss';
 import { editTicketDraft } from '../lib/drafts';
 import { cx } from '../lib/format';
 import { setPref, usePref } from '../lib/prefs';
-import { partsOf, searchTickets, wordsOf } from '../lib/search';
+import { partsOf, searchTickets } from '../lib/search';
 import { MOD_KEY } from '../lib/shortcut';
 import { ColumnIcon, Icon } from './ui';
 
@@ -85,7 +85,7 @@ function useGroups(q: string): {
   const dark: boolean = usePref('theme') === 'dark';
   const navigate = useNavigate();
   const go = (to: string) => () => void navigate(to);
-  const words: string[] = wordsOf(q);
+  const words: string[] = Board.wordsOf(q);
   const typed: string = q.trim();
 
   const ticketOption = (t: TicketSummary, byCreator: boolean = false): Option => {
@@ -165,7 +165,6 @@ function useGroups(q: string): {
       id: 'all',
       label: `See all ${found.length} on the board`,
       icon: <Icon name="arrow" />,
-      // ponytail: the board looks for the text as a whole, so several words apart find less there.
       run: go(`/tickets?${new URLSearchParams({ q: typed, closed: '1' })}`),
     });
   const actions: Option[] = isPageFound(themeName, 'theme', words) ? [theme] : [];

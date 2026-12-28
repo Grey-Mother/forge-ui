@@ -1,14 +1,5 @@
 import type { TicketSummary } from '../api/types';
-import { isClosed, isStopped, isWaiting } from './board';
-
-export const wordsOf = (q: string): string[] => q.toLowerCase().split(/\s+/).filter(Boolean);
-
-/** Whether a word of the name starts with `word`: "co" finds Maya Cohen, "ohen" does not. */
-const nameHas = (name: string, word: string): boolean =>
-  name
-    .toLowerCase()
-    .split(/[\s@.]+/)
-    .some((part) => part.startsWith(word));
+import { foundBy, isClosed, isStopped, isWaiting, wordsOf } from './board';
 
 export interface Hit {
   ticket: TicketSummary;
@@ -38,14 +29,10 @@ export function searchTickets(
   const words: string[] = wordsOf(q);
   if (!words.length) return [];
   const hits: (Hit & { place: number })[] = tickets.flatMap((ticket) => {
-    const text: string = [ticket.key, ticket.title, ticket.description, ...ticket.tags]
-      .join('\n')
-      .toLowerCase();
-    const creator: string = `${nameOf(ticket.user_id)} ${ticket.user_id}`;
-    const left: string[] = words.filter((word) => !text.includes(word));
-    if (!left.every((word) => nameHas(creator, word))) return [];
+    const by = foundBy(ticket, words, nameOf);
+    if (!by) return [];
 
-    return [{ ticket, byCreator: left.length > 0, place: placeOf(ticket, q, words) }];
+    return [{ ticket, byCreator: by === 'creator', place: placeOf(ticket, q, words) }];
   });
 
   // NOTE: the sort is stable, so equals keep the order of the list.
