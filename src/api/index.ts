@@ -18,12 +18,16 @@ const isTimeout = (failure: unknown): boolean =>
 
 const isGatewayError = (status: number): boolean => status >= 502 && status <= 504;
 const isNoContent = (text: string): boolean => text === '';
+const isTicketList = (value: unknown): value is Types.LinkedTicket[] =>
+  Array.isArray(value) && value.length > 0;
+
 const isCancel = (body: Types.UpdateTicket): boolean => body.status === 'cancelled';
 
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly unfinished?: Types.LinkedTicket[],
   ) {
     super(message);
   }
@@ -60,6 +64,20 @@ function describe(status: number, body: string, isWrite: boolean): string {
     : UNREACHABLE;
 
   return fallback;
+}
+
+function unfinishedIn(body: string): Types.LinkedTicket[] | undefined {
+  try {
+    const { unfinished }: { unfinished?: unknown } = JSON.parse(body);
+    const tickets: Types.LinkedTicket[] | undefined = isTicketList(unfinished)
+      ? unfinished
+      : undefined;
+
+    return tickets;
+  } catch {
+    // NOTE: a proxy's error page is no JSON, and `describe` already says what it was.
+    return undefined;
+  }
 }
 
 /** How long a request may take, and whether it changes something. */
@@ -139,7 +157,8 @@ async function bodyOf<T>(response: Response, wait: Wait): Promise<T> {
   }
 
   const reason: string = describe(response.status, text, wait.isWrite);
-  throw new ApiError(response.status, reason);
+  const unfinished: Types.LinkedTicket[] | undefined = unfinishedIn(text);
+  throw new ApiError(response.status, reason, unfinished);
 }
 
 interface SendInit extends RequestInit {
@@ -301,6 +320,9 @@ export const isNotFound = (error: unknown): boolean =>
 /** What forge has does not allow it: an email that is taken, or an admin it is deployed with. */
 export const isConflict = (error: unknown): boolean =>
   error instanceof ApiError && error.status === CONFLICT;
+
+export const unfinishedOf = (error: unknown): Types.LinkedTicket[] | undefined =>
+  error instanceof ApiError ? error.unfinished : undefined;
 
 /** Who is signed in. Fails with a 401 when nobody is. */
 export const getMe = (): Promise<Types.Me> => request<Types.Me>('/v1/users/me');

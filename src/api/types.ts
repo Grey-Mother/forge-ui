@@ -172,10 +172,15 @@ export interface TicketSummary {
   /** The sum of its runs' cost in US dollars; left out by a forge up to 1.3.0. */
   cost_usd?: number;
   auto_approve: boolean;
+  // NOTE: an older forge leaves both out.
+  waits_for?: LinkedTicket[];
+  waited_for_by?: LinkedTicket[];
   /** ISO date-time */
   created: string;
   modified: string;
 }
+
+export type LinkedTicket = Pick<TicketSummary, 'id' | 'key' | 'title' | 'station' | 'status'>;
 
 export interface Ticket extends TicketSummary {
   /** Every run, the oldest first. `station` is where the ticket is now. */
@@ -200,6 +205,8 @@ export interface CreateTicket {
   dod: string[];
   /** `ready` saves it to the backlog; `in_progress` (forge's default) starts the pipeline. */
   status?: 'ready' | 'in_progress';
+  waits_for?: string[];
+  start_anyway?: boolean;
 }
 
 /** The body of PATCH /v1/tickets/{id}: at least one field. A refused change saves nothing. */
@@ -215,6 +222,9 @@ export interface UpdateTicket {
   rank?: number;
   /** `in_progress` starts a backlog ticket, or a stopped one again; `cancelled` cancels a ticket. */
   status?: 'in_progress' | 'cancelled';
+  // NOTE: it replaces the whole list, so an empty one clears it.
+  waits_for?: string[];
+  start_anyway?: boolean;
 }
 
 /** A GitHub organization forge has a GitHub App for (GET /v1/organizations). */
@@ -251,7 +261,7 @@ export interface ArtifactSummary {
 }
 
 /** A ticket that has an artifact, as the artifact shows it. */
-export type ArtifactTicket = Pick<TicketSummary, 'id' | 'key' | 'title' | 'station' | 'status'>;
+export type ArtifactTicket = LinkedTicket;
 
 /** GET /v1/artifacts: an artifact with the tickets that have it, in the order it was attached. */
 export interface ListedArtifact extends ArtifactSummary {
