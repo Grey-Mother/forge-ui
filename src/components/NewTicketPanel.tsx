@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useCan, useCreateTicket, useIsCreating } from '../api/queries';
 import {
   PRIORITIES,
@@ -10,7 +10,13 @@ import {
 } from '../api/types';
 import { capital, cx } from '../lib/format';
 import { RISK_MEANS } from '../lib/pipeline';
-import { nextStep, withTags, type TicketDraft } from '../lib/ticketDraft';
+import {
+  type TicketDraft,
+  type DraftField,
+  missingField,
+  withTags,
+  nextStep,
+} from '../lib/ticketDraft';
 import { toast } from '../lib/toast';
 import { isInvalid } from './Field';
 import {
@@ -174,7 +180,7 @@ const TEXT =
   'placeholder:text-muted block w-full resize-none bg-transparent text-subtitle leading-[21px] outline-none [field-sizing:content]';
 
 /** Lines of plain text with a dot before each: a copy behind the field draws the dots. */
-function Criteria({ draft, onDraft }: Editing) {
+function Criteria({ draft, onDraft, id }: Editing & { id: string }) {
   return (
     <div className="grid max-h-32 grid-cols-[minmax(0,1fr)] overflow-y-auto text-subtitle leading-[21px]">
       <div aria-hidden="true" className="pointer-events-none [grid-area:1/1]">
@@ -189,6 +195,7 @@ function Criteria({ draft, onDraft }: Editing) {
         ))}
       </div>
       <textarea
+        id={id}
         value={draft.dod}
         rows={1}
         onChange={(e) => onDraft((d) => ({ ...d, dod: e.target.value }))}
@@ -210,6 +217,51 @@ function lineOf(draft: TicketDraft, organization?: string): string {
   return 'Ready. A person approves the plan and the code';
 }
 
+/** The line under the title. While a field is missing, pressing it goes to that field. */
+function Line({
+  draft,
+  organization,
+  idOf,
+}: {
+  draft: TicketDraft;
+  organization?: string;
+  idOf: (field: DraftField) => string;
+}): ReactNode {
+  const field: DraftField | undefined = missingField(draft, organization);
+  const text: string = lineOf(draft, organization);
+
+  return (
+    <span aria-live="polite" className="orbit-shimmer tk-shim self-start">
+      {field ? (
+        <label
+          htmlFor={idOf(field)}
+          className="cursor-pointer decoration-(--tk-agent) decoration-dotted underline-offset-2 hover:underline"
+        >
+          {text}
+        </label>
+      ) : (
+        text
+      )}
+    </span>
+  );
+}
+
+const isEscape = (e: KeyboardEvent): boolean => e.key === 'Escape';
+const isEnter = (e: KeyboardEvent): boolean => e.key === 'Enter';
+const isCommand = (e: KeyboardEvent): boolean => e.metaKey || e.ctrlKey;
+const isModified = (e: KeyboardEvent): boolean => isCommand(e) || e.altKey;
+
+/**
+ * Keeps plain keys typed in the panel from the board's one-key shortcuts. Escape still closes the
+ * panel, and modified keys still reach the app (⌘K) or send the ticket (⌘Enter).
+ */
+function onKeys(e: KeyboardEvent, submit: (status: Start) => void): void {
+  if (isEnter(e) && isCommand(e)) {
+    e.preventDefault();
+    submit('in_progress');
+  } else if (!isModified(e) && !isEscape(e)) e.stopPropagation();
+}
+
 function Part({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="tk-cut py-2.5">
@@ -221,10 +273,12 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
 
 /** Which organization the ticket is for. There is no way back to none: forge would then choose. */
 function OrganizationPick({
+  id,
   offered,
   organization,
   onPick,
 }: {
+  id: string;
   offered: Organization[];
   organization?: string;
   onPick: (organization: string) => void;
@@ -232,6 +286,7 @@ function OrganizationPick({
   return (
     <Part title="GitHub organization">
       <select
+        id={id}
         value={organization}
         onChange={(e) => onPick(e.target.value)}
         aria-label="GitHub organization, required. It cannot be changed later"
@@ -319,18 +374,18 @@ export function NewTicketPanel({
   // NOTE: asked here too, as the board stays open for hours: forge may have got a second one since.
   const { offered, organization } = useOrganizationChoice(draft.organization);
   const isOff: boolean = pending || !!nextStep(draft, organization);
+  const base: string = useId();
+  const idOf = (field: DraftField): string => `${base}${field}`;
   return (
     <Receipt>
+      {/* NOTE: focusable, so a click on its text keeps focus here and off the board's shortcuts. */}
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <form
         aria-label="New ticket"
-        className="flex min-h-0 flex-auto flex-col"
+        tabIndex={-1}
+        className="flex min-h-0 flex-auto flex-col outline-none"
         onSubmit={(e) => e.preventDefault()}
-        onKeyDown={(e) => {
-          if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return;
-          e.preventDefault();
-          submit('in_progress');
-        }}
+        onKeyDown={(e) => onKeys(e, submit)}
       >
         <header className="flex flex-none flex-col gap-[5px] pt-4 pr-3.5 pb-3 pl-5">
           <ReceiptTop onClose={onClose}>
@@ -340,6 +395,7 @@ export function NewTicketPanel({
             </span>
           </ReceiptTop>
           <input
+            id={idOf('title')}
             autoFocus
             value={draft.title}
             // NOTE: the draft is cleared once forge has the ticket, so nothing is added meanwhile.
@@ -351,9 +407,7 @@ export function NewTicketPanel({
             autoComplete="off"
             className="placeholder:text-muted w-full bg-transparent pr-2.5 text-[18px] leading-[1.3] font-semibold tracking-[-0.015em] outline-none"
           />
-          <span aria-live="polite" className="orbit-shimmer tk-shim self-start">
-            {lineOf(draft, organization)}
-          </span>
+          <Line draft={draft} organization={organization} idOf={idOf} />
         </header>
         <div
           inert={pending}
@@ -361,6 +415,7 @@ export function NewTicketPanel({
         >
           <Part title="Ticket">
             <textarea
+              id={idOf('description')}
               value={draft.description}
               rows={2}
               onChange={(e) => onDraft((d) => ({ ...d, description: e.target.value }))}
@@ -370,10 +425,11 @@ export function NewTicketPanel({
             />
           </Part>
           <Part title="Definition of done">
-            <Criteria {...editing} />
+            <Criteria {...editing} id={idOf('dod')} />
           </Part>
           {offered.length > 0 && (
             <OrganizationPick
+              id={idOf('organization')}
               offered={offered}
               organization={organization}
               onPick={(login) => onDraft((d) => ({ ...d, organization: login }))}
