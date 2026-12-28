@@ -1,7 +1,8 @@
 import type { SaveAgentSettings, PipelineAgent, ValueSource } from '../api/types';
 import type { ModelList, Pipeline, Effort } from '../api/types';
+import { membersOf, type Member } from './agentsDraft';
 
-// The model and effort of an agent: live settings in forge, no part of the Agents page's draft.
+// NOTE: live settings in forge, no part of the draft in agentsDraft.ts.
 
 /** A model or an effort as an agent has it. Forge names the default's value only while it is used. */
 export interface Setting<Value extends string> {
@@ -23,12 +24,13 @@ export interface ModelChange {
 
 const isOwn = (source?: ValueSource): boolean => source === 'agent';
 const isNamed = (agent: PipelineAgent, name: string): boolean => agent.name === name;
-const sourceOf = (value: string | null): ValueSource => (value === null ? 'default' : 'agent');
+const isDefault = (value: string | null): boolean => value === null;
+const sourceOf = (value: string | null): ValueSource => (isDefault(value) ? 'default' : 'agent');
 
 function settingOf<Value extends string>(value?: Value, source?: ValueSource): Setting<Value> {
   const setting: Setting<Value> = isOwn(source)
     ? { own: value ?? null }
-    : { own: null, inherited: value };
+    : { own: null, ...(value && { inherited: value }) };
 
   return setting;
 }
@@ -58,8 +60,7 @@ function optionsOf<Value extends string>(
   { own, inherited }: Setting<Value>,
   listed: Value[],
 ): SettingOption<Value>[] {
-  const isUnlisted: boolean = !!own && !listed.includes(own);
-  const values: Value[] = own && isUnlisted ? [...listed, own] : listed;
+  const values: Value[] = own && !listed.includes(own) ? [...listed, own] : listed;
   const options: SettingOption<Value>[] = [
     { value: null, label: inherited ? `Default (${inherited})` : 'Default' },
     ...values.map((value) => ({ value, label: value })),
@@ -109,17 +110,11 @@ export function modelChange(
   return change;
 }
 
-const agentsOf = (pipeline: Pipeline): PipelineAgent[] =>
-  pipeline.stations.flatMap(({ work, checks = [], advisors = [] }) => [
-    work,
-    ...checks,
-    ...advisors,
-  ]);
-
 /** The agent as forge has it now; nothing for one that exists only in the draft. */
 export function agentIn(pipeline: Pipeline, name: string): PipelineAgent | undefined {
-  const agents: PipelineAgent[] = agentsOf(pipeline);
-  const agent: PipelineAgent | undefined = agents.find((a) => isNamed(a, name));
+  const members: Member[] = pipeline.stations.flatMap(membersOf);
+  const member: Member | undefined = members.find((m) => isNamed(m.agent, name));
+  const agent: PipelineAgent | undefined = member?.agent;
 
   return agent;
 }
@@ -138,6 +133,7 @@ function withChoice(agent: PipelineAgent, { model, effort }: SaveAgentSettings):
 export function withSettings(pipeline: Pipeline, name: string, body: SaveAgentSettings): Pipeline {
   const edit = (agent: PipelineAgent): PipelineAgent =>
     isNamed(agent, name) ? withChoice(agent, body) : agent;
+
   const changed: Pipeline = {
     ...pipeline,
     stations: pipeline.stations.map((station) => ({

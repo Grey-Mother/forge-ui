@@ -1,8 +1,11 @@
+import type { ArtifactTicket, ModelList, Pipeline, PipelineAgent, TicketSummary } from './types';
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { act, renderHook, waitFor, type RenderHookResult } from '@testing-library/react';
+import { onlineManager } from '@tanstack/react-query';
+import type { SaveAgentSettings } from './types';
 import { Suspense, type ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useToast } from '../lib/toast';
+import { useToast, type Toast } from '../lib/toast';
 import { ApiError } from '.';
 import {
   createQueryClient,
@@ -17,7 +20,6 @@ import {
   useTicketAction,
   type TicketChange,
 } from './queries';
-import type { ArtifactTicket, ModelList, Pipeline, PipelineAgent, TicketSummary } from './types';
 
 describe('the session', () => {
   const answer = (status: number) =>
@@ -348,10 +350,12 @@ describe('useModels', () => {
     metadata: { source: 'gateway', available: true, fetched: '2026-12-28T10:00:00Z' },
     data: [{ id: 'opus', efforts: ['low', 'high'] }],
   };
-  const fetchMock = vi.fn<typeof fetch>();
-  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+  const fetchMock: Mock<typeof fetch> = vi.fn<typeof fetch>();
+  const json = (body: unknown, status = 200): Response =>
+    new Response(JSON.stringify(body), { status });
   let qc: QueryClient;
-  const setup = () =>
+  const setup = (): RenderHookResult<ReturnType<typeof useModels>, unknown> =>
     renderHook(() => useModels(), {
       wrapper: ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={qc}>{children}</QueryClientProvider>
@@ -362,13 +366,17 @@ describe('useModels', () => {
     vi.stubGlobal('fetch', fetchMock);
     qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     fetchMock.mockReset();
-    act(() => focusManager.setFocused(undefined));
+    act(() => {
+      focusManager.setFocused(undefined);
+      onlineManager.setOnline(true);
+    });
   });
 
-  it('is undefined until forge answers, then the list, and focus does not read it again', async () => {
+  it('is undefined until forge answers, then the list, and neither focus nor a reconnect reads it again', async () => {
     fetchMock.mockResolvedValue(json(LIST));
     const { result } = setup();
     expect(result.current).toBeUndefined();
@@ -377,7 +385,23 @@ describe('useModels', () => {
       focusManager.setFocused(false);
       focusManager.setFocused(true);
     });
+
+    await act(async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('is read each time the page opens, however fresh', async () => {
+    qc = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } });
+    fetchMock.mockImplementation(() => Promise.resolve(json(LIST)));
+    const { result, unmount } = setup();
+    await waitFor(() => expect(result.current).toEqual(LIST));
+    unmount();
+    setup();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
 
   it('is null from an older forge', async () => {
@@ -391,6 +415,7 @@ describe('useModels', () => {
       metadata: { source: 'gateway', available: false, error: 'The gateway answered 500.' },
       data: [],
     };
+
     fetchMock.mockResolvedValue(json(down));
     const { result } = setup();
     await waitFor(() => expect(result.current).toEqual(down));
@@ -416,6 +441,7 @@ describe('useModels', () => {
         data: [],
       }),
     );
+
     unmount();
 
     qc.setQueryData(['models'], LIST);
@@ -448,19 +474,31 @@ describe('useSaveAgentSettings', () => {
     effort: 'low',
     effort_from: 'default',
   };
+
   const pipelineWith = (over: Partial<PipelineAgent> = {}): Pipeline => ({
     config: 'c0ffee',
     stations: [{ key: 'plan', max_rounds: 1, work: { ...WORK, ...over } }],
     gates: [],
   });
-  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+  const json = (body: unknown, status = 200): Response =>
+    new Response(JSON.stringify(body), { status });
   let qc: QueryClient;
   /** The saves sent to forge, each with what answers it. */
   let sent: { url: string; body: unknown; answer: (response: Response | Error) => void }[];
   /** What forge has, or nothing when it cannot be read. */
   let saved: Pipeline | undefined;
   let reads: number;
-  const setup = async () => {
+  /** The answer to the next reads, when a test keeps it back. */
+  let held: Promise<Response> | undefined;
+  interface Hook {
+    current: {
+      save: ReturnType<typeof useSaveAgentSettings>;
+      pipeline: Pipeline;
+      toast: Toast;
+    };
+  }
+  const setup = async (): Promise<Hook> => {
     const { result } = renderHook(
       () => ({ save: useSaveAgentSettings(), pipeline: usePipeline(), toast: useToast() }),
       {
@@ -471,50 +509,70 @@ describe('useSaveAgentSettings', () => {
         ),
       },
     );
+
     await waitFor(() => expect(result.current).not.toBeNull());
 
     return result;
   };
-  type Hook = Awaited<ReturnType<typeof setup>>;
-  const shown = (hook: Hook) => hook.current.pipeline.stations[0]!.work;
-  const answer = (index: number, response: Response | Error) =>
+
+  const shown = (hook: Hook): PipelineAgent => hook.current.pipeline.stations[0]!.work;
+  const answer = (index: number, response: Response | Error): Promise<void> =>
     act(async () => sent[index]!.answer(response));
 
   beforeEach(() => {
     sent = [];
     saved = pipelineWith();
     reads = 0;
-    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
-      if (init?.method)
-        return new Promise((resolve, reject) =>
-          sent.push({
-            url: `${init.method} ${url}`,
-            body: JSON.parse(String(init.body)),
-            answer: (response) =>
-              response instanceof Response ? resolve(response) : reject(response),
-          }),
-        );
+    held = undefined;
+    const send = (url: string, init: RequestInit): Promise<Response> => {
+      const answered: Promise<Response> = new Promise((resolve, reject) =>
+        sent.push({
+          url: `${init.method} ${url}`,
+          body: JSON.parse(String(init.body)),
+          answer: (response) =>
+            response instanceof Response ? resolve(response) : reject(response),
+        }),
+      );
+
+      return answered;
+    };
+
+    const read = (): Promise<Response> => {
       reads += 1;
-      return Promise.resolve(saved ? json(saved) : json({ description: 'down' }, 503));
-    });
+      const response: Response = saved ? json(saved) : json({ description: 'down' }, 503);
+      const answered: Promise<Response> = held ?? Promise.resolve(response);
+
+      return answered;
+    };
+
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
+      init?.method ? send(url, init) : read(),
+    );
+
     qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   });
+
   afterEach(() => {
     vi.unstubAllGlobals();
-    act(() => focusManager.setFocused(undefined));
+    act(() => {
+      focusManager.setFocused(undefined);
+      onlineManager.setOnline(true);
+    });
   });
 
   it('shows a choice at once, sends it, and reads the pipeline again', async () => {
-    const hook = await setup();
+    const hook: Hook = await setup();
     act(() => hook.current.save.mutate({ name: 'planner', body: { model: 'sonnet' } }));
     await waitFor(() =>
       expect(shown(hook)).toMatchObject({ model: 'sonnet', model_from: 'agent' }),
     );
+
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({
       url: 'PUT /api/v1/pipeline/agents/planner/settings',
       body: { model: 'sonnet' },
     });
+
     expect(reads).toBe(1);
 
     saved = pipelineWith({ model: 'sonnet', model_from: 'agent', effort: 'high' });
@@ -525,7 +583,7 @@ describe('useSaveAgentSettings', () => {
   });
 
   it('keeps a saved choice when the read after it fails', async () => {
-    const hook = await setup();
+    const hook: Hook = await setup();
     act(() => hook.current.save.mutate({ name: 'planner', body: { effort: 'max' } }));
     await waitFor(() => expect(sent).toHaveLength(1));
     saved = undefined;
@@ -535,8 +593,8 @@ describe('useSaveAgentSettings', () => {
   });
 
   it('says which effort the chosen model took away, once it is saved', async () => {
-    const hook = await setup();
-    const body = { model: 'haiku', effort: null };
+    const hook: Hook = await setup();
+    const body: SaveAgentSettings = { model: 'haiku', effort: null };
     act(() => hook.current.save.mutate({ name: 'planner', body, dropped: 'max' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(hook.current.toast.text).toBe('');
@@ -555,7 +613,7 @@ describe('useSaveAgentSettings', () => {
   ])(
     "goes back after a $status and says forge's reason (forge readable after it: $isReadable)",
     async ({ status, isReadable }) => {
-      const hook = await setup();
+      const hook: Hook = await setup();
       act(() => hook.current.save.mutate({ name: 'planner', body: { effort: 'max' } }));
       await waitFor(() => expect(shown(hook).effort).toBe('max'));
       await waitFor(() => expect(sent).toHaveLength(1));
@@ -569,7 +627,7 @@ describe('useSaveAgentSettings', () => {
   );
 
   it('goes back to what is saved when forge refuses two choices in a row', async () => {
-    const hook = await setup();
+    const hook: Hook = await setup();
     act(() => hook.current.save.mutate({ name: 'planner', body: { effort: 'high' } }));
     act(() => hook.current.save.mutate({ name: 'planner', body: { effort: 'max' } }));
     saved = undefined;
@@ -582,7 +640,7 @@ describe('useSaveAgentSettings', () => {
   });
 
   it('says a save that timed out may have gone through, then shows what forge has', async () => {
-    const hook = await setup();
+    const hook: Hook = await setup();
     act(() => hook.current.save.mutate({ name: 'planner', body: { effort: 'max' } }));
     await waitFor(() => expect(sent).toHaveLength(1));
     saved = pipelineWith({ effort: 'max', effort_from: 'agent' });
@@ -591,21 +649,23 @@ describe('useSaveAgentSettings', () => {
     expect(hook.current.toast.text).toBe(
       'Forge did not answer in 30 seconds. It may have gone through. Check before you try again.',
     );
+
     expect(reads).toBe(2);
   });
 
   it('sends two choices in order, and reads once after the second, also on a return to the tab', async () => {
-    const hook = await setup();
+    const hook: Hook = await setup();
     act(() => hook.current.save.mutate({ name: 'planner', body: { model: 'sonnet' } }));
     act(() => hook.current.save.mutate({ name: 'planner', body: { model: 'haiku' } }));
     await waitFor(() => expect(shown(hook).model).toBe('haiku'));
     await waitFor(() => expect(sent).toHaveLength(1));
-    // Old enough to be read again, which coming back to the window would do.
+    // NOTE: old enough to be read again, which coming back to the window would do.
     act(() => {
       qc.setQueryData(['pipeline'], pipelineWith(), { updatedAt: 1 });
       focusManager.setFocused(false);
       focusManager.setFocused(true);
     });
+
     expect(shown(hook).model).toBe('haiku');
 
     await answer(0, json({}));
@@ -618,5 +678,61 @@ describe('useSaveAgentSettings', () => {
     await answer(1, json({}));
     await waitFor(() => expect(reads).toBe(2));
     expect(shown(hook).model).toBe('haiku');
+  });
+
+  it('reads the pipeline again on a return to the tab, once it is a minute old', async () => {
+    const hook: Hook = await setup();
+    const comeBack = (age: number): Promise<void> =>
+      act(async () => {
+        qc.setQueryData(['pipeline'], pipelineWith(), { updatedAt: Date.now() - age });
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+
+    saved = pipelineWith({ model: 'sonnet', model_from: 'agent' });
+    await comeBack(30_000);
+    expect(reads).toBe(1);
+    expect(shown(hook).model).toBe('opus');
+
+    await comeBack(60_001);
+    await waitFor(() => expect(shown(hook).model).toBe('sonnet'));
+    expect(reads).toBe(2);
+  });
+
+  it('refuses a choice at once without a network, and does not keep it for later', async () => {
+    const hook: Hook = await setup();
+    act(() => onlineManager.setOnline(false));
+    act(() => hook.current.save.mutate({ name: 'planner', body: { effort: 'max' } }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await answer(0, new TypeError('Failed to fetch'));
+    await waitFor(() => expect(shown(hook)).toEqual(WORK));
+    expect(hook.current.toast).toEqual({
+      text: 'Forge is not reachable. Is it running?',
+      stays: true,
+    });
+  });
+
+  it('is not undone by a read from before it, also when the read after it fails', async () => {
+    const hook: Hook = await setup();
+    let answerRead: (response: Response) => void = () => {};
+    held = new Promise((resolve) => (answerRead = resolve));
+    act(() => void qc.invalidateQueries({ queryKey: ['pipeline'] }));
+    await waitFor(() => expect(reads).toBe(2));
+    act(() => hook.current.save.mutate({ name: 'planner', body: { effort: 'max' } }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    held = undefined;
+    saved = undefined;
+    await act(async () => answerRead(json(pipelineWith())));
+    await answer(0, json({}));
+    await waitFor(() => expect(reads).toBe(3));
+    expect(shown(hook).effort).toBe('max');
+  });
+
+  it('sends the name of an agent as one part of the path', async () => {
+    const hook: Hook = await setup();
+    act(() => hook.current.save.mutate({ name: 'a/b c', body: { effort: 'max' } }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.url).toBe('PUT /api/v1/pipeline/agents/a%2Fb%20c/settings');
+    await answer(0, json({}));
   });
 });

@@ -61,6 +61,7 @@ function SettingSelects({
     const change: ModelChange = modelChange(agent, model, models);
     mutate({ name: agent.name, ...change });
   };
+
   const chooseEffort = (effort: Effort | null): void => {
     const body: SaveAgentSettings = { effort };
     mutate({ name: agent.name, body });

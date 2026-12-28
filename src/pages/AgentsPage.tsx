@@ -8,12 +8,11 @@ import {
   type CSSProperties,
   type FormEvent,
   type PointerEvent,
-  type ReactNode,
   type RefObject,
 } from 'react';
 import { useCan, useModels, usePipeline, usePipelineSettled } from '../api/queries';
-import type { ModelList, Pipeline, PipelineAgent } from '../api/types';
 import { AgentSettings, ModelsBanner } from '../components/AgentSettings';
+import type { ModelList, Pipeline, PipelineAgent } from '../api/types';
 import { Dialog } from '../components/Dialog';
 import { Markdown } from '../components/Markdown';
 import { NewTicketDialog } from '../components/NewTicketDialog';
@@ -32,8 +31,8 @@ import {
   type Member,
   type Role,
 } from '../lib/agentsDraft';
-import { agentIn } from '../lib/agentSettings';
 import { hideFocusRing } from '../lib/focus-ring';
+import { agentIn } from '../lib/agentSettings';
 import { cx, plural } from '../lib/format';
 import { STATION_LABEL, channelName } from '../lib/pipeline';
 import { UI_SCALE, rem, scaleQuery } from '../lib/scale';
@@ -707,7 +706,9 @@ function AgentCard({
   const { agent, role, on } = member;
   const lead: boolean = role === 'work';
   const { model } = live ?? agent;
-  const settings: ReactNode = live && models && <AgentSettings agent={live} models={models} />;
+  const settings: React.ReactNode = live && models && (
+    <AgentSettings agent={live} models={models} />
+  );
   const toggleSkill = (name: string) =>
     onChange({
       ...member,
@@ -1134,7 +1135,7 @@ export const Component = () => {
 
 /** Says that the page starts over, once the pipeline it was drafting on is replaced. */
 function useNewPipelineToast(config: string): void {
-  const shown = useRef(config);
+  const shown: RefObject<string> = useRef(config);
   useEffect(() => {
     if (shown.current === config) return;
     shown.current = config;
@@ -1142,14 +1143,14 @@ function useNewPipelineToast(config: string): void {
   }, [config]);
 }
 
-function AgentsPage(): ReactNode {
+function AgentsPage(): React.ReactNode {
   const pipeline: Pipeline = usePipeline();
   useNewPipelineToast(pipeline.config);
 
   return <PipelinePage key={pipeline.config} pipeline={pipeline} />;
 }
 
-function PipelinePage({ pipeline }: { pipeline: Pipeline }): ReactNode {
+function PipelinePage({ pipeline }: { pipeline: Pipeline }): React.ReactNode {
   const canWrite: boolean = useCan('tickets:write');
   const models: ModelList | null | undefined = useModels();
   const { base, draft, setDraft, changes } = useDraft(pipeline);

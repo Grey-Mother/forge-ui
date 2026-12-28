@@ -1,11 +1,11 @@
 import {
+  type UseMutationResult,
+  type MutationState,
   skipToken,
   useSuspenseQuery,
   useQueryClient,
   useIsMutating,
   useMutationState,
-  type UseMutationResult,
-  type MutationState,
   MutationCache,
   QueryClient,
   QueryCache,
@@ -14,7 +14,7 @@ import {
   useQuery,
 } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
-import { withSettings } from '../lib/agentSettings';
+import { withSettings, type ModelChange } from '../lib/agentSettings';
 import { moveOutcome, plainReason } from '../lib/board';
 import type { ColumnId, TicketAction } from '../lib/board';
 import { settleArtifact, type ArtifactEdit } from '../lib/drafts';
@@ -29,7 +29,6 @@ import type {
   CreateTicket,
   CreateToken,
   DecideGate,
-  Effort,
   InviteUser,
   ListedArtifact,
   Me,
@@ -38,7 +37,6 @@ import type {
   Pipeline,
   Run,
   RunSummary,
-  SaveAgentSettings,
   Ticket,
   TicketSummary,
   UpdateArtifact,
@@ -205,25 +203,26 @@ const PIPELINE = {
 const SETTINGS_MUTATION = ['pipeline', 'settings'] as const;
 
 /** A choice of an agent's model, effort or both. */
-export interface AgentSave {
+interface AgentSave extends ModelChange {
   name: string;
-  body: SaveAgentSettings;
-  /** The agent's own effort, when the chosen model takes it away. */
-  dropped?: Effort;
 }
+
+type UnansweredSave = MutationState<unknown, Error, AgentSave>;
 
 function usePipelineQuery(): typeof PIPELINE {
   const inFlight: number = useIsMutating({ mutationKey: SETTINGS_MUTATION });
   // NOTE: read again after the last save, so a read in between would only show older values.
   const fresh = isAny(inFlight) && { staleTime: Infinity };
+  const query: typeof PIPELINE = { ...PIPELINE, ...fresh };
 
-  return { ...PIPELINE, ...fresh };
+  return query;
 }
 
 /** The pipeline as forge has it, with the choices on it that forge has yet to answer. */
 export function usePipeline(): Pipeline {
-  const { data } = useSuspenseQuery(usePipelineQuery());
-  const unanswered = useMutationState<MutationState<unknown, Error, AgentSave>>({
+  const query: typeof PIPELINE = usePipelineQuery();
+  const { data } = useSuspenseQuery(query);
+  const unanswered: UnansweredSave[] = useMutationState<UnansweredSave>({
     filters: { mutationKey: SETTINGS_MUTATION, status: 'pending' },
   });
 
@@ -258,6 +257,8 @@ export function useSaveAgentSettings(): UseMutationResult<void, Error, AgentSave
   return useMutation({
     mutationKey: SETTINGS_MUTATION,
     scope: { id: 'agent-settings' },
+    // NOTE: offline too: a save that waits for the network would show as if forge had it.
+    networkMode: 'always',
     mutationFn: ({ name, body }: AgentSave) => api.saveAgentSettings(name, body),
     // NOTE: a read already on its way may be from before a save, and land after it.
     onMutate: () => qc.cancelQueries({ queryKey: PIPELINE.queryKey }),
@@ -266,6 +267,7 @@ export function useSaveAgentSettings(): UseMutationResult<void, Error, AgentSave
         PIPELINE.queryKey,
         (saved) => saved && withSettings(saved, save.name, save.body),
       );
+
       sayDropped(save);
     },
     onError: (refusal) => toast(refusal.message, { stays: true }),
@@ -274,14 +276,16 @@ export function useSaveAgentSettings(): UseMutationResult<void, Error, AgentSave
   });
 }
 
+const isOlderForge = (models?: ModelList | null): boolean => models === null;
+
 /** A list that could not be asked for, as one forge cannot fetch: with the models read before. */
 function unavailable(error: Error, last?: ModelList): ModelList {
   const list: ModelList = {
     metadata: {
       source: 'gateway',
       available: false,
-      fetched: last?.metadata.fetched,
       error: error.message,
+      ...(last?.metadata.fetched && { fetched: last.metadata.fetched }),
     },
     data: last?.data ?? [],
   };
@@ -303,9 +307,9 @@ export function useModels(): ModelList | null | undefined {
   });
 
   // NOTE: a session that ended has its own page (SessionGate).
-  const isUnread: boolean = !!error && !api.isSignedOut(error) && data !== null;
+  const isWorthSaying: boolean = !api.isSignedOut(error) && !isOlderForge(data);
   const models: ModelList | null | undefined =
-    error && isUnread ? unavailable(error, data ?? undefined) : data;
+    error && isWorthSaying ? unavailable(error, data ?? undefined) : data;
 
   return models;
 }
