@@ -64,12 +64,12 @@ const toasted = (text: string) =>
 const row = (name: RegExp) => screen.queryByRole('button', { name });
 const press = (key: string) => fireEvent.keyDown(document.body, { key });
 
-const renderAs = (role: Role) => {
+const renderAs = (role: Role, at: string = '/artifacts') => {
   const client = signedIn(role);
   client.setDefaultOptions({ queries: { retry: false } });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[at]}>
         <ArtifactsPage />
         <Toast />
       </MemoryRouter>
@@ -102,6 +102,14 @@ it('keeps an artifact its ticket has, and detaches it', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Detach from GM-017' }));
   await screen.findByText('No tickets yet');
   await waitFor(() => expect(writes()).toEqual(['DELETE /api/v1/tickets/t1/artifacts/a1']));
+});
+
+it('opens the artifact a link names, and closes it for good', async () => {
+  cleanup();
+  renderAs('admin', '/artifacts?id=a2');
+  await screen.findByRole('region', { name: 'Runs and cost' });
+  press('Escape');
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Runs and cost' })).toBeNull());
 });
 
 it('opens an artifact in a drawer, and closes it back to its card', async () => {

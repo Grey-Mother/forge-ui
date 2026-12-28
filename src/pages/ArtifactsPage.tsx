@@ -971,7 +971,10 @@ export function Component() {
   const nameOf = useNameOf();
   const [q, setQ] = useState('');
   const [limit, setLimit] = useState(PAGE);
-  const [side, setSide] = useState<Side>();
+  const linkedId: string | null = params.get('id');
+  const [side, setSide] = useState<Side | undefined>(
+    linkedId ? { show: 'artifact', id: linkedId } : undefined,
+  );
   const [leaving, setLeaving] = useState(false);
   const [draft, setDraft] = useState<Draft>(NO_DRAFT);
   const [fresh, setFresh] = useState<string>();
@@ -1006,13 +1009,17 @@ export function Component() {
   const open: boolean = !leaving && (side?.show === 'new' || !!read);
   const picked: string | undefined = open ? read?.id : undefined;
 
+  /** The URL names the artifact a link came for, only until another one or none is open. */
+  const forgetLink = () => linkedId && setParams({}, { replace: true });
   const show = (next: Side) => {
+    forgetLink();
     clearTimeout(leave.current);
     setLeaving(false);
     setSide(next);
   };
   const close = () => {
     if (!open) return;
+    forgetLink();
     setHotTicket(undefined);
     setLeaving(true);
     leave.current = setTimeout(() => {

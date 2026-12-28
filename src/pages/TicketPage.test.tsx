@@ -668,6 +668,13 @@ it('lists what the runs of the ticket made, and shows one when clicked', async (
   await user.click(made.getByRole('button', { name: 'The plan' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'The plan' }));
   expect(await dialog.findByText('limit')).toBeInTheDocument();
+  expect(dialog.getByRole('link', { name: 'Open in Artifacts' })).toHaveAttribute(
+    'href',
+    '/artifacts?id=a1',
+  );
+  await user.click(dialog.getByRole('button', { name: 'Close' }));
+  await user.click(screen.getByRole('button', { name: 'Open plan' }));
+  expect(await screen.findByRole('dialog', { name: 'The plan' })).toBeInTheDocument();
 });
 
 it('links only the web pages of the pull requests under review', async () => {

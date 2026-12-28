@@ -209,6 +209,13 @@ it('opens a ticket beside the board, by click or Enter, and Escape goes back to 
   expect(address()).toBe('?ticket=GM-004');
 });
 
+it('links a card’s key to the ticket’s page', async () => {
+  renderBoard();
+  expect(
+    (await column('Review')).getByRole('link', { name: 'Open the page of GM-004' }),
+  ).toHaveAttribute('href', '/tickets/GM-004');
+});
+
 it('goes back from the open ticket to the board, not off it', async () => {
   const user = userEvent.setup();
   reply = { ...TICKETS[1]!, runs: [] };
