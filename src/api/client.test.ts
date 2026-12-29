@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LinkedTicket, Ticket } from './types';
+import { linkedTicket } from '../test/helpers';
 import * as Api from './index';
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -289,4 +291,58 @@ it('lists the organizations forge works with, and none for a forge from before i
   // Any other failure is forge's, and is not read as "one organization".
   fetchMock.mockResolvedValueOnce(json({ description: 'Internal Server Error' }, 500));
   await expect(Api.listOrganizations()).rejects.toThrow('Internal Server Error');
+});
+
+describe('a start that comes too early', () => {
+  const DESCRIPTION: string = 'It waits for tickets that are not done';
+  const FALLBACK: string = 'Forge answered 409.';
+  let id: string;
+  let unfinished: LinkedTicket[];
+
+  const refusalOf = async (response: Response): Promise<unknown> => {
+    fetchMock.mockResolvedValue(response);
+    try {
+      const started: Ticket = await Api.updateTicket(id, { status: 'in_progress' });
+
+      return started;
+    } catch (refusal) {
+      return refusal;
+    }
+  };
+
+  beforeEach(() => {
+    id = crypto.randomUUID();
+    unfinished = [linkedTicket()];
+  });
+
+  it("keeps forge's reason and the unfinished tickets", async () => {
+    const response: Response = json({ description: DESCRIPTION, unfinished }, 409);
+    const refusal: unknown = await refusalOf(response);
+    expect(refusal).toMatchObject({ status: 409, message: DESCRIPTION });
+    expect(Api.unfinishedOf(refusal)).toEqual(unfinished);
+  });
+
+  it.each([
+    { name: 'no list', body: JSON.stringify({ description: DESCRIPTION }), message: DESCRIPTION },
+    {
+      name: 'an empty list',
+      body: JSON.stringify({ description: DESCRIPTION, unfinished: [] }),
+      message: DESCRIPTION,
+    },
+    {
+      name: 'no array',
+      body: JSON.stringify({ description: DESCRIPTION, unfinished: 'GM-6' }),
+      message: DESCRIPTION,
+    },
+    { name: 'no JSON', body: '<html>Conflict</html>', message: FALLBACK },
+    { name: 'null', body: 'null', message: FALLBACK },
+  ])('has no unfinished tickets for a body with $name', async ({ body, message }) => {
+    const refusal: unknown = await refusalOf(new Response(body, { status: 409 }));
+    expect(refusal).toMatchObject({ status: 409, message });
+    expect(Api.unfinishedOf(refusal)).toBeUndefined();
+  });
+
+  it('has no unfinished tickets for what is no answer of forge', () => {
+    expect(Api.unfinishedOf(new Error('boom'))).toBeUndefined();
+  });
 });

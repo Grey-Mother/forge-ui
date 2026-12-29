@@ -2,12 +2,15 @@ import { useState, type FormEvent } from 'react';
 import { useEditTicket } from '../api/queries';
 import { RISK_LEVELS } from '../api/types';
 import type { CreateTicket, Risk, RiskLevel, Ticket, UpdateTicket } from '../api/types';
-import { plainReason } from '../lib/board';
+import { isBacklog, plainReason } from '../lib/board';
+import type { LinkedTicket } from '../api/types';
+import { keysOf } from '../lib/links';
 import { nudge } from '../lib/nudge';
 import { toast } from '../lib/toast';
 import { Dialog } from './Dialog';
 import { invalidIf, isInvalid, useProblems, type Invalid } from './Field';
 import { TicketFields, textFieldsOf, toCreateTicket } from './NewTicketDialog';
+import { WaitsForPicker } from './WaitsForPicker';
 
 /** Forge counts a ticket without a risk as the highest level. */
 const UNSET_RISK: RiskLevel = 'R3';
@@ -78,11 +81,26 @@ function choiceChanges(next: CreateTicket, changed: (name: string) => boolean): 
   return body;
 }
 
+const isSameSet = (a: string[], b: string[]): boolean =>
+  a.length === b.length && a.every((key) => b.includes(key));
+
+function linksChange(was: LinkedTicket[] = [], now: LinkedTicket[] = was): UpdateTicket {
+  const waits_for: string[] = keysOf(now);
+  const before: string[] = keysOf(was);
+  const body: UpdateTicket = { ...(!isSameSet(before, waits_for) && { waits_for }) };
+
+  return body;
+}
+
 /**
  * The form's text as the body of PATCH /v1/tickets/{id}, with only the fields that changed, or
  * what is wrong with it.
  */
-export function toUpdateTicket(ticket: Ticket, form: Form): UpdateTicket | Invalid {
+export function toUpdateTicket(
+  ticket: Ticket,
+  form: Form,
+  waitsFor?: LinkedTicket[],
+): UpdateTicket | Invalid {
   const next: CreateTicket | Invalid = toCreateTicket(form);
   if (isInvalid(next)) return next;
   const was: Form = formOf(ticket);
@@ -94,6 +112,7 @@ export function toUpdateTicket(ticket: Ticket, form: Form): UpdateTicket | Inval
     ...textChanges(next, changed),
     ...choiceChanges(next, changed),
     ...(risk && { risk }),
+    ...linksChange(ticket.waits_for, waitsFor),
   };
 
   const unchanged = invalidIf(Object.keys(body).length ? {} : { form: 'Nothing changed.' });
@@ -102,7 +121,7 @@ export function toUpdateTicket(ticket: Ticket, form: Form): UpdateTicket | Inval
 }
 
 /** Saving an edit: what is wrong with each field, or forge's refusal as the form's problem. */
-function useSaveEdit(opened: Ticket, onClose: () => void) {
+function useSaveEdit(opened: Ticket, waitsFor: LinkedTicket[] | undefined, onClose: () => void) {
   const edit = useEditTicket();
   const { problems, setProblems, onInput } = useProblems();
   const save = (body: UpdateTicket) =>
@@ -121,7 +140,7 @@ function useSaveEdit(opened: Ticket, onClose: () => void) {
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form: Form = textFieldsOf(e.currentTarget);
-    const body: UpdateTicket | Invalid = toUpdateTicket(opened, form);
+    const body: UpdateTicket | Invalid = toUpdateTicket(opened, form, waitsFor);
     if (isInvalid(body)) {
       setProblems(body.problems);
       nudge(e.currentTarget, body.problems);
@@ -138,12 +157,19 @@ function useSaveEdit(opened: Ticket, onClose: () => void) {
 export function EditTicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) {
   // NOTE: the ticket as it was on open; a change polled in since is not the person's edit.
   const [opened] = useState<Ticket>(ticket);
-  const { problems, onInput, submit, saving } = useSaveEdit(opened, onClose);
+  const [waitsFor, setWaitsFor] = useState<LinkedTicket[] | undefined>(opened.waits_for);
+  const { problems, onInput, submit, saving } = useSaveEdit(opened, waitsFor, onClose);
   return (
     <Dialog title={`Edit ${opened.key}`} onClose={onClose} busy={saving}>
       <form onSubmit={submit} onInput={onInput} noValidate className="flex min-h-0 flex-col">
         <div className="grid gap-3.5 overflow-y-auto p-4">
           <TicketFields defaults={formOf(opened)} problems={problems} />
+          {isBacklog(opened) && waitsFor && (
+            <div>
+              <span className="label mb-1 block">Waits for</span>
+              <WaitsForPicker picked={waitsFor} onChange={setWaitsFor} self={opened.id} />
+            </div>
+          )}
         </div>
         <div className="border-line flex items-center gap-2 border-t px-4 py-3">
           <p role="alert" className="text-bad text-body mr-auto">

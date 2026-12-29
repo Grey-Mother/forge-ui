@@ -14,12 +14,13 @@ import {
   useQuery,
 } from '@tanstack/react-query';
 import { withSettings, type ModelChange } from '../lib/agentSettings';
+import { moveOutcome, plainReason, startedAnyway } from '../lib/board';
 import { useCallback, useMemo, useState } from 'react';
-import { moveOutcome, plainReason } from '../lib/board';
 import type { ColumnId, TicketAction } from '../lib/board';
 import { settleArtifact, type ArtifactEdit } from '../lib/drafts';
 import { namesByEmail } from '../lib/people';
 import { leaveEverywhere } from '../lib/signIn';
+import { askStartAnyway } from '../lib/startAnyway';
 import { toast } from '../lib/toast';
 import * as api from './index';
 import type {
@@ -30,6 +31,7 @@ import type {
   CreateToken,
   DecideGate,
   InviteUser,
+  LinkedTicket,
   ListedArtifact,
   Me,
   ModelList,
@@ -468,7 +470,7 @@ const say = (error: Error) => toast(error.message);
  */
 export interface OnAnswer<Answer, Sent = unknown> {
   onSuccess?: (answer: Answer, sent: Sent) => void;
-  onError?: (refusal: Error) => void;
+  onError?: (refusal: Error, sent: Sent) => void;
 }
 
 const CREATE_MUTATION = ['create-ticket'] as const;
@@ -622,24 +624,44 @@ function sayOutcome(sent: Sent, change: TicketChange): void {
   toast(outcome);
 }
 
+/** Forge's reason in a toast, or for a start that comes too early the question whether to go ahead. */
+function sayRefusal(
+  error: Error,
+  change: TicketChange,
+  send: (change: TicketChange) => void,
+): void {
+  const { ticket, action } = change;
+  const unfinished: LinkedTicket[] | undefined = api.unfinishedOf(error);
+  if (unfinished) {
+    const again: TicketChange = { ...change, action: startedAnyway(action) };
+    const start = (): void => send(again);
+    askStartAnyway({ what: ticket.key, unfinished, start });
+
+    return;
+  }
+
+  const reason: string = plainReason(error.message, ticket);
+  toast(reason);
+}
+
 /**
  * A move, a new rank, a start or a cancel. The board shows the change before forge answers;
- * when forge refuses (a stale move is a 409) the ticket goes back and a toast says why.
+ * when forge refuses (a stale move is a 409) the ticket goes back and a toast says why, or for a
+ * start that comes too early a dialog asks whether to start it anyway.
  */
 export function useTicketAction({
   onSuccess,
 }: Pick<OnAnswer<Sent, TicketChange>, 'onSuccess'> = {}) {
   const qc = useQueryClient();
-  return useMutation<Sent, Error, TicketChange, TicketSummary | undefined>({
+  const act: UseMutationResult<Sent, Error, TicketChange, TicketSummary | undefined> = useMutation({
     mutationKey: TICKET_MUTATION,
     mutationFn: sendChange,
     onMutate: (change) => showPatch(qc, change),
-    onError: (error, { ticket }, before) => {
+    onError: (error, change, before) => {
       // NOTE: only this ticket goes back, so another change still in flight keeps its place.
       const restore: ListUpdate | undefined = before && replaced(before);
       if (restore) qc.setQueryData<TicketSummary[]>(LIST_KEY, restore);
-      const reason: string = plainReason(error.message, ticket);
-      toast(reason);
+      sayRefusal(error, change, act.mutate);
     },
     onSuccess: (sent, change) => {
       sayOutcome(sent, change);
@@ -647,6 +669,8 @@ export function useTicketAction({
     },
     onSettled: () => refreshAfterLast(qc),
   });
+
+  return act;
 }
 
 /** `ticketId` when the caller wants the ticket read once it is decided. */

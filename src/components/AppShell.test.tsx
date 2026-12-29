@@ -1,10 +1,20 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter } from 'react-router';
-import { afterEach, expect, it, vi } from 'vitest';
-import { meAs, signedIn } from '../test/helpers';
+import {
+  createMemoryRouter,
+  RouterProvider,
+  MemoryRouter,
+  Routes,
+  Route,
+  Link,
+} from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useTicketAction, type TicketChange } from '../api/queries';
+import { linkedTicket, meAs, signedIn } from '../test/helpers';
 import { AppShell, PageError, RouteError } from './AppShell';
+import type { UpdateTicket } from '../api/types';
+import type { ReactNode } from 'react';
 import { Dialog } from './Dialog';
 
 afterEach(() => {
@@ -165,4 +175,59 @@ it.each([
   expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
   // NOTE: before the page's head is emptied, where React keeps the title.
   unmount();
+});
+
+describe('a start refused after the person left its page', () => {
+  const body: UpdateTicket = { status: 'in_progress' };
+  let id: string;
+
+  beforeEach(() => {
+    id = crypto.randomUUID();
+  });
+
+  const sent = (): unknown[] =>
+    fetchMock.mock.calls.filter(([, init]) => init?.method).map(([, init]) => init?.body);
+
+  const Starter = (): ReactNode => {
+    const act: ReturnType<typeof useTicketAction> = useTicketAction();
+    const ticket: TicketChange['ticket'] = { id, key: 'GM-7' };
+    const start = (): void => act.mutate({ ticket, action: { kind: 'update', body } });
+
+    return (
+      <>
+        <button onClick={start}>Start</button>
+        <Link to="/other">Leave</Link>
+      </>
+    );
+  };
+
+  it('is asked about there, and still starts', async () => {
+    let refuse: (response: Response) => void = () => {};
+    answer({ data: [], metadata: { total: 0 } });
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <QueryClientProvider client={signedIn()}>
+        <MemoryRouter>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route path="/" element={<Starter />} />
+              <Route path="/other" element={<p>another page</p>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole('button', { name: 'Start' });
+    fetchMock.mockClear();
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => (refuse = resolve)));
+    await userEvent.click(screen.getByRole('button', { name: 'Start' }));
+    await userEvent.click(screen.getByRole('link', { name: 'Leave' }));
+    expect(screen.getByText('another page')).toBeInTheDocument();
+    const refusal: string = JSON.stringify({ description: 'No', unfinished: [linkedTicket()] });
+    await act(async () => refuse(new Response(refusal, { status: 409 })));
+    await screen.findByRole('dialog', { name: 'GM-6 is not done yet. Start anyway?' });
+    await userEvent.click(screen.getByRole('button', { name: 'Start anyway' }));
+    expect(sent()).toEqual([JSON.stringify(body), JSON.stringify({ ...body, start_anyway: true })]);
+  });
 });

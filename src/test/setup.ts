@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach } from 'vitest';
 import { dropDrafts } from '../lib/drafts';
+import { dropStartAsks } from '../lib/startAnyway';
 import { toast } from '../lib/toast';
 
 afterEach(() => {
@@ -9,6 +10,7 @@ afterEach(() => {
   localStorage.clear();
   toast('');
   dropDrafts();
+  dropStartAsks();
 });
 
 // jsdom has no layout, so nothing ever scrolls into view.

@@ -45,6 +45,7 @@ import { editPlanDraft, editTicketDraft, useDrafts, writeChanges } from '../lib/
 import { ago, cx } from '../lib/format';
 import { useHighlight } from '../lib/highlight';
 import { closestInLane, laneCoordinates } from '../lib/laneKeys';
+import { waitedText, waitsText } from '../lib/links';
 import { isStill, useMedia } from '../lib/media';
 import { NO_DRAFT, countOf } from '../lib/planComments';
 import { useEscape, useShortcut } from '../lib/shortcut';
@@ -86,6 +87,16 @@ function keyHandler(
   return onKeyDown;
 }
 
+/** What a screen reader says of the card, in place of what is on it. */
+function cardLabel(ticket: TicketSummary, canDrag: boolean): string {
+  const links: (string | undefined)[] = [waitsText(ticket), waitedText(ticket)];
+  const said: string = [Board.standingOf(ticket), ...links].filter(Boolean).join('. ');
+  const keys: string = `Enter opens it${canDrag ? ', Space picks it up to move' : ''}`;
+  const label: string = `${ticket.key} ${ticket.title}, ${said}. ${keys}.`;
+
+  return label;
+}
+
 function SortableCard({
   ticket,
   q,
@@ -119,7 +130,7 @@ function SortableCard({
       role="button"
       tabIndex={0}
       aria-expanded={selected}
-      aria-label={`${ticket.key} ${ticket.title}, ${Board.standingOf(ticket)}. Enter opens it${canDrag ? ', Space picks it up to move' : ''}.`}
+      aria-label={cardLabel(ticket, canDrag)}
       onClick={open}
       onKeyDown={keyHandler(open, dragging, listeners)}
       className={cx(

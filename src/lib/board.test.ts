@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Station, RunSummary, TicketStatus, TicketSummary } from '../api/types';
 import type { ChecksStatus, GateKind, PullRequest, RiskLevel } from '../api/types';
+import type { LinkedTicket, UpdateTicket } from '../api/types';
+import { linkedTicket } from '../test/helpers';
 import * as Board from './board';
 import { doingOf, stationSteps } from './pipeline';
 
@@ -526,5 +528,42 @@ describe('order', () => {
     expect(drop('p', 'build', 0)).toBeUndefined();
     expect(drop('q', 'backlog', 0)).toBeUndefined();
     expect(drop('d', 'review', 0)).toBeUndefined();
+  });
+});
+
+describe('a ticket that waits for others', () => {
+  const saysReady = (t: TicketSummary): boolean => Board.standingOf(t) === 'Ready to start';
+  const linked = (status: TicketStatus): LinkedTicket => linkedTicket({ status });
+
+  it.each<{ name: string; over: Partial<TicketSummary>; ready: boolean }>([
+    { name: 'all are done', over: { waits_for: [linked('done'), linked('done')] }, ready: true },
+    {
+      name: 'one is unfinished',
+      over: { waits_for: [linked('done'), linked('waiting')] },
+      ready: false,
+    },
+    { name: 'one is cancelled', over: { waits_for: [linked('cancelled')] }, ready: false },
+    { name: 'it waits for none', over: { waits_for: [] }, ready: false },
+    { name: 'forge is older', over: {}, ready: false },
+    {
+      name: 'it was started',
+      over: { waits_for: [linked('done')], station: 'plan', status: 'in_progress' },
+      ready: false,
+    },
+  ])('when $name, is ready to start: $ready', ({ over, ready }) => {
+    const t: TicketSummary = ticket(over);
+    expect(Board.isReadyToStart(t)).toBe(ready);
+    expect(saysReady(t)).toBe(ready);
+  });
+
+  it('starts anyway with the same body, and leaves an approve as it is', () => {
+    const body: UpdateTicket = { status: 'in_progress', rank: 3 };
+    expect(Board.startedAnyway({ kind: 'update', body })).toEqual({
+      kind: 'update',
+      body: { status: 'in_progress', rank: 3, start_anyway: true },
+    });
+
+    const approve: Board.TicketAction = { kind: 'approve', gateId: crypto.randomUUID() };
+    expect(Board.startedAnyway(approve)).toEqual(approve);
   });
 });

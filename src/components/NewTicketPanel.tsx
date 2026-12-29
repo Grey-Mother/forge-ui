@@ -1,15 +1,19 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
-import { useCan, useCreateTicket, useIsCreating } from '../api/queries';
+import { unfinishedOf } from '../api';
+import { useCan, useCreateTicket, useIsCreating, useTicketSearch } from '../api/queries';
 import {
   PRIORITIES,
   RISK_LEVELS,
   TICKET_TYPES,
   type CreateTicket,
+  type LinkedTicket,
   type Organization,
   type RiskLevel,
 } from '../api/types';
 import { capital, cx } from '../lib/format';
+import { keysOf } from '../lib/links';
 import { RISK_MEANS } from '../lib/pipeline';
+import { askStartAnyway } from '../lib/startAnyway';
 import { nextStep, withTags, type TicketDraft } from '../lib/ticketDraft';
 import { toast } from '../lib/toast';
 import { isInvalid } from './Field';
@@ -25,6 +29,7 @@ import {
 } from './NewTicketDialog';
 import { Receipt, ReceiptTop } from './TicketPanel';
 import { ColumnIcon, Icon } from './ui';
+import { WaitsForPicker } from './WaitsForPicker';
 
 type SetDraft = (edit: (draft: TicketDraft) => TicketDraft) => void;
 
@@ -257,19 +262,67 @@ function OrganizationPick({
   );
 }
 
+function WaitsFor({ draft, onDraft }: Editing): ReactNode {
+  const { tickets } = useTicketSearch();
+  // NOTE: an older forge sends no links and takes none.
+  const canLink: boolean = tickets.some((t) => t.waits_for);
+  if (!canLink) return null;
+
+  return (
+    <Part title="Waits for">
+      <WaitsForPicker
+        picked={draft.waitsFor}
+        onChange={(waitsFor) => onDraft((d) => ({ ...d, waitsFor }))}
+      />
+    </Part>
+  );
+}
+
 type Checked = { body: CreateTicket } | { problem: string } | { fix: Partial<TicketDraft> };
 
 /** The draft as forge takes it, or what keeps it: a tag to fix in the field, or another problem. */
 function checked(draft: TicketDraft, status: Start, organization?: string): Checked {
-  const { tags, tag, tagProblem, ...text } = withTags(draft, draft.tag, true);
+  const { tags, tag, tagProblem, waitsFor, ...text } = withTags(draft, draft.tag, true);
   // NOTE: a repeated tag is only dropped; one that is still in the field needs fixing.
   if (tag) return { fix: { tags, tag, tagProblem } };
   const body = toCreateTicket({ ...text, tags: tags.join(','), status, organization });
-  const result: Checked = isInvalid(body)
-    ? { problem: Object.values(body.problems).join(' ') }
-    : { body };
+  if (isInvalid(body)) {
+    const problem: string = Object.values(body.problems).join(' ');
+
+    return { problem };
+  }
+
+  const waits_for: string[] = keysOf(waitsFor);
+  const result: Checked = { body: { ...body, ...(waits_for.length && { waits_for }) } };
 
   return result;
+}
+
+type SendTicket = ReturnType<typeof useCreateTicket>;
+
+/** Sends a new ticket. One that forge refuses to start as it comes too early is asked about. */
+function useSendTicket(onProblem: (message: string) => void, onCreated: () => void): SendTicket {
+  const create: SendTicket = useCreateTicket({
+    onSuccess: (ticket) => {
+      toast(createdText(ticket));
+      onCreated();
+    },
+    onError: (refusal, sent) => {
+      const { message } = refusal;
+      const unfinished: LinkedTicket[] | undefined = unfinishedOf(refusal);
+      const start = (): void => create.mutate({ ...sent, start_anyway: true });
+      if (unfinished) {
+        askStartAnyway({ what: 'The new ticket', unfinished, start });
+
+        return;
+      }
+
+      onProblem(message);
+      toast(`New ticket: ${message}`);
+    },
+  });
+
+  return create;
 }
 
 interface Creating {
@@ -285,17 +338,7 @@ interface Creating {
 export function useCreate({ draft, onDraft }: Editing, onCreated: () => void): Creating {
   const [problem, setProblem] = useState<string>();
   const { organization, unknown, askAgain } = useOrganizationChoice(draft.organization);
-  const create = useCreateTicket({
-    onSuccess: (ticket) => {
-      toast(createdText(ticket));
-      onCreated();
-    },
-    onError: ({ message }) => {
-      setProblem(message);
-      toast(`New ticket: ${message}`);
-    },
-  });
-
+  const create: SendTicket = useSendTicket(setProblem, onCreated);
   const pending: boolean = useIsCreating();
   const submit = (status: Start) => {
     if (nextStep(draft, organization) || pending) return;
@@ -384,6 +427,7 @@ export function NewTicketPanel({
               onPick={(login) => onDraft((d) => ({ ...d, organization: login }))}
             />
           )}
+          <WaitsFor {...editing} />
           <Part title="Details">
             <Choices {...editing} />
           </Part>
