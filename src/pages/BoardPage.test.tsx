@@ -209,6 +209,31 @@ it('opens a ticket beside the board, by click or Enter, and Escape goes back to 
   expect(address()).toBe('?ticket=GM-004');
 });
 
+it('links a card’s key to the ticket’s page', async () => {
+  renderBoard();
+  expect(
+    (await column('Review')).getByRole('link', { name: 'Open the page of GM-004' }),
+  ).toHaveAttribute('href', '/tickets/GM-004');
+});
+
+it('leaves the keys pressed on a card’s link to the link and the board', async () => {
+  const user = userEvent.setup();
+  reply = TICKETS[3]!;
+  renderBoard('/?ticket=GM-004');
+  await openTicket();
+  const card = (await column('Review')).getByRole('button', { name: /Rate limit the API/ });
+  const link = within(card).getByRole('link');
+  link.focus();
+  // Were it the card's, dnd-kit would take the key to pick the card up.
+  for (const code of ['Space', 'Enter'])
+    expect(fireEvent.keyDown(link, { code, key: code === 'Space' ? ' ' : code })).toBe(true);
+  await user.keyboard('{Escape}');
+  expect(address()).toBe('');
+  link.focus();
+  await user.keyboard('/');
+  expect(screen.getByRole('searchbox')).toHaveFocus();
+});
+
 it('goes back from the open ticket to the board, not off it', async () => {
   const user = userEvent.setup();
   reply = { ...TICKETS[1]!, runs: [] };

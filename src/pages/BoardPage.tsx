@@ -74,10 +74,12 @@ function keyHandler(
 ): CardKeyHandler {
   // NOTE: during a drag the card that was picked up keeps the focus, and Enter must not open it.
   const onKeyDown: CardKeyHandler = (e) => {
+    // NOTE: dnd-kit would pick the card up for a key pressed on the link or a button in it.
+    if (e.target !== e.currentTarget) return;
     const isOpener: boolean = isEnter(e) || (!listeners && e.key === ' ');
     // NOTE: a key held down would open and close it in turns.
     if (isOpener && e.repeat) return e.preventDefault();
-    const opens: boolean = isOpener && e.target === e.currentTarget && !dragging;
+    const opens: boolean = isOpener && !dragging;
     if (opens) {
       e.preventDefault();
       open();
