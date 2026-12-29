@@ -1019,11 +1019,13 @@ export function useMcpServers(): UseQueryResult<McpServer[], Error> {
 export type McpServerSave =
   { id: string; body: UpdateMcpServer } | { id?: undefined; body: CreateMcpServer };
 
+const isAddition = (save: McpServerSave): save is { body: CreateMcpServer } =>
+  save.id === undefined;
+
 const saveMcpServer = (save: McpServerSave): Promise<McpServer> => {
-  const saved: Promise<McpServer> =
-    save.id === undefined
-      ? api.createMcpServer(save.body)
-      : api.updateMcpServer(save.id, save.body);
+  const saved: Promise<McpServer> = isAddition(save)
+    ? api.createMcpServer(save.body)
+    : api.updateMcpServer(save.id, save.body);
 
   return saved;
 };

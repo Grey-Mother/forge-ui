@@ -33,6 +33,8 @@ const DOCS: McpServer = {
 const json = (body: unknown, status: number = 200): Response =>
   new Response(JSON.stringify(body), { status });
 
+const isDelete = (init?: RequestInit): boolean => init?.method === 'DELETE';
+
 interface Setup {
   role?: Role;
   permissions?: Permission[];
@@ -55,12 +57,13 @@ function renderPage({ role = 'admin', permissions, servers = [DOCS], list, refus
       if (url.endsWith('/organizations')) return json({ data: [{ login: 'acme', name: 'Acme' }] });
       if (!url.includes('/mcp-servers')) return json({ data: [], metadata: { total: 0 } });
       if (init?.method && refusal) return refusal();
-      if (init?.method === 'DELETE') return new Response(null, { status: 204 });
+      if (isDelete(init)) return new Response(null, { status: 204 });
       if (init?.method) return json(DOCS);
 
       return (list ?? listed)();
     }),
   );
+
   const client: QueryClient = signedIn(role);
   client.setQueryData(['me'], me);
   render(
@@ -76,7 +79,7 @@ function renderPage({ role = 'admin', permissions, servers = [DOCS], list, refus
   return { user: userEvent.setup(), client };
 }
 
-/** Everything the app keeps that a token could be in. */
+// NOTE: everything the app keeps that a token could be in.
 function kept(client: QueryClient): string {
   const queries = client.getQueryCache().getAll();
   const mutations = client.getMutationCache().getAll();

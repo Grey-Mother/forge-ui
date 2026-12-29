@@ -81,7 +81,8 @@ function missingIn(fields: McpServerFields, token: string, isNew: boolean): Prob
   ];
 
   const missing: typeof needs = needs.filter(([, isMissing]) => isMissing);
-  const problems: Problems = Object.fromEntries(missing.map(([name, , says]) => [name, says]));
+  const entries: string[][] = missing.map(([name, , says]) => [name, says]);
+  const problems: Problems = Object.fromEntries(entries);
 
   return problems;
 }

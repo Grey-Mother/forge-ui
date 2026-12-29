@@ -1,8 +1,8 @@
 import { useMcpServers, useRemoveMcpServer, useSaveMcpServer } from '../api/queries';
 import { McpServerDialog, STATION_NAMES } from '../components/McpServerDialog';
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
-import { TwoClickButton } from '../components/TwoClickButton';
 import type { McpAuthType, McpServer, Me } from '../api/types';
+import { TwoClickButton } from '../components/TwoClickButton';
 import { isConflict, isNotFound } from '../api';
 import { NETWORK_NOTE } from '../lib/constants';
 import { useCan, useMe } from '../api/queries';
@@ -35,6 +35,7 @@ function Notice({ title, children }: { title: string; children: ReactNode }): Re
 function Facts({ server }: { server: McpServer }): ReactNode {
   const { auth_type, auth_header, all_organizations, organizations, stations, token_readable } =
     server;
+
   const signsIn: string = SIGN_IN[auth_type](auth_header);
   const picked: string = organizations.join(', ') || 'No organization';
   const who: string = all_organizations ? 'All organizations' : picked;
@@ -56,6 +57,7 @@ function EnabledSwitch({ server }: { server: McpServer }): ReactNode {
   const save: ReturnType<typeof useSaveMcpServer> = useSaveMcpServer((error) =>
     toast(error.message),
   );
+
   const { id, name, enabled }: McpServer = server;
   const flip = (): void => {
     const body: Pick<McpServer, 'enabled'> = { enabled: !enabled };
