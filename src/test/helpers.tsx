@@ -1,6 +1,6 @@
 import type { LinkedTicket, Me, Permission, Role, TicketSummary } from '../api/types';
 import { screen, type BoundFunctions, type queries } from '@testing-library/react';
-import type { ArtifactImage, ArtifactSummary } from '../api/types';
+import type { ArtifactImage, ArtifactSummary, PlanComment } from '../api/types';
 import type { QueryClient } from '@tanstack/react-query';
 import { createQueryClient } from '../api/queries';
 import { useToast } from '../lib/toast';
@@ -81,6 +81,69 @@ export const screenshot = (
   modified: '2026-12-08T10:15:00.000Z',
   ...over,
 });
+
+/** A comment by the person signed in, on the last line of a plan and not sent. */
+export const planComment = (over: Partial<PlanComment> = {}): PlanComment => ({
+  id: crypto.randomUUID(),
+  ticket_id: 'GM-002',
+  artifact_id: 'plan-1',
+  version: '2026-12-08T10:15:00.000Z',
+  current: true,
+  start_line: 7,
+  end_line: 7,
+  quote: 'One per wait.',
+  section: 'Tests',
+  body: 'Two',
+  anchor: { from: 3, start: 0, until: 3, end: 13 },
+  user_id: 'maya@example.com',
+  created: '2026-12-08T10:20:00.000Z',
+  modified: '2026-12-08T10:20:00.000Z',
+  ...over,
+});
+
+/** What forge has of the comments on a plan, in a test that changes it. */
+export interface ForgeComments {
+  comments: PlanComment[];
+  /** What it answers in place of the next requests, by their method. */
+  refuse: Partial<Record<string, () => Response | Promise<Response>>>;
+}
+
+/** Answers for the comments on a plan as forge does, and leaves the rest as stubbed. */
+export function stubPlanComments(...comments: PlanComment[]): ForgeComments {
+  const forge: ForgeComments = { comments, refuse: {} };
+  const rest: typeof fetch | undefined = vi.mocked(fetch).getMockImplementation();
+  const answer = (method: string, id: string, body: Partial<PlanComment>): Response => {
+    if (method === 'GET') {
+      const metadata = { total: forge.comments.length };
+
+      return new Response(JSON.stringify({ metadata, data: forge.comments }));
+    }
+
+    if (method === 'DELETE') {
+      forge.comments = forge.comments.filter((c) => c.id !== id);
+
+      return new Response(null, { status: 204 });
+    }
+
+    const before: PlanComment | undefined = forge.comments.find((c) => c.id === id);
+    const saved: PlanComment = { ...(before ?? planComment()), ...body };
+    forge.comments = [...forge.comments.filter((c) => c !== before), saved];
+
+    return new Response(JSON.stringify(saved));
+  };
+
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    const [, id] = /\/plan-comments(?:\/([^/?]+))?(?:\?.*)?$/.exec(String(url)) ?? [];
+    if (!String(url).includes('/plan-comments')) return rest!(url, init);
+    const method: string = init?.method ?? 'GET';
+    const body = JSON.parse(String(init?.body ?? '{}')) as Partial<PlanComment>;
+    const response: Response = await (forge.refuse[method]?.() ?? answer(method, id ?? '', body));
+
+    return response;
+  });
+
+  return forge;
+}
 
 const isStart = (body: string): boolean => body.includes('"status":"in_progress"');
 const isToldToGoAhead = (body: string): boolean => body.includes('"start_anyway":true');

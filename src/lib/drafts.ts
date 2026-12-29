@@ -5,7 +5,7 @@ import { BLANK_DRAFT, type TicketDraft } from './ticketDraft';
 /** Half-written words, by what they belong to. */
 interface Drafts {
   ticket: TicketDraft;
-  /** The comments on a ticket's plan, by the ticket: a newer plan must not hide them. */
+  /** What is typed about a ticket's plan, by the ticket: a newer plan must not hide it. */
   plans: Partial<Record<string, PlanDraft>>;
   /** The changes asked for at a gate, by the gate. */
   changes: Partial<Record<string, string>>;
@@ -36,12 +36,12 @@ export const dropDrafts = (): void => change(NONE);
 export const editTicketDraft = (edit: (draft: TicketDraft) => TicketDraft): void =>
   change({ ticket: edit(drafts.ticket) });
 
+export const planDraftOf = (ticketId: string): PlanDraft => drafts.plans[ticketId] ?? NO_DRAFT;
+
 export const editPlanDraft =
   (ticketId: string): EditDraft =>
   (edit) =>
-    change({
-      plans: { ...drafts.plans, [ticketId]: edit(drafts.plans[ticketId] ?? NO_DRAFT) },
-    });
+    change({ plans: { ...drafts.plans, [ticketId]: edit(planDraftOf(ticketId)) } });
 
 export const writeChanges = (gateId: string, text: string): void =>
   change({ changes: { ...drafts.changes, [gateId]: text } });

@@ -8,17 +8,19 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { useArtifact, useCan, useSentDecision, type TicketRead } from '../api/queries';
+import { useArtifact, useCan, usePlanComments, useSentDecision } from '../api/queries';
+import type { PlanCommentsRead, TicketRead } from '../api/queries';
 import type { ArtifactSummary, OpenGate, TicketSummary } from '../api/types';
 import { isLink } from '../lib/artifacts';
-import { cx } from '../lib/format';
+import { waitsForPlanApproval } from '../lib/board';
 import { isStill, useMedia } from '../lib/media';
 import * as Plan from '../lib/planComments';
 import { rem } from '../lib/scale';
 import { useEscape } from '../lib/shortcut';
 import { ArtifactContent, OpenInArtifacts } from './ArtifactLink';
 import { Markdown } from './Markdown';
-import { PLAN_UNREAD, ReadProblem, isPlanCurrent, isRepeat, useDecision } from './TicketPanel';
+import { PlanCommentsRail, useWriter, type Judged, type Writer } from './PlanComments';
+import { ReadProblem, isPlanCurrent } from './TicketPanel';
 import { Icon } from './ui';
 
 // NOTE: kept out of every keystroke in a comment, so the words picked in it stay picked.
@@ -36,13 +38,13 @@ const HIGHLIGHT_OPEN: string = 'plan-comment-open';
 /** Marks the words that have a comment, the open one stronger, with the browser's own highlights. */
 function useMarks(
   plan: RefObject<HTMLElement | null>,
-  comments: Plan.PlanComment[],
-  open?: number,
+  comments: Plan.Marked[],
+  open?: string,
 ): void {
   useEffect(() => {
     const box: HTMLElement | null = plan.current;
     if (!box || !globalThis.CSS?.highlights) return;
-    const rangesOf = (some: Plan.PlanComment[]): Range[] =>
+    const rangesOf = (some: Plan.Marked[]): Range[] =>
       some.map((c) => Plan.rangeOf(box, c)).filter((r) => r !== undefined);
     CSS.highlights.set(
       HIGHLIGHT,
@@ -80,8 +82,8 @@ function roomFor(commentsEnd: number, plan: HTMLElement, rail: HTMLElement): num
 }
 
 /**
- * Puts a comment level with its words but not above `least`, and says where the next one may go. One
- * on an earlier version has no words here, and goes right under the comment before it.
+ * Puts a card level with its words but not above `least`, and says where the next one may go. The
+ * comments on earlier versions have no words here, and go right under the card before them.
  */
 function placeCard(
   card: HTMLElement,
@@ -103,22 +105,38 @@ function placeCard(
 function useLevel(
   plan: RefObject<HTMLElement | null>,
   rail: RefObject<HTMLElement | null>,
-  comments: Plan.PlanComment[],
+  comments: Plan.Marked[],
   beside: boolean,
 ): () => void {
+  /** Places a card beside its words, or lets it flow, and answers where the next one may go. */
+  const place = (
+    card: HTMLElement | null,
+    words: Range | undefined,
+    box: HTMLElement,
+    next: number,
+  ): number => {
+    if (!card) return next;
+    if (beside) return placeCard(card, words, box, next);
+    card.style.removeProperty('top');
+
+    return next;
+  };
+
   /** Places every comment, and answers where the last one ends. */
-  const placeAll = (box: HTMLElement, list: HTMLElement): number =>
-    comments.reduce((next, comment) => {
-      const card: HTMLElement | null = list.querySelector<HTMLElement>(
-        `[data-comment="${comment.id}"]`,
-      );
-
+  const placeAll = (box: HTMLElement, list: HTMLElement): number => {
+    const end: number = comments.reduce((next, comment) => {
+      const card: HTMLElement | null = list.querySelector(`[data-comment="${comment.id}"]`);
       const words: Range | undefined = Plan.rangeOf(box, comment);
-      if (card && beside) return placeCard(card, words, box, next);
-      card?.style.removeProperty('top');
+      const after: number = place(card, words, box, next);
 
-      return next;
+      return after;
     }, RAIL_TOP);
+
+    const earlier: HTMLElement | null = list.querySelector('[data-earlier]');
+    const last: number = place(earlier, undefined, box, end);
+
+    return last;
+  };
 
   const level = () => {
     const [box, list] = [plan.current, rail.current];
@@ -212,151 +230,6 @@ function usePicked(plan: RefObject<HTMLElement | null>, on: boolean) {
   return { spot, drop };
 }
 
-const SMALL = 'tk-btn h-7 px-[9px] text-[12.5px]';
-
-function CommentCard({
-  comment,
-  place,
-  open,
-  onOpen,
-  onText,
-  onDelete,
-  onDone,
-}: {
-  comment: Plan.PlanComment;
-  place: string;
-  open: boolean;
-  onOpen: () => void;
-  onText: (text: string) => void;
-  onDelete: () => void;
-  onDone: () => void;
-}) {
-  const head = (
-    <span className="text-muted flex w-full items-baseline gap-3 text-[12.5px]">
-      <span className="min-w-0 flex-1 truncate">{comment.quote.replace(/\s+/g, ' ')}</span>
-      <span className="flex-none tabular-nums">{place}</span>
-    </span>
-  );
-  if (!open)
-    return (
-      <button
-        type="button"
-        onClick={onOpen}
-        className="hover:bg-panel2 flex w-full flex-col gap-[3px] rounded-[7px] px-2.5 py-2 text-left transition-colors duration-160"
-      >
-        {head}
-        <span className="w-full text-subtitle whitespace-pre-line [overflow-wrap:anywhere]">
-          {comment.text}
-        </span>
-      </button>
-    );
-
-  return (
-    <div className="tk-pop flex flex-col gap-2 rounded-[10px] p-2.5">
-      {head}
-      <textarea
-        autoFocus
-        value={comment.text}
-        rows={2}
-        onChange={(e) => onText(e.target.value)}
-        placeholder="What should change here?"
-        aria-label={`Your comment on ${place.toLowerCase()}`}
-        className="tk-field max-h-40 min-h-[60px]"
-      />
-      <span className="flex justify-end gap-1">
-        <button type="button" className={cx(SMALL, 'text-muted')} onClick={onDelete}>
-          Delete
-        </button>
-        <button type="button" className={SMALL} onClick={onDone}>
-          Done
-        </button>
-      </span>
-    </div>
-  );
-}
-
-/** What a person reads of a plan and says about it. */
-interface Judged {
-  /** The plan's text, or nothing for a link and for one that is not read. */
-  content?: string;
-  version: string;
-  /** Forge has yet to say that this is still the plan the gate is about. */
-  isUnread: boolean;
-  /** Why the plan cannot be approved as it shows here. Changes can always be asked for. */
-  whyNot?: string;
-  draft: Plan.PlanDraft;
-  onDraft: Plan.EditDraft;
-  onDecided: () => void;
-}
-
-/** What sending does; a draft begun on another version says so, and is still never an approval. */
-function tipFor(draft: Plan.PlanDraft, version: string): string {
-  if (!Plan.countOf(draft)) return 'The build starts once you approve.';
-  if (draft.plan !== version)
-    return 'The plan changed after you began your comments. Check them, then send them.';
-
-  return 'The agent will update the plan for you to review.';
-}
-
-/** Under the comments: one on the whole plan, then send them all, or approve when there are none. */
-function Decide({
-  ticket,
-  gate,
-  draft,
-  onDraft,
-  content,
-  version,
-  isUnread,
-  whyNot,
-  onDecided,
-}: Judged & { ticket: TicketSummary; gate: OpenGate }) {
-  const { send, problem, pending } = useDecision(ticket, gate, onDecided);
-  const hasComments: boolean = Plan.countOf(draft) > 0;
-  const comment: string = Plan.toGateComment(draft, content ?? '', version);
-  const isTooLong: boolean = comment.length > Plan.MAX_COMMENT;
-  const isOff: boolean = isUnread || (!hasComments && !!whyNot);
-  const tip: string = isUnread ? PLAN_UNREAD : (whyNot ?? tipFor(draft, version));
-  const wrong: string | undefined = isTooLong
-    ? `Forge takes ${Plan.MAX_COMMENT.toLocaleString()} characters at most, quotes included. These are ${comment.length.toLocaleString()}.`
-    : problem;
-  const go = () => (hasComments ? send('changes_requested', comment) : send('approved'));
-
-  return (
-    <form
-      className="border-line flex flex-none flex-col gap-3 border-t px-5 pt-4 pb-5"
-      onSubmit={(e) => {
-        e.preventDefault();
-        go();
-      }}
-    >
-      <textarea
-        value={draft.note}
-        readOnly={pending}
-        rows={2}
-        onChange={(e) => onDraft((d) => ({ ...d, note: e.target.value }))}
-        placeholder="Comment on the whole plan"
-        aria-label="Comment on the whole plan"
-        className="tk-field max-h-[140px] min-h-[60px]"
-      />
-      <p
-        role={wrong ? 'alert' : undefined}
-        aria-live="polite"
-        className={cx('text-[12.5px] text-pretty', wrong ? 'text-bad' : 'text-muted')}
-      >
-        {wrong ?? tip}
-      </p>
-      <button
-        type="submit"
-        disabled={pending || isTooLong || isOff}
-        className="tk-btn tk-pri"
-        onClick={(e) => isRepeat(e) && e.preventDefault()}
-      >
-        {hasComments ? 'Send' : 'Approve'}
-      </button>
-    </form>
-  );
-}
-
 /** The button beside the part of the plan under the pointer, to comment on all of it. */
 interface PartBeside {
   part: HTMLElement;
@@ -376,9 +249,15 @@ function besideOf(e: ReactPointerEvent<HTMLElement>): PartBeside | undefined {
 /** The room left above a line the plan scrolls to. */
 const LINE_ROOM: number = 14;
 
-function scrollToLine(box: HTMLElement | null, line: number): void {
-  const part = box?.querySelector<HTMLElement>(`[data-line="${line}"]`);
-  if (!box || !part) return;
+/** Scrolls to where a comment is, unless it is on another version of the plan. */
+function scrollToLines(
+  box: HTMLElement | null,
+  comment: Plan.Marked,
+  plan: Plan.PlanVersion,
+): void {
+  if (!box || !Plan.isOn(comment, plan)) return;
+  const [part] = Plan.partsOn(box, comment.start_line, comment.end_line);
+  if (!part) return;
   const top: number =
     part.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - LINE_ROOM;
 
@@ -386,39 +265,12 @@ function scrollToLine(box: HTMLElement | null, line: number): void {
 }
 
 /** Scrolls the plan until the open comment is above the form under the rail. */
-function showComment(plan: HTMLElement | null, rail: HTMLElement | null, id?: number): void {
+function showComment(plan: HTMLElement | null, rail: HTMLElement | null, id?: string): void {
   const card: Element | null | undefined = rail?.querySelector(`[data-comment="${id}"]`);
   const view: HTMLElement | null | undefined = rail?.parentElement;
   if (!plan || !card || !view) return;
   const hidden: number = card.getBoundingClientRect().bottom - view.getBoundingClientRect().bottom;
   if (hidden > 0) plan.scrollBy({ top: hidden + GAP, behavior: isStill() ? 'auto' : 'smooth' });
-}
-
-const newId = (comments: Plan.PlanComment[]): number =>
-  Math.max(0, ...comments.map(({ id }) => id)) + 1;
-
-/** The comments on the plan: which one is open, and how each is added, written and taken away. */
-function useComments(draft: Plan.PlanDraft, onDraft: Plan.EditDraft) {
-  const [open, setOpen] = useState<number>();
-  const add = (words: Plan.PickedWords) => {
-    const id: number = newId(draft.comments);
-    onDraft((d) => ({
-      ...d,
-      comments: [...d.comments.filter((c) => c.text.trim()), { ...words, id, text: '' }],
-    }));
-
-    setOpen(id);
-  };
-
-  const remove = (id: number) => {
-    onDraft((d) => ({ ...d, comments: d.comments.filter((c) => c.id !== id) }));
-    setOpen(undefined);
-  };
-
-  const write = (id: number, text: string) =>
-    onDraft((d) => ({ ...d, comments: d.comments.map((c) => (c.id === id ? { ...c, text } : c)) }));
-
-  return { open, setOpen, add, remove, write };
 }
 
 interface Point {
@@ -432,23 +284,19 @@ const isIn = ({ left, right, top, bottom }: DOMRect, { x, y }: Point): boolean =
 /** The comment whose words are at that point of the screen. */
 const commentAt = (
   box: HTMLElement,
-  comments: Plan.PlanComment[],
+  comments: Plan.Marked[],
   point: Point,
-): Plan.PlanComment | undefined =>
+): Plan.Marked | undefined =>
   comments.find((c) =>
     [...(Plan.rangeOf(box, c)?.getClientRects() ?? [])].some((rect) => isIn(rect, point)),
   );
-
-/** The comments to show: the ones with words, and the one being written. */
-const shownOf = (comments: Plan.PlanComment[], open?: number): Plan.PlanComment[] =>
-  Plan.inPlanOrder(comments).filter((c) => c.text.trim() || c.id === open);
 
 /** Marks the comments in the plan and keeps them beside it, with the open one in view. */
 function useCommentsBeside(
   plan: RefObject<HTMLElement | null>,
   rail: RefObject<HTMLElement | null>,
-  comments: Plan.PlanComment[],
-  open?: number,
+  comments: Plan.Marked[],
+  open?: string,
 ): () => void {
   const isBeside: boolean = !useMedia('(max-width: 899px)');
   useMarks(plan, comments, open);
@@ -460,157 +308,176 @@ function useCommentsBeside(
   return level;
 }
 
-/** The plan and, while it waits for this person, the comments on it. */
+/** Beside the part under the pointer, to comment on all of it. */
+function PartButton({ top, onComment }: { top: number; onComment: () => void }) {
+  return (
+    <div className="pointer-events-none absolute inset-x-6 flex justify-center" style={{ top }}>
+      <span className="flex w-full max-w-[680px] justify-end">
+        <button
+          type="button"
+          aria-label="Comment on this part"
+          title="Comment on this part"
+          className="tk-icon pointer-events-auto"
+          onClick={(e) => {
+            e.stopPropagation();
+            onComment();
+          }}
+        >
+          <Icon name="comment" size={15} strokeWidth="1.4" />
+        </button>
+      </span>
+    </div>
+  );
+}
+
+/** Beside the picked words, to comment on them. */
+function WordsButton({ spot, onComment }: { spot: Spot; onComment: () => void }) {
+  return (
+    <button
+      type="button"
+      className="tk-btn tk-pri animate-pop absolute z-2 h-8 -translate-x-1/2"
+      style={{ left: spot.x, top: spot.y }}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => {
+        e.stopPropagation();
+        onComment();
+      }}
+    >
+      <Icon name="comment" />
+      Comment
+    </button>
+  );
+}
+
+/** The plan's text, where words or a whole part are picked, with the buttons that comment on them. */
+function PlanPane({
+  plan,
+  version,
+  spot,
+  canComment,
+  onComment,
+  onPress,
+  onScroll,
+  children,
+}: {
+  plan: RefObject<HTMLDivElement | null>;
+  version: Plan.PlanVersion;
+  spot?: Spot;
+  canComment: boolean;
+  onComment: (words: Plan.PickedWords) => void;
+  onPress: (point: Point) => void;
+  onScroll: () => void;
+  children: ReactNode;
+}) {
+  const [beside, setBeside] = useState<PartBeside>();
+  const onPart = () =>
+    plan.current && beside && onComment(Plan.wholePart(plan.current, beside.part));
+
+  return (
+    // NOTE: the words themselves are read and picked here; the comments on them are the buttons beside.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
+    <div
+      ref={plan}
+      data-plan={version.id}
+      data-version={version.modified}
+      className="relative min-h-0 min-w-0 flex-1 overflow-y-auto px-6 pt-[22px] pb-20"
+      onScroll={onScroll}
+      onPointerOver={(e) => setBeside((before) => besideOf(e) ?? before)}
+      onClick={(e) => onPress({ x: e.clientX, y: e.clientY })}
+    >
+      <div className="mx-auto max-w-[680px] pr-9">{children}</div>
+      {canComment && beside && <PartButton top={beside.top} onComment={onPart} />}
+      {canComment && spot && <WordsButton spot={spot} onComment={() => onComment(spot.words)} />}
+    </div>
+  );
+}
+
+/** Escape lets go of the picked words first, then of the open comment, then of the plan. */
+function useReaderEscape(
+  drop: (() => void) | undefined,
+  writer: Writer,
+  onClose: () => void,
+): void {
+  useEscape((e) => {
+    e.preventDefault();
+    if (drop) drop();
+    else if (writer.openId) void writer.save();
+    else onClose();
+  });
+}
+
+type JudgedText = Judged & {
+  /** The plan's text, or nothing for a link and for one that is not read. */
+  content?: string;
+};
+
+/** The comments on the plan with the one being typed, and whether this person can add to them. */
+function useCards({ ticket, version, content, draft, onDraft }: JudgedText) {
+  const read: PlanCommentsRead = usePlanComments(ticket.id);
+  const writer: Writer = useWriter(ticket.id, read.comments, draft, onDraft);
+  const isWaiting: boolean = waitsForPlanApproval(ticket);
+  const canWrite: boolean = useCan('tickets:write') && isWaiting && content !== undefined;
+  // NOTE: the plan closes once forge has the decision, so no comment is added meanwhile.
+  const isLocked: boolean = useSentDecision(ticket.gate?.id).pending || writer.isSaving;
+  const cards: Plan.Marked[] = Plan.inPlanOrder(Plan.cardsOf(read.comments, draft.writing));
+  const placed: Plan.Marked[] = cards.filter((card) => Plan.isOn(card, version));
+  const hasRail: boolean = isWaiting || cards.length > 0 || !!read.error;
+
+  return { read, writer, canWrite, isLocked, cards, placed, hasRail };
+}
+
+/** A press on words that have a comment opens it, and one beside them closes what is open. */
+function pressAt(
+  box: HTMLElement | null,
+  placed: Plan.Marked[],
+  writer: Writer,
+  point: Point,
+): void {
+  if (!box || !document.getSelection()?.isCollapsed) return;
+  const pressed: Plan.Marked | undefined = commentAt(box, placed, point);
+  void (pressed ? writer.open(pressed) : writer.save());
+}
+
+/** The plan and the comments on it, which it takes while it waits for approval. */
 function Reading({
-  ticket,
-  gate,
-  onDraft,
   onClose,
   children,
   ...judged
-}: Judged & {
-  ticket: TicketSummary;
-  /** The plan's open gate, for a person who can decide it. */
-  gate?: OpenGate;
+}: JudgedText & {
   onClose: () => void;
   /** What shows in place of a plan without a text. */
   children: ReactNode;
 }) {
-  const { content, version, draft } = judged;
+  const { version, content } = judged;
   const plan = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLDivElement>(null);
-  const [beside, setBeside] = useState<PartBeside>();
-  const { pending } = useSentDecision(gate?.id);
-  // NOTE: the plan closes once forge has the decision, so no comment is added meanwhile.
-  const canComment: boolean = !!gate && !pending && content !== undefined;
+  const { placed, hasRail, ...shown } = useCards(judged);
+  const { writer, canWrite, isLocked } = shown;
+  const canComment: boolean = canWrite && !isLocked;
   const { spot, drop } = usePicked(plan, canComment);
-  const edit: Plan.EditDraft = (change) =>
-    onDraft((d) => ({ ...change(d), plan: Plan.countOf(d) ? d.plan : version }));
-
-  const { open, setOpen, add, remove, write } = useComments(draft, edit);
-  const comments: Plan.PlanComment[] = gate ? shownOf(draft.comments, open) : [];
-  const level = useCommentsBeside(plan, rail, comments, open);
-  useEscape((e) => {
-    e.preventDefault();
-    if (spot) drop();
-    else if (open !== undefined) setOpen(undefined);
-    else onClose();
-  });
-
-  const comment = (words: Plan.PickedWords) => {
-    add(words);
+  const level = useCommentsBeside(plan, rail, placed, writer.openId);
+  useReaderEscape(spot && drop, writer, onClose);
+  const onComment = (words: Plan.PickedWords): void => {
+    void writer.begin(words);
     drop();
   };
 
-  /** A press on words that have a comment opens it. */
-  const onPress = (point: Point) => {
-    if (!plan.current || !document.getSelection()?.isCollapsed) return;
-    const pressed: Plan.PlanComment | undefined = commentAt(plan.current, comments, point);
-    setOpen(pressed?.id);
+  const onOpen = (card: Plan.Marked): void => {
+    void writer.open(card);
+    scrollToLines(plan.current, card, version);
   };
+
+  const onPress = (point: Point): void =>
+    isLocked ? undefined : pressAt(plan.current, placed, writer, point);
+
+  const pane = { plan, version, spot, canComment, onComment, onPress, onScroll: level };
 
   return (
     <div className="flex min-h-0 flex-1 max-[899px]:flex-col">
-      {/* NOTE: the words themselves are read and picked here; the comments on them are the buttons beside. */}
-      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events */}
-      <div
-        ref={plan}
-        data-plan={version}
-        className="relative min-h-0 min-w-0 flex-1 overflow-y-auto px-6 pt-[22px] pb-20"
-        onScroll={level}
-        onPointerOver={(e) => {
-          const over: PartBeside | undefined = canComment ? besideOf(e) : undefined;
-          if (over) setBeside(over);
-        }}
-        onClick={(e) => canComment && onPress({ x: e.clientX, y: e.clientY })}
-      >
-        <div className="mx-auto max-w-[680px] pr-9">
-          {content === undefined ? children : <PlanText>{content}</PlanText>}
-        </div>
-        {canComment && beside && (
-          <div
-            className="pointer-events-none absolute inset-x-6 flex justify-center"
-            style={{ top: beside.top }}
-          >
-            <span className="flex w-full max-w-[680px] justify-end">
-              <button
-                type="button"
-                aria-label="Comment on this part"
-                title="Comment on this part"
-                className="tk-icon pointer-events-auto"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (plan.current) comment(Plan.wholePart(plan.current, beside.part));
-                }}
-              >
-                <Icon name="comment" size={15} strokeWidth="1.4" />
-              </button>
-            </span>
-          </div>
-        )}
-        {canComment && spot && (
-          <button
-            type="button"
-            className="tk-btn tk-pri animate-pop absolute z-2 h-8 -translate-x-1/2"
-            style={{ left: spot.x, top: spot.y }}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => {
-              e.stopPropagation();
-              comment(spot.words);
-            }}
-          >
-            <Icon name="comment" />
-            Comment
-          </button>
-        )}
-      </div>
-      {gate && (
-        <aside
-          aria-label="Comments on the plan"
-          className="border-line flex w-[330px] min-h-0 flex-none flex-col border-l max-[899px]:max-h-[46%] max-[899px]:w-full max-[899px]:border-t max-[899px]:border-l-0"
-        >
-          <div className="min-h-0 flex-auto overflow-x-hidden max-[899px]:overflow-y-auto min-[900px]:overflow-clip">
-            <div
-              ref={rail}
-              inert={pending}
-              className="relative flex flex-col gap-1.5 px-5 pt-6 pb-4"
-            >
-              <h3 className="flex items-baseline gap-2 text-[15px] font-semibold">
-                Comments
-                <span className="text-muted font-mono text-caption font-normal">
-                  {Plan.written(draft).length || ''}
-                </span>
-              </h3>
-              {!comments.length && content !== undefined && (
-                <p className="text-muted">
-                  Select words in the plan to comment on them, or use the icon beside a line.
-                </p>
-              )}
-              {comments.map((c) => (
-                <div
-                  key={c.id}
-                  data-comment={c.id}
-                  className="min-[900px]:absolute min-[900px]:inset-x-2.5"
-                >
-                  <CommentCard
-                    comment={c}
-                    place={Plan.placeLabel(c, version)}
-                    open={c.id === open}
-                    onOpen={() => {
-                      setOpen(c.id);
-                      scrollToLine(plan.current, c.line);
-                    }}
-                    onText={(text) => write(c.id, text)}
-                    onDelete={() => remove(c.id)}
-                    onDone={() => setOpen(undefined)}
-                  />
-                </div>
-              ))}
-            </div>
-          </div>
-          <Decide ticket={ticket} gate={gate} onDraft={edit} {...judged} />
-        </aside>
-      )}
+      <PlanPane {...pane}>
+        {content === undefined ? children : <PlanText>{content}</PlanText>}
+      </PlanPane>
+      {hasRail && <PlanCommentsRail rail={rail} onOpen={onOpen} {...shown} {...judged} />}
     </div>
   );
 }
@@ -640,7 +507,7 @@ function Content({
   return (
     <Reading
       content={isText ? data?.content : undefined}
-      version={Plan.versionOf(artifact)}
+      version={artifact}
       whyNot={whyUnseen(!!data, !!error)}
       {...reading}
     >
@@ -682,7 +549,7 @@ export function PlanReader({
 }) {
   const canDecide: boolean = useCan('gates:decide');
   useFocusBack();
-  const waits: boolean = ticket.gate?.kind === 'plan_approval';
+  const waits: boolean = waitsForPlanApproval(ticket);
   const gate: OpenGate | undefined = waits && canDecide ? ticket.gate : undefined;
   return (
     <section
@@ -718,7 +585,6 @@ export function PlanReader({
       <Content
         ticket={ticket}
         artifact={artifact}
-        gate={gate}
         isUnread={!isPlanCurrent(ticket, read)}
         {...reading}
       />

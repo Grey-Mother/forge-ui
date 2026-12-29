@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LinkedTicket, Ticket } from './types';
-import { linkedTicket } from '../test/helpers';
+import { linkedTicket, planComment } from '../test/helpers';
 import * as Api from './index';
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -344,5 +344,36 @@ describe('a start that comes too early', () => {
 
   it('has no unfinished tickets for what is no answer of forge', () => {
     expect(Api.unfinishedOf(new Error('boom'))).toBeUndefined();
+  });
+});
+
+describe('the comments on a plan', () => {
+  const PATH: string = '/api/v1/tickets/t%2F1/plan-comments';
+
+  it.each([
+    { sent: undefined, query: '' },
+    { sent: false, query: '?sent=false' },
+    { sent: true, query: '?sent=true' },
+  ])('are listed with sent $sent', async ({ sent, query }) => {
+    const comment = planComment();
+    fetchMock.mockResolvedValue(json({ metadata: { total: 1 }, data: [comment] }));
+    expect(await Api.listPlanComments('t/1', { sent })).toEqual([comment]);
+    expect(call().url).toBe(`${PATH}${query}`);
+  });
+
+  it('are added, changed and deleted, each on its own path', async () => {
+    const { artifact_id, version, start_line, end_line, body } = planComment();
+    const add = { artifact_id, version, start_line, end_line, body };
+    fetchMock.mockImplementation((_, init) =>
+      Promise.resolve(init?.method === 'DELETE' ? new Response(null, { status: 204 }) : json({})),
+    );
+    await Api.createPlanComment('t/1', add);
+    await Api.updatePlanComment('t/1', 'c/1', { body: 'Else' });
+    expect(await Api.deletePlanComment('t/1', 'c/1')).toBeUndefined();
+    expect([0, 1, 2].map((n) => [call(n).url, call(n).init.method, call(n).init.body])).toEqual([
+      [PATH, 'POST', JSON.stringify(add)],
+      [`${PATH}/c%2F1`, 'PATCH', '{"body":"Else"}'],
+      [`${PATH}/c%2F1`, 'DELETE', undefined],
+    ]);
   });
 });

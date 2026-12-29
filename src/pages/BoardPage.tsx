@@ -21,6 +21,7 @@ import {
 import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router';
 import {
+  readUnsent,
   useBoardTrouble,
   useCan,
   useMe,
@@ -47,7 +48,7 @@ import { useHighlight } from '../lib/highlight';
 import { closestInLane, laneCoordinates } from '../lib/laneKeys';
 import { waitedText, waitsText } from '../lib/links';
 import { isStill, useMedia } from '../lib/media';
-import { NO_DRAFT, countOf } from '../lib/planComments';
+import { NO_DRAFT, approveWarning, dropRefusal, type Unsent } from '../lib/planComments';
 import { useEscape, useShortcut } from '../lib/shortcut';
 import { useStaysTrue } from '../lib/staysTrue';
 import { BLANK_DRAFT, type TicketDraft } from '../lib/ticketDraft';
@@ -308,8 +309,9 @@ function useDragPreview(tickets: TicketSummary[], byId: ById, base: Board.Column
 
   const columns: Board.ColumnMap = preview ?? landed ?? base;
   const settle = (map: Board.ColumnMap) => setDropped({ tickets, map });
+  const putBack = () => setDropped(undefined);
 
-  return { columns, active, ticketOf, endDrag, settle, onDragStart, onDragOver };
+  return { columns, active, ticketOf, endDrag, settle, putBack, onDragStart, onDragOver };
 }
 
 /** Whether a drop on `overId` would merge the ticket. */
@@ -319,12 +321,27 @@ function isMergeDrop(map: Board.ColumnMap, ticket: TicketSummary, overId: string
   return !!target && Board.mergesOnMove({ to: target }) && Board.dropsOn(ticket, target);
 }
 
+interface DropShown {
+  settle: (map: Board.ColumnMap) => void;
+  putBack: () => void;
+}
+
 /** Asks forge for what a drop on `overId` means, or says why it is refused. */
-function useDrop(settle: (map: Board.ColumnMap) => void, onMerge: (id: string) => void) {
+function useDrop({ settle, putBack }: DropShown, onOpen: (id: string) => void) {
   const act = useTicketAction();
+  /** Approves a plan, unless comments would stay unsent: the ticket then opens, to choose there. */
+  const approve = async (change: TicketChange): Promise<void> => {
+    const { id, key } = change.ticket;
+    const unsent: Unsent = await readUnsent(id);
+    if (!approveWarning(unsent)) return act.mutate(change);
+    putBack();
+    onOpen(id);
+    toast(dropRefusal(key, unsent));
+  };
+
   const drop = (board: DragBoard, ticket: TicketSummary, overId: string): void => {
     // NOTE: a merge cannot be undone, so a drop only opens the ticket, with the button for it.
-    if (isMergeDrop(board.map, ticket, overId)) return onMerge(ticket.id);
+    if (isMergeDrop(board.map, ticket, overId)) return onOpen(ticket.id);
     const settled: Board.ColumnMap = settleOn(board.map, ticket.id, overId);
     const change: TicketChange | string | undefined = changeOf(board, ticket, settled, overId);
     if (isRefusal(change)) return toast(change);
@@ -332,7 +349,8 @@ function useDrop(settle: (map: Board.ColumnMap) => void, onMerge: (id: string) =
     // NOTE: between two cards of one rank there is no rank to take, so there the card goes back.
     const moves: boolean = !!change.to || change.patch?.rank !== ticket.rank;
     if (moves) settle(settled);
-    act.mutate(change);
+    if (Board.approvesPlan(ticket, change)) void approve(change);
+    else act.mutate(change);
   };
 
   return drop;
@@ -342,13 +360,13 @@ function useDrop(settle: (map: Board.ColumnMap) => void, onMerge: (id: string) =
 function useBoardDrag(
   tickets: TicketSummary[],
   shown: TicketSummary[],
-  onMerge: (id: string) => void,
+  onOpen: (id: string) => void,
 ) {
   const sensors: Dnd.SensorDescriptor<Dnd.SensorOptions>[] = useDragSensors();
   const byId: ById = new Map(tickets.map((t) => [t.id, t]));
   const base: Board.ColumnMap = Board.toColumns(shown);
-  const { ticketOf, endDrag, settle, ...drag } = useDragPreview(tickets, byId, base);
-  const drop = useDrop(settle, onMerge);
+  const { ticketOf, endDrag, settle, putBack, ...drag } = useDragPreview(tickets, byId, base);
+  const drop = useDrop({ settle, putBack }, onOpen);
   const onDragEnd = ({ active: dragged, over }: Dnd.DragEndEvent) => {
     const ticket: TicketSummary | undefined = ticketOf(dragged.id);
     endDrag();
@@ -1181,7 +1199,7 @@ function SidePanel({
   show: BoardView['show'];
   onClose: () => void;
 }) {
-  const { ticket: draft, plans, changes } = useDrafts();
+  const { ticket: draft, changes } = useDrafts();
   if (!panel && lingering !== NEW) return null;
 
   return (
@@ -1191,7 +1209,6 @@ function SidePanel({
           key={panel.id}
           ticket={panel}
           read={read}
-          unsent={countOf(plans[panel.id] ?? NO_DRAFT)}
           changes={changes[panel.gate?.id ?? ''] ?? ''}
           onChanges={(text) => panel.gate && writeChanges(panel.gate.id, text)}
           onPlan={() => show({ ticket: panel.id, plan: '1' })}
@@ -1231,7 +1248,9 @@ function TicketBoard() {
   const { open, plan, isReaderOpen } = beside;
   const answers: Answers = useAnswers(page, sky, view, drafts.ticket);
   const toggle = (id: string) => (id === view.ticketId ? show() : show({ ticket: id }));
-  const drag = useBoardDrag(movable, movable.filter(isShown), (id) => show({ ticket: id }));
+  // NOTE: a drop that approves reads the comments first, and the person may be off the board by then.
+  const openDropped = (id: string) => page.current && show({ ticket: id });
+  const drag = useBoardDrag(movable, movable.filter(isShown), openDropped);
   // NOTE: the drag works on tickets without the gates this person cannot decide; the cards show all.
   const byId: ById = useMemo(() => new Map(tickets.map((t) => [t.id, t])), [tickets]);
   const board: BoardDrag = { ...drag, byId };

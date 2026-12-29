@@ -48,6 +48,55 @@ export interface DecideGate {
   comment?: string;
 }
 
+/** Where picked words are in the plan as this UI draws it: its parts, and the characters in their text. */
+export interface PlanAnchor {
+  from: number;
+  start: number;
+  until: number;
+  end: number;
+}
+
+/** A comment on lines of a ticket's plan. */
+export interface PlanComment {
+  id: string;
+  ticket_id: string;
+  artifact_id: string;
+  /** The `modified` of the plan it was written on. */
+  version: string;
+  /** Whether that is still the ticket's latest plan. */
+  current: boolean;
+  start_line: number;
+  end_line: number;
+  quote: string;
+  /** The heading its first line is under. */
+  section?: string;
+  body: string;
+  /** Left out on a comment that did not come from this UI. */
+  anchor?: PlanAnchor;
+  /** Who wrote it. */
+  user_id: string;
+  /** When it went to the plan agent, with the decision on `gate_id`; left out until then. */
+  sent?: string;
+  gate_id?: string;
+  created: string;
+  modified: string;
+}
+
+/** The body of POST /v1/tickets/{id}/plan-comments. Without a quote forge takes the lines' text. */
+export type CreatePlanComment = Pick<
+  PlanComment,
+  'artifact_id' | 'version' | 'start_line' | 'end_line' | 'body' | 'anchor'
+> & { quote?: string };
+
+/** The body of PATCH /v1/tickets/{id}/plan-comments/{comment_id}. */
+export type UpdatePlanComment = Pick<PlanComment, 'body'>;
+
+/** GET /v1/tickets/{id}/plan-comments: all of them, the oldest first. */
+export interface PlanCommentList {
+  metadata: { total: number };
+  data: PlanComment[];
+}
+
 /** `pending` from the moment a build succeeds until its checks finish; `none` when there are none. */
 export type ChecksStatus = 'pending' | 'passed' | 'failed' | 'none';
 

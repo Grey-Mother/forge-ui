@@ -1,9 +1,10 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { useCan, useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
+import { readUnsent, useCan, useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
 import type { ArtifactSummary } from '../api/types';
 import type { GateKind, LinkedTicket, OpenGate, Station, Ticket } from '../api/types';
 import { ArtifactLink } from '../components/ArtifactLink';
+import { ConfirmApproveDialog } from '../components/ConfirmApproveDialog';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
 import { Dialog } from '../components/Dialog';
 import { EditTicketDialog } from '../components/EditTicketDialog';
@@ -20,6 +21,7 @@ import { Who } from '../components/Who';
 import * as Board from '../lib/board';
 import { ago, cx, dateTime } from '../lib/format';
 import { STATION_LABEL } from '../lib/pipeline';
+import { approveWarning, type Unsent } from '../lib/planComments';
 import { isScreenshot } from '../lib/screenshots';
 import { toast } from '../lib/toast';
 
@@ -62,6 +64,7 @@ function Description({ text }: { text: string }) {
 const isEdit = (dialog?: TicketDialog): boolean => dialog === 'edit';
 const isCancel = (dialog?: TicketDialog): boolean => dialog === 'cancel';
 const isMerge = (dialog?: TicketDialog): boolean => dialog === 'merge';
+const isApprove = (dialog?: TicketDialog): boolean => dialog === 'approve';
 
 const ITEM =
   'hover:bg-panel2 flex h-9 items-center rounded-md px-2.5 text-left text-body whitespace-nowrap';
@@ -134,7 +137,7 @@ function CancelDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void
   );
 }
 
-type TicketDialog = 'edit' | 'cancel' | 'merge';
+type TicketDialog = 'edit' | 'cancel' | 'merge' | 'approve';
 
 function MenuItem({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
@@ -233,12 +236,29 @@ function DeleteItem({
   );
 }
 
-/** The menu's state: which dialog is open, and the move a merge confirm was opened for. */
+/** Approves the plan, but asks first when that would leave comments unsent. */
+function usePlanMove(onAsk: () => void, send: (move: Board.Move) => void) {
+  const [warning, setWarning] = useState('');
+  const [isReading, setReading] = useState(false);
+  const approve = async (ticketId: string, move: Board.Move): Promise<void> => {
+    setReading(true);
+    const unsent: Unsent = await readUnsent(ticketId);
+    setReading(false);
+    const unsaid: string | undefined = approveWarning(unsent);
+    if (!unsaid) return send(move);
+    setWarning(unsaid);
+    onAsk();
+  };
+
+  return { warning, isReading, approve };
+}
+
+/** The menu's state: which dialog is open, and the move a confirm was opened for. */
 function useTicketMenu(ticket: Ticket) {
   const act = useTicketAction();
   const menu = useRef<HTMLDetailsElement>(null);
   const [dialog, setDialog] = useState<TicketDialog>();
-  const [merge, setMerge] = useState<Board.Move>();
+  const [asked, setAsked] = useState<Board.Move>();
   const close = () => setDialog(undefined);
   const pick = (which: TicketDialog) => {
     menu.current?.removeAttribute('open');
@@ -246,28 +266,28 @@ function useTicketMenu(ticket: Ticket) {
   };
 
   const send = (move: Board.Move) => act.mutate({ ticket, action: move.action, to: move.to });
-  // NOTE: a move to Done merges the pull requests, so it asks first, and keeps the move it asked about.
+  const { warning, isReading, approve } = usePlanMove(() => pick('approve'), send);
+  // NOTE: a confirm keeps the move it asked about, whatever the ticket does meanwhile.
   const onMove = (move: Board.Move) => {
-    if (!Board.mergesOnMove(move)) {
-      menu.current?.removeAttribute('open');
-      send(move);
-      return;
-    }
-
-    setMerge(move);
-    pick('merge');
+    menu.current?.removeAttribute('open');
+    setAsked(move);
+    if (Board.mergesOnMove(move)) pick('merge');
+    else if (Board.approvesPlan(ticket, move)) void approve(ticket.id, move);
+    else send(move);
   };
 
-  const onMerge = () => {
+  const onConfirm = () => {
     close();
-    if (merge) send(merge);
+    if (asked) send(asked);
   };
 
-  return { menu, dialog, busy: act.isPending, close, pick, onMove, onMerge };
+  const busy: boolean = act.isPending || isReading;
+
+  return { menu, dialog, busy, warning, close, pick, onMove, onConfirm };
 }
 
 function Actions({ ticket }: { ticket: Ticket }) {
-  const { menu, dialog, busy, close, pick, onMove, onMerge } = useTicketMenu(ticket);
+  const { menu, dialog, busy, warning, close, pick, onMove, onConfirm } = useTicketMenu(ticket);
   const [armed, setArmed] = useState(false);
   const canWrite: boolean = useCan('tickets:write');
   const canDelete: boolean = useCan('tickets:delete');
@@ -302,7 +322,15 @@ function Actions({ ticket }: { ticket: Ticket }) {
       {isEdit(dialog) && <EditTicketDialog ticket={ticket} onClose={close} />}
       {isCancel(dialog) && <CancelDialog ticket={ticket} onClose={close} />}
       {isMerge(dialog) && (
-        <ConfirmMergeDialog ticket={ticket} onConfirm={onMerge} onClose={close} />
+        <ConfirmMergeDialog ticket={ticket} onConfirm={onConfirm} onClose={close} />
+      )}
+      {isApprove(dialog) && (
+        <ConfirmApproveDialog
+          ticket={ticket}
+          warning={warning}
+          onConfirm={onConfirm}
+          onClose={close}
+        />
       )}
     </>
   );
