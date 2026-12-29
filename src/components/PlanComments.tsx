@@ -300,7 +300,10 @@ function useSend(
   { ticket, writer, draft }: Pick<Judging, 'ticket' | 'writer' | 'draft'>,
   decide: SendDecision,
 ): () => Promise<void> {
+  const isSavingNow: () => boolean = Api.useIsSavingNow(ticket.id);
   const send = async (): Promise<void> => {
+    // NOTE: a second quick press would say that what the first one is saving could not be saved.
+    if (isSavingNow()) return;
     const isSaved: boolean = await writer.save();
     if (isSaved) {
       const note: string = draft.note.trim();
@@ -414,14 +417,24 @@ function Decide(props: Judging & { gate: OpenGate }): ReactNode {
   );
 }
 
-function noneSaid(read: Api.PlanCommentsRead, canWrite: boolean): string | undefined {
-  if (read.error) return undefined;
-  if (read.isPending) return 'Reading the comments…';
+function CommentsSkeleton(): ReactNode {
+  return (
+    <div role="status" aria-label="Loading comments" className="flex flex-col gap-2.5 py-2">
+      {['46%', '92%', '70%'].map((width) => (
+        <span key={width} className="orbit-sk h-2.5 rounded-md" style={{ width }} />
+      ))}
+    </div>
+  );
+}
+
+function NoCards({ read, canWrite }: Pick<RailProps, 'read' | 'canWrite'>): ReactNode {
+  if (read.error) return null;
+  if (read.isPending) return <CommentsSkeleton />;
   const said: string = canWrite
     ? 'Select words in the plan to comment on them, or use the icon beside a line.'
     : 'No comments yet.';
 
-  return said;
+  return <p className="text-muted">{said}</p>;
 }
 
 type RailProps = Judging & {
@@ -514,7 +527,7 @@ export function PlanCommentsRail(props: RailProps): ReactNode {
               {read.comments.length || ''}
             </span>
           </h3>
-          {!cards.length && <p className="text-muted">{noneSaid(read, canWrite)}</p>}
+          {!cards.length && <NoCards read={read} canWrite={canWrite} />}
           <Cards {...props} />
         </div>
       </div>

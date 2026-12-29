@@ -65,6 +65,12 @@ describe('the comments in the plan reader', () => {
     return ticket;
   };
 
+  interface Shown {
+    client: QueryClient;
+    reader: Within;
+    unmount: () => void;
+  }
+
   interface Opened {
     forge: ForgeComments;
     reader: Within;
@@ -73,9 +79,8 @@ describe('the comments in the plan reader', () => {
     unmount: () => void;
   }
 
-  /** Opens the plan of a ticket on which forge has `comments`. */
-  async function openPlan(comments: PlanComment[] = [], role?: Role): Promise<Opened> {
-    const forge: ForgeComments = stubPlanComments(...comments);
+  /** Opens the plan, whatever forge has said of its comments by then. */
+  async function showPlan(role?: Role): Promise<Shown> {
     const client: QueryClient = signedIn(role);
     client.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
     const { unmount } = render(
@@ -89,7 +94,18 @@ describe('the comments in the plan reader', () => {
 
     const reader: Within = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
     await reader.findByText('One per wait.', { selector: 'p' });
-    await waitFor(() => expect(reader.queryByText('Reading the comments…')).toBeNull());
+
+    return { client, reader, unmount };
+  }
+
+  /** Opens the plan of a ticket on which forge has `comments`. */
+  async function openPlan(comments: PlanComment[] = [], role?: Role): Promise<Opened> {
+    const forge: ForgeComments = stubPlanComments(...comments);
+    const { client, reader, unmount }: Shown = await showPlan(role);
+    await waitFor(() =>
+      expect(reader.queryByRole('status', { name: 'Loading comments' })).toBeNull(),
+    );
+
     const poll = (): Promise<void> =>
       act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
     const user: UserEvent = userEvent.setup();
@@ -282,6 +298,18 @@ describe('the comments in the plan reader', () => {
     expect(await opened.reader.findByText(/^Select words in the plan/)).toBeInTheDocument();
   });
 
+  it('shows that they are being read, and approves nothing until they are', async () => {
+    const forge: ForgeComments = stubPlanComments();
+    let answer: (response: Response) => void = () => undefined;
+    forge.refuse.GET = () => new Promise<Response>((resolve) => (answer = resolve));
+    const { reader }: Shown = await showPlan();
+    expect(reader.getByRole('status', { name: 'Loading comments' })).toBeInTheDocument();
+    expect(reader.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    act(() => answer(json({ metadata: { total: 0 }, data: [] })));
+    expect(await reader.findByText(/^Select words in the plan/)).toBeInTheDocument();
+    expect(reader.getByRole('button', { name: 'Approve' })).toBeEnabled();
+  });
+
   it('keeps the note when they cannot be read, and says so until they can', async () => {
     const opened: Opened = await openPlan();
     const { reader, user, forge }: Opened = opened;
@@ -313,11 +341,17 @@ describe('the comments in the plan reader', () => {
     const opened: Opened = await openPlan();
     await write(opened, 'Two');
     const send: HTMLElement = opened.reader.getByRole('button', { name: 'Send' });
-    act(() => {
+    // NOTE: forge answers only after both presses, so what the second one says is still on screen.
+    let answer: (response: Response) => void = () => undefined;
+    opened.forge.refuse.POST = () => new Promise<Response>((resolve) => (answer = resolve));
+    await act(async () => {
       send.click();
       send.click();
+      await Promise.resolve();
     });
 
+    expect(toastText()).toBe('');
+    act(() => answer(json(planComment({ user_id: JONAS, body: 'Two' }), 201)));
     await waitFor(() => expect(sent()).toEqual([`POST ${COMMENTS}`, `PATCH ${DECIDE}`]));
   });
 
