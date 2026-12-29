@@ -35,6 +35,14 @@ const json = (body: unknown, status: number = 200): Response =>
 
 const isDelete = (init?: RequestInit): boolean => init?.method === 'DELETE';
 
+function answerWrite(init: RequestInit, refusal?: () => Response): Response {
+  if (refusal) return refusal();
+
+  const answer: Response = isDelete(init) ? new Response(null, { status: 204 }) : json(DOCS);
+
+  return answer;
+}
+
 interface Setup {
   role?: Role;
   permissions?: Permission[];
@@ -56,9 +64,7 @@ function renderPage({ role = 'admin', permissions, servers = [DOCS], list, refus
       if (url.endsWith('/users/me')) return json(me);
       if (url.endsWith('/organizations')) return json({ data: [{ login: 'acme', name: 'Acme' }] });
       if (!url.includes('/mcp-servers')) return json({ data: [], metadata: { total: 0 } });
-      if (init?.method && refusal) return refusal();
-      if (isDelete(init)) return new Response(null, { status: 204 });
-      if (init?.method) return json(DOCS);
+      if (init?.method) return answerWrite(init, refusal);
 
       return (list ?? listed)();
     }),
@@ -275,6 +281,8 @@ describe('adding and editing', () => {
     const { user } = renderPage();
     await openAdd(user);
     await user.type(screen.getByLabelText('URL'), 'https://docs.svc/mcp');
+    expect(screen.queryByText(/looks private/)).not.toBeInTheDocument();
+    await user.tab();
     expect(screen.getByText(/looks private/)).toHaveAttribute('role', 'alert');
   });
 });

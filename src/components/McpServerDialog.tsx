@@ -1,6 +1,6 @@
 import { useOrganizations, useSaveMcpServer, type McpServerSave } from '../api/queries';
 import type { McpAuthType, McpServer, McpServerFields, McpStation } from '../api/types';
-import { useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import { useState, type FocusEvent, type FormEvent, type ReactNode } from 'react';
 import { useProblems, Field, type FieldProps, type Problems } from './Field';
 import { RadioCards, type RadioCard } from './RadioCards';
 import { isPrivateHost } from '../lib/privateHost';
@@ -158,7 +158,7 @@ function TextField({
   problems: Problems;
   defaultValue?: string;
   placeholder?: string;
-  onChange?: (e: ChangeEvent<HTMLInputElement>) => void;
+  onBlur?: (e: FocusEvent<HTMLInputElement>) => void;
   'data-autofocus'?: boolean;
 }): ReactNode {
   return (
@@ -188,7 +188,8 @@ function Address({ server, problems }: { server?: McpServer; problems: Problems 
         problems={problems}
         defaultValue={server?.url}
         placeholder="https://mcp.example.com/mcp"
-        onChange={(e) => setUrl(e.target.value)}
+        // NOTE: not on each key: a half-typed public address has no dot yet, so it looks private.
+        onBlur={(e) => setUrl(e.target.value)}
       />
       <p className="text-muted text-caption">Do not put a token in the URL.</p>
       <p
@@ -221,8 +222,10 @@ function TokenInput({
             ref={focused ? focus : undefined}
             type="password"
             placeholder={hint}
-            // NOTE: "off" would still let a password manager fill in a saved password.
-            autoComplete="new-password"
+            // NOTE: keeps password managers from filling in a password, or offering to save the token.
+            autoComplete="one-time-code"
+            data-1p-ignore
+            data-lpignore="true"
             className="field h-9 w-full py-0"
           />
         )}
@@ -240,7 +243,7 @@ function Token({ server, problems }: { server?: McpServer; problems: Problems })
     return (
       <div className="grid gap-1.5">
         <p className="text-bad text-caption">Token unreadable, replace it.</p>
-        <TokenInput problems={problems} focused={false} hint={KEEPS} />
+        <TokenInput problems={problems} focused={false} />
       </div>
     );
 
@@ -287,8 +290,8 @@ function Checks({
 }
 
 function Organizations({ saved, problems }: { saved: string[]; problems: Problems }): ReactNode {
-  const { data, error }: ReturnType<typeof useOrganizations> = useOrganizations();
-  const known: string[] = (data ?? []).map(({ login }) => login);
+  const { data = [], error }: ReturnType<typeof useOrganizations> = useOrganizations();
+  const known: string[] = data.map(({ login }) => login);
   // NOTE: a saved one forge no longer lists stays, or saving would drop it unseen.
   const logins: string[] = [...new Set([...known, ...saved])];
   const options: Option[] = logins.map((login) => ({ value: login, label: login }));

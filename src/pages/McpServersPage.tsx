@@ -60,6 +60,8 @@ function EnabledSwitch({ server }: { server: McpServer }): ReactNode {
 
   const { id, name, enabled }: McpServer = server;
   const flip = (): void => {
+    if (save.isPending) return;
+
     const body: Pick<McpServer, 'enabled'> = { enabled: !enabled };
     save.mutate({ id, body });
   };
@@ -70,9 +72,10 @@ function EnabledSwitch({ server }: { server: McpServer }): ReactNode {
       role="switch"
       aria-checked={enabled}
       aria-label={`Use ${name}`}
-      disabled={save.isPending}
+      // NOTE: not `disabled`, which would drop the keyboard's focus.
+      aria-disabled={save.isPending}
       onClick={flip}
-      className="inline-flex shrink-0 items-center disabled:opacity-45"
+      className="inline-flex shrink-0 items-center aria-disabled:opacity-45"
     >
       <span aria-hidden className="orbit-switch" />
     </button>
