@@ -49,6 +49,9 @@ export const TOKEN_FIELDS: [TokenField, string][] = [
 export const passLabel = ({ station, state }: Pick<PassNode, 'station' | 'state'>): string =>
   state === 'changes' || state === 'rejected' ? PASS_LABEL[state] : stepLabel({ station, state });
 
+/** An agent is at work on it. */
+export const isRunning = (state: PassState): boolean => state === 'running';
+
 /** An agent has it, or is about to. */
 export const isAgentOn = (state: PassState): boolean =>
   state === 'requested' || state === 'running';

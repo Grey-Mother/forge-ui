@@ -55,6 +55,7 @@ it('names every icon of the rail, marks the open page and counts who waits', asy
     'Artifacts',
     'Agents',
     'Members',
+    'MCP servers',
     'Settings',
   ]);
   expect(nav.getByRole('link', { current: 'page' })).toHaveTextContent('Home');

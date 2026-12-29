@@ -6,6 +6,7 @@ import { STATUS_LABEL, WAITING_FOR_CHECKS } from '../lib/pipeline';
 import { rem } from '../lib/scale';
 
 type IconName =
+  | 'server'
   | 'plus'
   | 'close'
   | 'spark'
@@ -163,6 +164,7 @@ const PATHS: Record<IconName, ReactNode> = {
   narrow: <path d="M2.5 4.5h11M4.8 8h6.4M6.8 11.5h2.4" />,
   rows: <path d="M5.5 4H14M5.5 8H14M5.5 12H14M2.5 4h.01M2.5 8h.01M2.5 12h.01" />,
   lanes: <path d="M2.5 3h11v10h-11ZM6.2 3v10M9.8 3v10" strokeLinejoin="round" />,
+  server: <path d="M2.5 3h11v4h-11ZM2.5 9h11v4h-11ZM5 5h.01M5 11h.01" strokeLinejoin="round" />,
   no: <path d="M8 2.2a5.8 5.8 0 1 1 0 11.6A5.8 5.8 0 1 1 8 2.2M4 4l8 8" />,
 };
 

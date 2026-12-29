@@ -131,6 +131,10 @@ function renderTicket(
             }),
           ),
         );
+      // NOTE: a forge without run logs; RunLog.test.tsx has one with them.
+      if (url.includes('/events?'))
+        return Promise.resolve(new Response('Not Found', { status: 404 }));
+
       const runId = /\/runs\/([^/]+)$/.exec(url)?.[1];
       if (runId) {
         const has = runs[runId] ?? 404;
@@ -415,6 +419,14 @@ describe('the pipeline', () => {
     });
     expect(await pipeline.findByText('Out of turns')).toBeInTheDocument();
     expect(stop).toHaveTextContent('9m · $1.50');
+  });
+
+  it('waits for no agent on a run that a merge by hand overtook', async () => {
+    const [plan] = TICKET.runs;
+    const requested = { ...TICKET.runs[1]!, id: 'b', status: 'requested' } as const;
+    renderTicket({ status: 'done', runs: [plan!, requested] }, { entry: '/tickets/t1?run=b' });
+    expect(await screen.findByRole('region', { name: 'Build' })).toHaveTextContent('skipped');
+    expect(screen.queryByText('Waiting for an agent to pick it up.')).not.toBeInTheDocument();
   });
 
   it('says a run is only queued until an agent picks it up', async () => {

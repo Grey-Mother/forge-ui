@@ -6,6 +6,7 @@ import {
   useQueryClient,
   useIsMutating,
   useMutationState,
+  type UseQueryResult,
   MutationCache,
   QueryClient,
   QueryCache,
@@ -18,9 +19,11 @@ import { moveOutcome, plainReason, startedAnyway } from '../lib/board';
 import { useCallback, useMemo, useState } from 'react';
 import type { ColumnId, TicketAction } from '../lib/board';
 import { settleArtifact, type ArtifactEdit } from '../lib/drafts';
+import { RUN_LOG_SETTLE_MS } from '../lib/constants';
 import { namesByEmail } from '../lib/people';
 import { leaveEverywhere } from '../lib/signIn';
 import { askStartAnyway } from '../lib/startAnyway';
+import { isAgentOn } from '../lib/passes';
 import { toast } from '../lib/toast';
 import * as api from './index';
 import type {
@@ -32,12 +35,17 @@ import type {
   DecideGate,
   InviteUser,
   LinkedTicket,
+  CreateMcpServer,
+  UpdateMcpServer,
   ListedArtifact,
+  McpServer,
   Me,
   ModelList,
   Permission,
   Pipeline,
   Run,
+  RunEvent,
+  RunEventList,
   RunSummary,
   Ticket,
   TicketSummary,
@@ -422,6 +430,64 @@ export function useRuns(ticketId: string, runs: RunSummary[]): Map<string, RunRe
       { run: data, missing: isMissing(error), error: error ?? undefined },
     ]),
   );
+}
+
+/** A run's log as last read. `missing` from a forge that keeps none. */
+export interface RunLogRead {
+  log?: RunEventList;
+  missing: boolean;
+  error?: Error;
+}
+
+// ponytail: by the browser's clock; one that is 30 s ahead of forge can miss the last batch.
+const isSettling = (finished: string): boolean =>
+  Date.now() - Date.parse(finished) < RUN_LOG_SETTLE_MS;
+
+const mayGrow = ({ status, finished }: RunSummary): boolean =>
+  isAgentOn(status) || (!!finished && isSettling(finished));
+
+/** `known` with what forge has had since. */
+async function readOn(
+  ticketId: string,
+  runId: string,
+  known: RunEvent[] = [],
+): Promise<RunEventList> {
+  const after: number = known.at(-1)?.seq ?? 0;
+  const next: RunEventList = await api.listRunEvents(ticketId, runId, after);
+  const list: RunEventList = { ...next, data: [...known, ...next.data] };
+
+  return list;
+}
+
+/** What the run's agent did, followed while it works. */
+export function useRunLog(ticketId: string, run: RunSummary): RunLogRead {
+  const queryKey: string[] = ['run-events', ticketId, run.id];
+  const { data, error } = useQuery({
+    queryKey,
+    queryFn: ({ client }) => {
+      const known: RunEventList | undefined = client.getQueryData<RunEventList>(queryKey);
+      const list: Promise<RunEventList> = readOn(ticketId, run.id, known?.data);
+
+      return list;
+    },
+    refetchInterval: ({ state }: { state: { error: Error | null } }) => {
+      const again: boolean = !isMissing(state.error) && (!!state.error || mayGrow(run));
+      const interval: number | false = again ? POLL_MS : NO_POLL;
+
+      return interval;
+    },
+    retry: (failures: number, error: Error) =>
+      !isMissing(error) && !isSessionError(error) && failures < MAX_RETRIES,
+  });
+
+  const hasData: boolean = !!data;
+  const lastError: Error | undefined = useLastError(run.id, error, hasData);
+  const shown: Error | undefined = error ?? lastError;
+  const failure: Error | null = shown ?? null;
+  const missing: boolean = isMissing(failure);
+  const read: RunLogRead = { log: data, missing, error: shown };
+
+  return read;
 }
 
 /** The numbers of the last days. They change when a run ends, so a slow poll is enough. */
@@ -990,4 +1056,76 @@ export function useDeleteArtifact() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ARTIFACTS_KEY }),
     onError: say,
   });
+}
+
+const MCP_SERVERS_KEY = ['mcp-servers'] as const;
+
+/** A 404 is a forge from before MCP servers, and a 409 one that has no key to keep tokens with. */
+const retryMcpServers = (failures: number, error: Error): boolean => {
+  const isRetried: boolean = retryUnlessOff(failures, error) && !api.isNotFound(error);
+
+  return isRetried;
+};
+
+export function useMcpServers(): UseQueryResult<McpServer[], Error> {
+  const servers: UseQueryResult<McpServer[], Error> = useQuery({
+    queryKey: MCP_SERVERS_KEY,
+    queryFn: api.listMcpServers,
+    retry: retryMcpServers,
+  });
+
+  return servers;
+}
+
+/** A change to the server `id`, or without one a new server. */
+export type McpServerSave =
+  { id: string; body: UpdateMcpServer } | { id?: undefined; body: CreateMcpServer };
+
+const isAddition = (save: McpServerSave): save is { body: CreateMcpServer } =>
+  save.id === undefined;
+
+const saveMcpServer = (save: McpServerSave): Promise<McpServer> => {
+  const saved: Promise<McpServer> = isAddition(save)
+    ? api.createMcpServer(save.body)
+    : api.updateMcpServer(save.id, save.body);
+
+  return saved;
+};
+
+export function useSaveMcpServer(
+  onError?: (error: Error) => void,
+): UseMutationResult<McpServer, Error, McpServerSave> {
+  const qc: QueryClient = useQueryClient();
+  const save: UseMutationResult<McpServer, Error, McpServerSave> = useMutation({
+    mutationFn: saveMcpServer,
+    onError,
+    // NOTE: the variables can have a token: not kept, and not held back until the network returns.
+    gcTime: 0,
+    networkMode: 'always',
+    onSettled: () => qc.invalidateQueries({ queryKey: MCP_SERVERS_KEY }),
+  });
+
+  return save;
+}
+
+async function removeMcpServer(id: string): Promise<void> {
+  try {
+    await api.deleteMcpServer(id);
+  } catch (error) {
+    // NOTE: already removed, in another tab perhaps, which is what was asked for.
+    if (!api.isNotFound(error)) throw error;
+  }
+}
+
+export function useRemoveMcpServer(onRemoved: () => void): UseMutationResult<void, Error, string> {
+  const qc: QueryClient = useQueryClient();
+  const remove: UseMutationResult<void, Error, string> = useMutation({
+    mutationFn: removeMcpServer,
+    // NOTE: here and not on `mutate`: the row, and its callbacks, can be gone before the answer.
+    onSuccess: onRemoved,
+    onError: say,
+    onSettled: () => qc.invalidateQueries({ queryKey: MCP_SERVERS_KEY }),
+  });
+
+  return remove;
 }

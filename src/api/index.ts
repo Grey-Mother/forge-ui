@@ -237,6 +237,19 @@ export const getRun = async (ticketId: string, runId: string): Promise<Types.Run
   return 'name' in sent ? toRun(sent) : sent;
 };
 
+/** What a run's agent did after event `after`. A forge from before run logs answers 404. */
+export const listRunEvents = (
+  ticketId: string,
+  runId: string,
+  after: number,
+): Promise<Types.RunEventList> => {
+  const run: string = `/v1/tickets/${encodeURIComponent(ticketId)}/runs/${encodeURIComponent(runId)}`;
+  const path: string = `${run}/events?after=${after}`;
+  const list: Promise<Types.RunEventList> = request<Types.RunEventList>(path);
+
+  return list;
+};
+
 /** Submits a ticket, with or without a name. Forge starts it at once, unless its status is `ready`. */
 export const createTicket = (ticket: Types.CreateTicket) =>
   requestTicket('/v1/tickets', {
@@ -448,3 +461,34 @@ export const updateArtifact = (id: string, body: Types.UpdateArtifact) =>
 
 export const deleteArtifact = (id: string) =>
   request<void>(`/v1/artifacts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+export async function listMcpServers(): Promise<Types.McpServer[]> {
+  const { data }: { data: Types.McpServer[] } = await request('/v1/mcp-servers');
+
+  return data;
+}
+
+export const createMcpServer = (body: Types.CreateMcpServer): Promise<Types.McpServer> => {
+  const init: SendInit = { method: 'POST', body: JSON.stringify(body) };
+  const created: Promise<Types.McpServer> = request('/v1/mcp-servers', init);
+
+  return created;
+};
+
+export const updateMcpServer = (
+  id: string,
+  body: Types.UpdateMcpServer,
+): Promise<Types.McpServer> => {
+  const path: string = `/v1/mcp-servers/${encodeURIComponent(id)}`;
+  const init: SendInit = { method: 'PATCH', body: JSON.stringify(body) };
+  const updated: Promise<Types.McpServer> = request(path, init);
+
+  return updated;
+};
+
+export const deleteMcpServer = (id: string): Promise<void> => {
+  const path: string = `/v1/mcp-servers/${encodeURIComponent(id)}`;
+  const deleted: Promise<void> = request(path, { method: 'DELETE' });
+
+  return deleted;
+};

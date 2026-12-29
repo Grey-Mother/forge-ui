@@ -12,11 +12,13 @@ import type {
 } from '../api/types';
 import { openable } from '../lib/artifacts';
 import { ago, cx, dateTime, duration } from '../lib/format';
-import { TOKEN_FIELDS, passLabel, paymentOf, isAgentOn, isOnPlan, spentOn } from '../lib/passes';
+import { TOKEN_FIELDS, isRunning, passLabel, paymentOf } from '../lib/passes';
 import type { PassState, PassNode, Payment } from '../lib/passes';
 import { channelName, type StepState } from '../lib/pipeline';
+import { isAgentOn, isOnPlan, spentOn } from '../lib/passes';
 import { ArtifactLink } from './ArtifactLink';
 import { FoldedMarkdown, Markdown } from './Markdown';
+import { RunLog } from './RunLog';
 import { Icon } from './ui';
 
 const STEP_COLOR: Record<StepState, string> = {
@@ -470,8 +472,6 @@ function RunFacts({
   );
 }
 
-const isRunning = (state: PassState): boolean => state === 'running';
-
 function AtWork({ state }: { state: PassState }): ReactNode {
   return (
     <p className="text-muted text-body">
@@ -479,6 +479,47 @@ function AtWork({ state }: { state: PassState }): ReactNode {
         ? 'The agent is at work. What it made shows here once it is done.'
         : 'Waiting for an agent to pick it up.'}
     </p>
+  );
+}
+
+const isQueued = (state: PassState): boolean => state === 'requested';
+
+/** An agent's run, with its log under the report. */
+function AgentRun({
+  record,
+  state,
+  ticket,
+  read,
+  isLatest,
+}: {
+  record: RunSummary;
+  state: PassState;
+  ticket: Ticket;
+  read?: RunRead;
+  isLatest: boolean;
+}): ReactNode {
+  const run: Run | undefined = read?.run;
+  const going: boolean = isRunning(record.status);
+
+  return (
+    <>
+      <RunFacts record={record} run={run} state={state} />
+      {/* NOTE: by the stop's state: a run a merge overtook stays requested and reads as skipped. */}
+      {isQueued(state) && <AtWork state={state} />}
+      {run ? (
+        <RunBody run={run} ticket={ticket} isLatest={isLatest} />
+      ) : (
+        <Unread ticket={ticket} read={read} />
+      )}
+      {/* NOTE: one place while it runs and after: a node that moves loses its scroll. */}
+      {!isQueued(record.status) && (
+        <RunLog
+          ticketId={ticket.id}
+          run={record}
+          asToday={going && <AtWork state={record.status} />}
+        />
+      )}
+    </>
   );
 }
 
@@ -495,7 +536,6 @@ export function StopDetail({
   /** No later run of this station: the ticket's pull requests are this one's. */
   isLatest: boolean;
 }) {
-  const run = read?.run;
   return (
     <Detail
       label={node.label}
@@ -506,15 +546,13 @@ export function StopDetail({
       {node.run && node.station === 'deploy' ? (
         <SlackPost node={node} ticket={ticket} read={read} />
       ) : node.run ? (
-        <>
-          <RunFacts record={node.run} run={run} state={node.state} />
-          {isAgentOn(node.state) && <AtWork state={node.state} />}
-          {run ? (
-            <RunBody run={run} ticket={ticket} isLatest={isLatest} />
-          ) : (
-            <Unread ticket={ticket} read={read} />
-          )}
-        </>
+        <AgentRun
+          record={node.run}
+          state={node.state}
+          ticket={ticket}
+          read={read}
+          isLatest={isLatest}
+        />
       ) : (
         <NoRun node={node} ticket={ticket} />
       )}

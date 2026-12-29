@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { useCan, useNameOf, useTicketSearch } from '../api/queries';
+import { useCan, useMe, useNameOf, useTicketSearch } from '../api/queries';
+import type { Me } from '../api/types';
 import type { TicketSummary } from '../api/types';
 import * as Board from '../lib/board';
 import { useBackdrop } from '../lib/dismiss';
@@ -43,7 +44,14 @@ const PAGES = [
     name: 'Members',
     icon: 'people',
     also: 'people users roles invite',
-    admin: true,
+    needs: 'users:manage',
+  },
+  {
+    to: '/mcp-servers',
+    name: 'MCP servers',
+    icon: 'server',
+    also: 'tools tokens agents',
+    needs: 'mcp-servers:manage',
   },
   {
     to: '/settings',
@@ -80,7 +88,7 @@ function useGroups(q: string): {
   const read = useTicketSearch();
   const nameOf = useNameOf();
   const canWrite: boolean = useCan('tickets:write');
-  const isAdmin: boolean = useCan('users:manage');
+  const me: Me | undefined = useMe();
   const canDecide: boolean = useCan('gates:decide');
   const dark: boolean = usePref('theme') === 'dark';
   const navigate = useNavigate();
@@ -104,7 +112,9 @@ function useGroups(q: string): {
       run: go(`/tickets/${t.id}`),
     };
   };
-  const pages: Option[] = PAGES.filter((page) => isAdmin || !('admin' in page))
+  const pages: Option[] = PAGES.filter(
+    (page) => !('needs' in page) || me?.permissions.includes(page.needs),
+  )
     .filter(({ name, also }) => isPageFound(name, also, words))
     .map(({ to, name, icon }) => ({
       id: name,
