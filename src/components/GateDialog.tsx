@@ -1,19 +1,19 @@
+import type { DecideGate, PullRequest, PullRequestKey, RunSummary, Ticket } from '../api/types';
+import type { ArtifactSummary, GateDecision, GateKind, TicketSummary } from '../api/types';
+import { moveOutcome, partialOutcome, plainReason, pullName } from '../lib/board';
+import { Field, invalidIf, useProblems, type Invalid } from './Field';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useDecideGate } from '../api/queries';
 import { GATE_DECISIONS } from '../api/types';
-import type { ArtifactSummary, GateDecision, GateKind, TicketSummary } from '../api/types';
-import type { DecideGate, PullRequest, PullRequestKey, RunSummary, Ticket } from '../api/types';
-import { moveOutcome, partialOutcome, plainReason, pullName } from '../lib/board';
 import { ago, cx, money } from '../lib/format';
 import { nudge } from '../lib/nudge';
-import { PullList, type PullChoice } from './RunDetail';
 import { GATE_LABEL, STATION_LABEL } from '../lib/pipeline';
+import { PullList, type PullChoice } from './RunDetail';
 import { isScreenshot } from '../lib/screenshots';
 import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
 import { Dialog } from './Dialog';
-import { Field, invalidIf, useProblems, type Invalid } from './Field';
 import { Screenshots } from './Screenshots';
 import { Icon, StatusBadge } from './ui';
 
@@ -194,8 +194,18 @@ function outcomeOf(
   { status, pull_requests }: DecideGate,
   now?: Ticket,
 ): string {
-  if (now && pull_requests) return partialOutcome(now, pull_requests);
-  if (now) return moveOutcome(now, 'done');
+  if (now && pull_requests) {
+    const outcome: string = partialOutcome(now, pull_requests);
+
+    return outcome;
+  }
+
+  if (now) {
+    const outcome: string = moveOutcome(now, 'done');
+
+    return outcome;
+  }
+
   if (pull_requests) return `${key}: approved, forge is merging what you chose.`;
   return `${key}: ${gate && CHOICES[gate.kind][status]?.done}.`;
 }
