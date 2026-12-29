@@ -3,15 +3,18 @@ import { Link } from 'react-router';
 import { useDecideGate } from '../api/queries';
 import { GATE_DECISIONS } from '../api/types';
 import type { ArtifactSummary, GateDecision, GateKind, TicketSummary } from '../api/types';
+import type { RunSummary } from '../api/types';
 import { moveOutcome, plainReason } from '../lib/board';
 import { ago, cx, money } from '../lib/format';
 import { nudge } from '../lib/nudge';
 import { GATE_LABEL, STATION_LABEL } from '../lib/pipeline';
+import { isScreenshot } from '../lib/screenshots';
 import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
 import { Dialog } from './Dialog';
 import { Field, invalidIf, useProblems } from './Field';
 import { PullList } from './RunDetail';
+import { Screenshots } from './Screenshots';
 import { Icon, StatusBadge } from './ui';
 
 type Choice = { label: string; does: string; done: string };
@@ -76,9 +79,15 @@ type Decided = Pick<
   'id' | 'key' | 'title' | 'gate' | 'pull_requests' | 'station' | 'cost_usd'
 > & {
   artifacts?: ArtifactSummary[];
+  /** Its builds tell which images belong together. */
+  runs?: RunSummary[];
 };
 
-/** What the person reads before deciding: the plan, the pull requests, or the cost. */
+/** Whether the person has images to look at: only a code review shows them. */
+const hasScreenshots = ({ artifacts = [], gate }: Decided): boolean =>
+  gate?.kind === 'code_review' && artifacts.some(isScreenshot);
+
+/** What the person reads before deciding: the plan, the pull requests and what they change on screen, or the cost. */
 function UnderReview({ ticket, kind }: { ticket: Decided; kind: GateKind }) {
   const plans = (ticket.artifacts ?? []).filter((a) => a.type === 'plan');
   if (kind === 'budget')
@@ -89,10 +98,20 @@ function UnderReview({ ticket, kind }: { ticket: Decided; kind: GateKind }) {
       </p>
     );
   if (kind === 'code_review')
-    return ticket.pull_requests?.length ? (
-      <PullList pulls={ticket.pull_requests} />
-    ) : (
-      <span className="text-muted">No pull requests.</span>
+    return (
+      <>
+        {ticket.pull_requests?.length ? (
+          <PullList pulls={ticket.pull_requests} />
+        ) : (
+          <span className="text-muted">No pull requests.</span>
+        )}
+        {hasScreenshots(ticket) && (
+          <section aria-label="Screenshots" className="mt-2.5 grid grid-cols-1 gap-1.5">
+            <h3 className="label">Screenshots</h3>
+            <Screenshots artifacts={ticket.artifacts ?? []} runs={ticket.runs ?? []} />
+          </section>
+        )}
+      </>
     );
   return plans.length ? (
     <ul className="grid gap-1">
@@ -182,7 +201,7 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
       title={`${GATE_LABEL[gate.kind]} · ${ticket.key}`}
       onClose={onClose}
       busy={decide.isPending}
-      className="w-[min(560px,94vw)]"
+      className={hasScreenshots(ticket) ? 'w-[min(960px,94vw)]' : 'w-[min(560px,94vw)]'}
     >
       <form onSubmit={submit} onInput={onInput} noValidate className="flex min-h-0 flex-col">
         <div className="grid gap-4 overflow-y-auto p-4">

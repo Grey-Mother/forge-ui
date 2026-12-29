@@ -10,6 +10,7 @@ import { GateDialog, NeedsPerson } from '../components/GateDialog';
 import { FoldedMarkdown, Markdown } from '../components/Markdown';
 import { PipelineFlow, type Picked } from '../components/PipelineFlow';
 import { ArtifactList, PullList } from '../components/RunDetail';
+import { Screenshots } from '../components/Screenshots';
 import { TicketLinks } from '../components/TicketLinks';
 import { latestPlan } from '../components/TicketPanel';
 import { TryAgain } from '../components/TryAgain';
@@ -18,6 +19,7 @@ import { Who } from '../components/Who';
 import * as Board from '../lib/board';
 import { ago, cx, dateTime } from '../lib/format';
 import { STATION_LABEL } from '../lib/pipeline';
+import { isScreenshot } from '../lib/screenshots';
 import { toast } from '../lib/toast';
 
 const PANEL_TITLE = 'label border-line border-b px-4 py-2.5';
@@ -305,10 +307,11 @@ function Actions({ ticket }: { ticket: Ticket }) {
   );
 }
 
-/** What the ticket's runs made, its plans among them, and the pull requests of its latest build. */
+/** What the ticket's runs made, its plans and images among them, and the pull requests of its latest build. */
 function Made({ ticket }: { ticket: Ticket }) {
   const pulls = ticket.pull_requests ?? [];
-  const artifacts = ticket.artifacts ?? [];
+  const made = ticket.artifacts ?? [];
+  const artifacts = made.filter((a) => !isScreenshot(a));
   return (
     <>
       {pulls.length > 0 && (
@@ -316,6 +319,14 @@ function Made({ ticket }: { ticket: Ticket }) {
           <h2 className={PANEL_TITLE}>pull requests · {pulls.length}</h2>
           <div className="px-4 py-3">
             <PullList pulls={pulls} />
+          </div>
+        </section>
+      )}
+      {made.some(isScreenshot) && (
+        <section aria-label="Screenshots" className="panel">
+          <h2 className={PANEL_TITLE}>screenshots</h2>
+          <div className="px-4 py-3">
+            <Screenshots artifacts={made} runs={ticket.runs} />
           </div>
         </section>
       )}
