@@ -15,7 +15,7 @@ type User = ReturnType<typeof userEvent.setup>;
 const TOKEN: string = 'sk-secret-0123456789';
 
 const DOCS: McpServer = {
-  id: 's-docs',
+  id: crypto.randomUUID(),
   name: 'docs',
   url: 'https://mcp.acme.example/mcp',
   auth_type: 'bearer',
@@ -173,10 +173,15 @@ describe('adding and editing', () => {
     await openAdd(user);
     expect(screen.getByLabelText(/^Name/)).toHaveFocus();
     await user.keyboard('wiki');
-    await user.type(screen.getByLabelText('URL'), 'https://wiki.example.com/mcp');
-    await user.click(screen.getByRole('radio', { name: 'Token in a header' }));
-    await user.type(screen.getByLabelText('Header name'), 'X-API-Key');
-    await user.type(screen.getByLabelText('Token'), `${TOKEN}{Enter}`);
+    await user.tab();
+    await user.keyboard('https://wiki.example.com/mcp');
+    await user.tab();
+    await user.keyboard('{ArrowDown}');
+    await user.tab();
+    await user.keyboard('X-API-Key');
+    await user.tab();
+    await user.keyboard(`${TOKEN}{Enter}`);
+
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
     expect(writes()).toEqual([
@@ -194,6 +199,7 @@ describe('adding and editing', () => {
         },
       },
     ]);
+
     await waitFor(() => expect(kept(client)).not.toContain(TOKEN));
   });
 
@@ -210,11 +216,12 @@ describe('adding and editing', () => {
       expect(screen.getByLabelText('Token')).toHaveValue('');
       await user.keyboard(token);
     }
+
     await save(user);
 
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0]).toStrictEqual({
-      url: '/api/v1/mcp-servers/s-docs',
+      url: `/api/v1/mcp-servers/${DOCS.id}`,
       method: 'PATCH',
       body: {
         name: 'docs',
@@ -292,7 +299,7 @@ describe('the list', () => {
     const { user } = renderPage();
     await user.click(await screen.findByRole('switch', { name: 'Use docs' }));
     expect(writes()).toEqual([
-      { url: '/api/v1/mcp-servers/s-docs', method: 'PATCH', body: { enabled: false } },
+      { url: `/api/v1/mcp-servers/${DOCS.id}`, method: 'PATCH', body: { enabled: false } },
     ]);
   });
 
@@ -310,6 +317,6 @@ describe('the list', () => {
     expect(writes()).toEqual([]);
     await user.click(screen.getByRole('button', { name: 'Click again to remove docs' }));
     await waitFor(() => expect(toastText()).toBe('docs removed.'));
-    expect(writes()).toEqual([{ url: '/api/v1/mcp-servers/s-docs', method: 'DELETE' }]);
+    expect(writes()).toEqual([{ url: `/api/v1/mcp-servers/${DOCS.id}`, method: 'DELETE' }]);
   });
 });

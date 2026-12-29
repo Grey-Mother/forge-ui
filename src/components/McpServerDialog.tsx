@@ -177,7 +177,8 @@ function TextField({
 }
 
 function Address({ server, problems }: { server?: McpServer; problems: Problems }): ReactNode {
-  const [url, setUrl]: [string, (url: string) => void] = useState<string>(server?.url ?? '');
+  const { url: saved = '' }: Partial<McpServer> = { ...server };
+  const [url, setUrl]: [string, (url: string) => void] = useState<string>(saved);
   const isPrivate: boolean = isPrivateHost(url);
 
   return (
@@ -222,7 +223,7 @@ function TokenInput({
             ref={focused ? focus : undefined}
             type="password"
             placeholder={hint}
-            // NOTE: keeps password managers from filling in a password, or offering to save the token.
+            // NOTE: asks password managers to leave the field alone: no saved password, no offer to save.
             autoComplete="one-time-code"
             data-1p-ignore
             data-lpignore="true"
@@ -328,9 +329,9 @@ interface ChoiceState extends Choices {
 }
 
 function useChoices(server?: McpServer): ChoiceState {
-  const saved: Audience = isOff(server?.all_organizations) ? 'some' : 'all';
-  const sent: McpAuthType = server?.auth_type ?? 'bearer';
-  const [authType, setAuthType]: [McpAuthType, (type: McpAuthType) => void] = useState(sent);
+  const { auth_type = 'bearer', all_organizations = true }: Partial<McpServer> = { ...server };
+  const saved: Audience = all_organizations ? 'all' : 'some';
+  const [authType, setAuthType]: [McpAuthType, (type: McpAuthType) => void] = useState(auth_type);
   const [audience, setAudience]: [Audience, (audience: Audience) => void] = useState(saved);
 
   return { authType, setAuthType, audience, setAudience };
@@ -370,8 +371,7 @@ function SignIn({ server, problems, choices }: Part): ReactNode {
 
 function Reach({ server, problems, choices }: Part): ReactNode {
   const { audience, setAudience }: ChoiceState = choices;
-  const saved: string[] = server?.organizations ?? [];
-  const stations: McpStation[] = server?.stations ?? [...MCP_STATIONS];
+  const { organizations = [], stations = [...MCP_STATIONS] }: Partial<McpServer> = { ...server };
 
   return (
     <>
@@ -382,7 +382,7 @@ function Reach({ server, problems, choices }: Part): ReactNode {
         value={audience}
         onPick={setAudience}
       />
-      {!isAll(audience) && <Organizations saved={saved} problems={problems} />}
+      {!isAll(audience) && <Organizations saved={organizations} problems={problems} />}
       <Stations checked={stations} problems={problems} />
     </>
   );
