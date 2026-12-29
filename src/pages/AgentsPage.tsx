@@ -717,8 +717,8 @@ function AgentCard({
         : [...(member.off ?? []), name],
     });
   return (
-    <div className="orbit-card animate-pop">
-      <div className="bg-panel relative flex flex-col gap-3.5 rounded-[14.5px] p-4.5">
+    <div className="orbit-card animate-pop flex min-h-0 flex-col">
+      <div className="bg-panel relative flex min-h-0 flex-col gap-3.5 overflow-y-auto rounded-[14.5px] p-4.5">
         <div className="flex items-start justify-between gap-2.5">
           <span className="flex min-w-0 items-center gap-2.5">
             <span
@@ -762,17 +762,20 @@ function AgentCard({
           })}
         </div>
         {settings}
-        <div className="bg-panel2/70 relative rounded-[10px]">
-          <div className="h-[200px] overflow-y-auto px-3.5 pt-3 pb-10 [scrollbar-gutter:stable]">
+        <div className="bg-panel2/70 flex min-h-30 flex-col rounded-[10px]">
+          <div className="flex shrink-0 items-center justify-between gap-2 py-2 pr-2 pl-3.5">
+            <span className="text-muted text-caption font-medium">System prompt</span>
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className="bg-panel shadow-card h-6.5 rounded-full px-3 text-caption font-medium"
+            >
+              {promptEdited ? 'Edited · Open ↗' : 'Open ↗'}
+            </button>
+          </div>
+          <div className="min-h-0 overflow-y-auto px-3.5 pb-3 [scrollbar-gutter:stable] max-lg:max-h-[50dvh]">
             <Markdown className="text-body!">{agent.system_prompt}</Markdown>
           </div>
-          <button
-            type="button"
-            onClick={() => setOpen(true)}
-            className="bg-panel shadow-card absolute right-4 bottom-2.5 h-6.5 rounded-full px-3 text-caption font-medium"
-          >
-            {promptEdited ? 'Edited · Open ↗' : 'Open ↗'}
-          </button>
         </div>
         <div className="border-line text-soft flex items-center gap-1.5 border-t pt-2.5 text-caption">
           <KeyHint keys="Esc" label="to close" onClick={onClose} />
@@ -951,7 +954,7 @@ function DraftTray({
   return (
     <section
       aria-label="Draft"
-      className="orbit-tray animate-pop sticky bottom-4 z-20 mx-auto max-sm:bottom-18 mt-2 w-[min(460px,calc(100%-2rem))] overflow-hidden rounded-[14px] lg:fixed lg:right-0 lg:bottom-7 lg:left-14"
+      className="orbit-tray animate-pop sticky bottom-4 z-20 mx-auto max-sm:bottom-18 mt-2 w-[min(460px,calc(100%-2rem))] overflow-hidden rounded-[14px] lg:fixed lg:right-0 lg:bottom-7 lg:left-14 lg:max-xl:right-[334px]"
     >
       {open && (
         <ul className="border-line max-h-60 overflow-y-auto border-b p-1.5">
@@ -1019,7 +1022,7 @@ const isTyping = (t: EventTarget | null): boolean =>
 
 /** The page's columns. The sides are equal, card or no card, so the ring stays in the middle. */
 const COLUMNS =
-  'grid gap-6 px-6 pb-8 lg:h-[calc(100dvh-9rem)] lg:min-h-[600px] lg:grid-cols-[200px_minmax(0,1fr)_310px] lg:gap-5.5 xl:grid-cols-[310px_minmax(0,1fr)_310px]';
+  'grid gap-6 px-6 pb-8 lg:h-[calc(100dvh-9rem)] lg:min-h-[600px] lg:grid-cols-[200px_minmax(0,1fr)_310px] lg:grid-rows-[minmax(0,1fr)] lg:gap-5.5 xl:[--orbit-side:clamp(310px,50%_-_292px,480px)] xl:grid-cols-[var(--orbit-side)_minmax(0,1fr)_var(--orbit-side)]';
 
 const bar = (width: number, height: number) => (
   <span className="orbit-sk rounded-md" style={{ width: rem(width), height: rem(height) }} />

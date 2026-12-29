@@ -26,13 +26,18 @@ import { Avatar, Icon } from './ui';
 
 /** Where things are: stations in percent of the width, passes in pixels from the top. */
 const COLUMN: number = 100 / STATIONS.length;
-const ROW: number = 180;
+const ROW: number = 240;
 const TOP: number = 24;
 const xOf = ({ station }: PassNode): number => (STATIONS.indexOf(station) + 0.5) * COLUMN;
 const yOf = ({ pass }: PassNode): number => TOP + pass * ROW;
-/** The way back leaves a stop to the right, clear of its name, and turns in half circles. */
+/** The way back leaves a stop to the right, clear of its name, and turns in quarter circles. */
 const OUT: number = 48;
-const TURN: number = ROW / 4;
+// NOTE: `ROW` must stay at least four of these, or the way back folds over itself.
+const TURN: number = 45;
+// NOTE: from a dot's centre to the end of its text: name, how it ended, time and cost, who paid.
+const TEXT: number = 91;
+// NOTE: a little air under the last stop, or the flow scrolls to show its fourth line.
+const AIR: number = 5;
 
 type GateState = Gate['status'] | 'untold' | 'skipped' | 'ahead';
 
@@ -214,7 +219,8 @@ function LoopTag({
   const reason: string = loopReason(from, to, error);
   const gate = isAsked(from) ? from.gates.at(-1) : undefined;
   const title: string = useGateTitle(from, GATE_STATUS.changes_requested.says);
-  const top: string = rem(yOf(from) + TURN * 2);
+  const middle: number = yOf(from) + ROW / 2;
+  const bend: number = yOf(from) + ROW / 4;
   const badge = (
     <span className="bg-bg text-claude absolute -right-[3px] -bottom-[3px] grid size-3.5 place-items-center rounded-full text-micro leading-none shadow-[inset_0_0_0_1px_var(--color-line)]">
       ↺
@@ -226,7 +232,7 @@ function LoopTag({
     <li>
       <span
         className="absolute -translate-1/2"
-        style={{ left: `${(xOf(from) + xOf(to)) / 2}%`, top }}
+        style={{ left: `${(xOf(from) + xOf(to)) / 2}%`, top: rem(middle) }}
       >
         {gate ? (
           <button
@@ -259,7 +265,7 @@ function LoopTag({
         style={{
           left: `calc(${xOf(from)}% + ${rem(OUT + TURN + 10)})`,
           right: 0,
-          top: rem(yOf(from) + TURN),
+          top: rem(bend),
         }}
       >
         {/* NOTE: the line shows where it went back to. */}
@@ -274,8 +280,15 @@ function wayTo(from: PassNode, to: PassNode, width: number): string {
   const [x1, x2] = [from, to].map((n) => (xOf(n) / 100) * width) as [number, number];
   const [y1, y2] = [yOf(from), yOf(to)];
   if (from.pass === to.pass) return `M${x1} ${y1}H${x2}`;
+  const middle: number = (y1 + y2) / 2;
+  const right: number = x1 + OUT;
+  const left: number = x2 - OUT;
   const turn: string = `A${TURN} ${TURN} 0 0`;
-  return `M${x1} ${y1}h${OUT}${turn} 1 ${x1 + OUT} ${y1 + TURN * 2}H${x2 - OUT}${turn} 0 ${x2 - OUT} ${y2}H${x2}`;
+  const out: string = `M${x1} ${y1}H${right}${turn} 1 ${right + TURN} ${y1 + TURN}V${middle - TURN}${turn} 1 ${right} ${middle}`;
+  const back: string = `H${left}${turn} 0 ${left - TURN} ${middle + TURN}V${y2 - TURN}${turn} 0 ${left} ${y2}H${x2}`;
+  const way: string = `${out}${back}`;
+
+  return way;
 }
 
 /** The lines between the stops, behind them, and a faint one down each station. */
@@ -540,7 +553,7 @@ export function PipelineFlow({
     ),
   );
   const passes: number = passCount(nodes);
-  const height: number = TOP + (passes - 1) * ROW + 72;
+  const height: number = TOP + (passes - 1) * ROW + TEXT + AIR;
   const pickNode = (node: PassNode) =>
     onPick(node.run ? { run: node.run.id } : { station: node.station });
   useRunKeys(
