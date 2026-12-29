@@ -9,19 +9,15 @@ import { toast } from '../lib/toast';
 import { cx } from '../lib/format';
 import { Avatar } from './ui';
 
-/** The one comment being typed, and which card is open. */
 export interface Writer {
   openId?: string;
-  /** A comment is on its way to forge, or its delete is. */
   isSaving: boolean;
   begin: (words: Plan.PickedWords) => Promise<void>;
   open: (card: Plan.Marked) => Promise<void>;
   write: (text: string) => void;
-  /** Saves what is typed and closes the card. False when forge has not got it: it then stays open. */
+  // NOTE: false when forge has not got what is typed: the card then stays open.
   save: () => Promise<boolean>;
-  /** Deletes the open comment, or drops one that forge does not have. */
   remove: () => Promise<void>;
-  /** Whether the open comment is one that forge lets this person delete. */
   canDelete: boolean;
 }
 
@@ -30,11 +26,12 @@ const WORDLESS: string = 'Write the comment or delete it.';
 const reasonOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/** Sends one comment to forge: a new one, or what an edited one says now. */
-function useStore(ticketId: string): (writing: Plan.Writing) => Promise<PlanComment> {
+type Store = (writing: Plan.Writing) => Promise<PlanComment>;
+
+function useStore(ticketId: string): Store {
   const { mutateAsync: add } = Api.useAddPlanComment(ticketId);
   const { mutateAsync: edit } = Api.useEditPlanComment(ticketId);
-  const store = async ({ edited, words, text }: Plan.Writing): Promise<PlanComment> => {
+  const store: Store = async ({ edited, words, text }: Plan.Writing): Promise<PlanComment> => {
     const body: string = text.trim();
     const saved: PlanComment = edited
       ? await edit({ id: edited.id, body })
@@ -48,8 +45,17 @@ function useStore(ticketId: string): (writing: Plan.Writing) => Promise<PlanComm
 
 type Change = Pick<Plan.Writing, 'problem'> & { text?: string };
 
-/** The open card. What is typed in it outlives the reader: closing the plan keeps it. */
-function useOpenCard({ writing }: Plan.PlanDraft, onDraft: Plan.EditDraft) {
+interface OpenCard {
+  openId?: string;
+  start: (to?: Plan.Writing) => void;
+  change: (to: Change) => void;
+  show: (id: string) => void;
+  close: () => void;
+  attempt: (request: () => Promise<unknown>) => Promise<boolean>;
+}
+
+// NOTE: what is typed in the open card outlives the reader: closing the plan keeps it.
+function useOpenCard({ writing }: Plan.PlanDraft, onDraft: Plan.EditDraft): OpenCard {
   const [opened, setOpened] = useState<string>();
   const openId: string | undefined = writing ? Plan.cardOf(writing) : opened;
   const start = (to?: Plan.Writing): void =>
@@ -63,7 +69,7 @@ function useOpenCard({ writing }: Plan.PlanDraft, onDraft: Plan.EditDraft) {
     setOpened(undefined);
   };
 
-  /** Runs a request about the card, and keeps it open, with the reason, when forge refuses. */
+  // NOTE: the card stays open, with the reason, when forge refuses.
   const attempt = async (request: () => Promise<unknown>): Promise<boolean> => {
     try {
       await request();
@@ -80,14 +86,13 @@ function useOpenCard({ writing }: Plan.PlanDraft, onDraft: Plan.EditDraft) {
   return { openId, start, change, show: setOpened, close, attempt };
 }
 
-/** Saves what is typed, if anything is, and closes the card. */
 function useSave(
   ticketId: string,
   { writing }: Plan.PlanDraft,
-  { change, close, attempt }: ReturnType<typeof useOpenCard>,
+  { change, close, attempt }: OpenCard,
 ): () => Promise<boolean> {
-  const store = useStore(ticketId);
-  const isSavingNow = Api.useIsSavingNow(ticketId);
+  const store: Store = useStore(ticketId);
+  const isSavingNow: () => boolean = Api.useIsSavingNow(ticketId);
   const save = async (): Promise<boolean> => {
     if (isSavingNow()) return false;
     if (!writing || !Plan.isChanged(writing)) {
@@ -116,9 +121,9 @@ export function useWriter(
   onDraft: Plan.EditDraft,
 ): Writer {
   const me: string | undefined = Api.useMe()?.email;
-  const card = useOpenCard(draft, onDraft);
+  const card: OpenCard = useOpenCard(draft, onDraft);
   const { openId, start, change, show, close, attempt } = card;
-  const save = useSave(ticketId, draft, card);
+  const save: () => Promise<boolean> = useSave(ticketId, draft, card);
   const { mutateAsync: erase } = Api.useDeletePlanComment(ticketId);
   const isSaving: boolean = Api.useIsSavingComment(ticketId);
   const canDelete: boolean = comments.some((c) => c.id === openId && Plan.isEditable(c, me));
@@ -135,7 +140,10 @@ export function useWriter(
   };
 
   const remove = async (): Promise<void> => {
-    if (!openId || !canDelete) return close();
+    if (!openId || !canDelete) {
+      close();
+      return;
+    }
     await attempt(() => erase(openId));
   };
 
@@ -144,11 +152,10 @@ export function useWriter(
   return { openId, isSaving, begin, open, write, save, remove, canDelete };
 }
 
-const SMALL = 'tk-btn h-7 px-[9px] text-[12.5px]';
+const SMALL: string = 'tk-btn h-7 px-[9px] text-[12.5px]';
 
-/** Who wrote a comment, where, and the words it is about. */
-function CardHead({ card, place }: { card: Plan.Marked; place: string }) {
-  const nameOf = Api.useNameOf();
+function CardHead({ card, place }: { card: Plan.Marked; place: string }): ReactNode {
+  const nameOf: ReturnType<typeof Api.useNameOf> = Api.useNameOf();
   const me: string = Api.useMe()?.email ?? '';
   const author: string = Plan.isSaved(card) ? card.user_id : me;
   const isSent: boolean = Plan.isSaved(card) && Plan.isSent(card);
@@ -167,7 +174,6 @@ function CardHead({ card, place }: { card: Plan.Marked; place: string }) {
   );
 }
 
-/** A comment as it reads. A press opens it: to change it, or to see its words. */
 function CommentCard({
   comment,
   place,
@@ -178,7 +184,7 @@ function CommentCard({
   place: string;
   isOpen: boolean;
   onOpen: () => void;
-}) {
+}): ReactNode {
   return (
     <button
       type="button"
@@ -202,7 +208,27 @@ const focusWhenIdle = (field: HTMLTextAreaElement | null): void => {
   if (!isTyping()) field?.focus();
 };
 
-/** The comment being typed, which only its author sees until it is saved. */
+function EditorActions({ writing, writer }: { writing: Plan.Writing; writer: Writer }): ReactNode {
+  // NOTE: one that was sent or deleted meanwhile can only be let go.
+  const dropLabel: string = writer.canDelete || writing.words ? 'Delete' : 'Discard';
+
+  return (
+    <span className="flex items-center justify-end gap-1">
+      {writer.isSaving && <span className="text-muted mr-auto text-[12.5px]">Not saved yet…</span>}
+      <button
+        type="button"
+        className={cx(SMALL, 'text-muted')}
+        onClick={() => void writer.remove()}
+      >
+        {dropLabel}
+      </button>
+      <button type="button" className={SMALL} onClick={() => void writer.save()}>
+        Done
+      </button>
+    </span>
+  );
+}
+
 function CommentEditor({
   card,
   place,
@@ -213,10 +239,7 @@ function CommentEditor({
   place: string;
   writing: Plan.Writing;
   writer: Writer;
-}) {
-  // NOTE: one that was sent or deleted meanwhile can only be let go.
-  const dropLabel: string = writer.canDelete || writing.words ? 'Delete' : 'Discard';
-
+}): ReactNode {
   return (
     <div className="tk-pop flex flex-col gap-2 rounded-[10px] p-2.5">
       <CardHead card={card} place={place} />
@@ -236,32 +259,17 @@ function CommentEditor({
           {writing.problem}
         </p>
       )}
-      <span className="flex items-center justify-end gap-1">
-        {writer.isSaving && (
-          <span className="text-muted mr-auto text-[12.5px]">Not saved yet…</span>
-        )}
-        <button
-          type="button"
-          className={cx(SMALL, 'text-muted')}
-          onClick={() => void writer.remove()}
-        >
-          {dropLabel}
-        </button>
-        <button type="button" className={SMALL} onClick={() => void writer.save()}>
-          Done
-        </button>
-      </span>
+      <EditorActions writing={writing} writer={writer} />
     </div>
   );
 }
 
-/** What is read of a plan and said about it. */
 export interface Judged {
   ticket: TicketSummary;
   version: Plan.PlanVersion;
-  /** Forge has yet to say that this is still the plan the gate is about. */
+  // NOTE: true until forge says that this is still the plan the gate is about.
   isUnread: boolean;
-  /** Why the plan cannot be approved as it shows here. Changes can always be asked for. */
+  // NOTE: only approving needs this to be empty: changes can always be asked for.
   whyNot?: string;
   draft: Plan.PlanDraft;
   onDraft: Plan.EditDraft;
@@ -270,16 +278,14 @@ export interface Judged {
 
 interface Judging extends Judged {
   read: Api.PlanCommentsRead;
-  /** Every card, in the order of the plan. */
   cards: Plan.Marked[];
   writer: Writer;
-  /** Something is on its way to forge, so nothing changes meanwhile. */
+  // NOTE: something is on its way to forge, so nothing changes meanwhile.
   isLocked: boolean;
 }
 
 const isUnsent = (card: Plan.Marked): boolean => !Plan.isSaved(card) || !Plan.isSent(card);
 
-/** What sending does, or approving when there is nothing to send. */
 function tipFor({ cards, version }: Pick<Judging, 'cards' | 'version'>, count: number): string {
   if (!count) return 'The build starts once you approve.';
   if (cards.some((card) => isUnsent(card) && !Plan.isOn(card, version)))
@@ -288,14 +294,19 @@ function tipFor({ cards, version }: Pick<Judging, 'cards' | 'version'>, count: n
   return 'The agent will update the plan for you to review.';
 }
 
-/** Saves what is typed and then sends the plan back, or stops when forge did not take it. */
+type SendDecision = ReturnType<typeof useDecision>['send'];
+
 function useSend(
   { ticket, writer, draft }: Pick<Judging, 'ticket' | 'writer' | 'draft'>,
-  decide: ReturnType<typeof useDecision>['send'],
+  decide: SendDecision,
 ): () => Promise<void> {
   const send = async (): Promise<void> => {
     const isSaved: boolean = await writer.save();
-    if (isSaved) return decide('changes_requested', draft.note.trim());
+    if (isSaved) {
+      const note: string = draft.note.trim();
+      decide('changes_requested', note);
+      return;
+    }
     // NOTE: the card says why, but the plan may have been closed meanwhile.
     toast(`${ticket.key}: a comment could not be saved, so the plan was not sent back.`);
   };
@@ -309,8 +320,8 @@ interface Choice {
   onPress: () => void;
 }
 
-/** What a person can press now, the main one last. */
-function Choices({ choices }: { choices: Choice[] }) {
+// NOTE: the last choice is the main one.
+function Choices({ choices }: { choices: Choice[] }): ReactNode {
   return (
     <div className="flex gap-1.5">
       {choices.map(({ label, isOff, onPress }, i) => (
@@ -329,10 +340,7 @@ function Choices({ choices }: { choices: Choice[] }) {
   );
 }
 
-/**
- * Approving, which asks twice with anything unsent: the second press is on the other side of the
- * first.
- */
+// NOTE: asks twice with anything unsent, and the second press is on the other side of the first.
 function useApprove(
   gateId: string,
   warning: string | undefined,
@@ -354,11 +362,16 @@ function useApprove(
   return { approve, ...(isArmed && { sure }) };
 }
 
-/** What a person can decide, and what is said about it. */
-function useChoices({ gate, ...judging }: Judging & { gate: OpenGate }) {
+interface Offered {
+  choices: Choice[];
+  wrong?: string;
+  tip: string;
+}
+
+function useChoices({ gate, ...judging }: Judging & { gate: OpenGate }): Offered {
   const { ticket, read, draft, isUnread, whyNot, isLocked, onDecided } = judging;
   const { send: decide, problem } = useDecision(ticket, gate, onDecided);
-  const sendBack = useSend(judging, decide);
+  const sendBack: () => Promise<void> = useSend(judging, decide);
   const unsent: Plan.Unsent = Plan.toUnsent(read, draft);
   const warning: string | undefined = Plan.approveWarning(unsent);
   const isOff: boolean = isLocked || isUnread;
@@ -373,8 +386,7 @@ function useChoices({ gate, ...judging }: Judging & { gate: OpenGate }) {
   return { choices, wrong, tip };
 }
 
-/** Under the comments: one on the whole plan, then send them all, or approve. */
-function Decide(props: Judging & { gate: OpenGate }) {
+function Decide(props: Judging & { gate: OpenGate }): ReactNode {
   const { draft, onDraft, isLocked } = props;
   const { choices, wrong, tip } = useChoices(props);
 
@@ -402,7 +414,6 @@ function Decide(props: Judging & { gate: OpenGate }) {
   );
 }
 
-/** What shows in place of the comments while there are none. */
 function noneSaid(read: Api.PlanCommentsRead, canWrite: boolean): string | undefined {
   if (read.error) return undefined;
   if (read.isPending) return 'Reading the comments…';
@@ -416,18 +427,16 @@ function noneSaid(read: Api.PlanCommentsRead, canWrite: boolean): string | undef
 type RailProps = Judging & {
   rail: RefObject<HTMLDivElement | null>;
   onOpen: (card: Plan.Marked) => void;
-  /** Whether this person can comment on this plan. */
   canWrite: boolean;
 };
 
-/** A comment, as it reads or as it is typed. */
 function Card({
   card,
   version,
   draft: { writing },
   writer,
   onOpen,
-}: Pick<RailProps, 'version' | 'draft' | 'writer' | 'onOpen'> & { card: Plan.Marked }) {
+}: Pick<RailProps, 'version' | 'draft' | 'writer' | 'onOpen'> & { card: Plan.Marked }): ReactNode {
   const place: string = Plan.placeLabel(card, version);
   if (writing && Plan.cardOf(writing) === card.id)
     return <CommentEditor card={card} place={place} writing={writing} writer={writer} />;
@@ -443,7 +452,24 @@ function Card({
   );
 }
 
-/** The cards beside the plan's words, then those on earlier versions, which have no words here. */
+// NOTE: these have no words in the plan on screen, so they go under the cards that do.
+function EarlierCards({ earlier, ...props }: RailProps & { earlier: Plan.Marked[] }): ReactNode {
+  return (
+    <section
+      data-earlier
+      aria-label="Earlier versions"
+      className="flex flex-col gap-1.5 min-[900px]:absolute min-[900px]:inset-x-2.5"
+    >
+      <h4 className="text-muted px-2.5 pt-3 font-semibold">Earlier versions</h4>
+      {earlier.map((card) => (
+        <div key={card.id} data-comment={card.id}>
+          <Card card={card} {...props} />
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function Cards(props: RailProps): ReactNode {
   const { cards, version } = props;
   const isHere = (card: Plan.Marked): boolean => Plan.isOn(card, version);
@@ -460,26 +486,12 @@ function Cards(props: RailProps): ReactNode {
           <Card card={card} {...props} />
         </div>
       ))}
-      {earlier.length > 0 && (
-        <section
-          data-earlier
-          aria-label="Earlier versions"
-          className="flex flex-col gap-1.5 min-[900px]:absolute min-[900px]:inset-x-2.5"
-        >
-          <h4 className="text-muted px-2.5 pt-3 font-semibold">Earlier versions</h4>
-          {earlier.map((card) => (
-            <div key={card.id} data-comment={card.id}>
-              <Card card={card} {...props} />
-            </div>
-          ))}
-        </section>
-      )}
+      {earlier.length > 0 && <EarlierCards earlier={earlier} {...props} />}
     </>
   );
 }
 
-/** Beside the plan: what everyone said about it, and the decision for who can make it. */
-export function PlanCommentsRail(props: RailProps) {
+export function PlanCommentsRail(props: RailProps): ReactNode {
   const { ticket, rail, cards, read, canWrite, isLocked } = props;
   const canDecide: boolean = Api.useCan('gates:decide');
   const gate: OpenGate | undefined = waitsForPlanApproval(ticket) ? ticket.gate : undefined;

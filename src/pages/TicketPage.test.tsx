@@ -16,7 +16,8 @@ import type {
 import { ToastProbe, meAs, screenshot, signedIn, toastText, writes } from '../test/helpers';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
 import type { OpenGate, PlanComment } from '../api/types';
-import { planComment, stubPlanComments } from '../test/helpers';
+import { planComment, stubPlanComments, type ForgeComments } from '../test/helpers';
+import { UNSENT_UNREAD } from '../lib/planComments';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toUpdateTicket } from '../components/EditTicketDialog';
 import type { LinkedTicket, Page } from '../api/types';
@@ -92,6 +93,7 @@ function renderTicket(
     entry = '/tickets/t1',
     role,
     comments = [],
+    refuse = {},
   }: {
     refusal?: { status: number; description: string };
     after?: Partial<Ticket>;
@@ -104,6 +106,8 @@ function renderTicket(
     role?: Role;
     /** The comments on its plan. */
     comments?: PlanComment[];
+    /** What forge answers in place of them. */
+    refuse?: ForgeComments['refuse'];
   } = {},
 ) {
   const asked: Ticket = { ...TICKET, ...over };
@@ -162,7 +166,7 @@ function renderTicket(
       );
     }),
   );
-  stubPlanComments(...comments);
+  stubPlanComments(...comments).refuse = refuse;
   const qc = signedIn(role);
   render(
     <QueryClientProvider client={qc}>
@@ -681,11 +685,14 @@ it('keeps the decision open with why forge refused it, when someone else was fir
   expect(dialog.getByRole('textbox')).toHaveValue('Looks right');
 });
 
+const forgeIsDown = (): Response =>
+  new Response(JSON.stringify({ description: 'Forge is down' }), { status: 400 });
+
 describe('the decision on a plan with comments', () => {
   const PLAN_GATE: OpenGate = { id: 'g1', kind: 'plan_approval', created: TICKET.created };
-  const openDialog = async (comments: PlanComment[]) => {
+  const openDialog = async (comments: PlanComment[], refuse: ForgeComments['refuse'] = {}) => {
     const user = userEvent.setup();
-    renderTicket({ station: 'plan', gate: PLAN_GATE }, { comments });
+    renderTicket({ station: 'plan', gate: PLAN_GATE }, { comments, refuse });
     await user.click(await screen.findByRole('button', { name: 'Decide' }));
     const dialog = within(screen.getByRole('dialog'));
     await waitFor(() => expect(dialog.getByRole('button', { name: 'Approve plan' })).toBeEnabled());
@@ -704,6 +711,14 @@ describe('the decision on a plan with comments', () => {
         { url: '/api/v1/gates/g1', method: 'PATCH', body: { status: 'approved' } },
       ]),
     );
+  });
+
+  it('approves nothing on the first press when they cannot be read, and says so', async () => {
+    const { user, dialog } = await openDialog([], { GET: forgeIsDown });
+    await user.click(dialog.getByRole('button', { name: 'Approve plan' }));
+    expect(dialog.getByRole('alert')).toHaveTextContent(UNSENT_UNREAD);
+    expect(dialog.getByRole('button', { name: 'Yes, approve' })).toBeEnabled();
+    expect(writes()).toEqual([]);
   });
 
   it('asks for changes with only the comments on its lines', async () => {
@@ -1094,6 +1109,19 @@ describe('the ••• menu', () => {
         { url: '/api/v1/gates/g1', method: 'PATCH', body: { status: 'approved' } },
       ]),
     );
+  });
+
+  it('asks before Move to Build when the comments cannot be read, and approves nothing', async () => {
+    const user = userEvent.setup();
+    renderTicket({ station: 'plan', gate: GATE }, { refuse: { GET: forgeIsDown } });
+    await openMenu(user);
+    await user.click(screen.getByRole('button', { name: 'Move to Build' }));
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Approve the plan of GM-007?' }),
+    );
+
+    expect(dialog.getByText(UNSENT_UNREAD)).toBeInTheDocument();
+    expect(writes()).toEqual([]);
   });
 
   it('starts a backlog ticket with Move to Plan', async () => {

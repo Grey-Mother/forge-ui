@@ -236,8 +236,14 @@ function DeleteItem({
   );
 }
 
+interface PlanMove {
+  warning: string;
+  isReading: boolean;
+  approve: (ticketId: string, move: Board.Move) => Promise<void>;
+}
+
 /** Approves the plan, but asks first when that would leave comments unsent. */
-function usePlanMove(onAsk: () => void, send: (move: Board.Move) => void) {
+function usePlanMove(onAsk: () => void, send: (move: Board.Move) => void): PlanMove {
   const [warning, setWarning] = useState('');
   const [isReading, setReading] = useState(false);
   const approve = async (ticketId: string, move: Board.Move): Promise<void> => {
@@ -245,7 +251,10 @@ function usePlanMove(onAsk: () => void, send: (move: Board.Move) => void) {
     const unsent: Unsent = await readUnsent(ticketId);
     setReading(false);
     const unsaid: string | undefined = approveWarning(unsent);
-    if (!unsaid) return send(move);
+    if (!unsaid) {
+      send(move);
+      return;
+    }
     setWarning(unsaid);
     onAsk();
   };
@@ -276,7 +285,7 @@ function useTicketMenu(ticket: Ticket) {
     else send(move);
   };
 
-  const onConfirm = () => {
+  const onConfirm = (): void => {
     close();
     if (asked) send(asked);
   };

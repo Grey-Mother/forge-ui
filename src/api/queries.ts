@@ -44,8 +44,8 @@ import type {
   ModelList,
   Permission,
   Pipeline,
-  PlanComment,
   CreatePlanComment,
+  PlanComment,
   Run,
   RunEvent,
   RunEventList,
@@ -463,7 +463,7 @@ export async function readUnsent(ticketId: string): Promise<Unsent> {
 
 type CommentsUpdate = (comments: PlanComment[]) => PlanComment[];
 
-/** Shows a change forge took, and then reads the comments again. */
+/** Shows a change forge took. */
 async function showComments(
   qc: QueryClient,
   ticketId: string,
@@ -510,7 +510,7 @@ export function useAddPlanComment(
   return add;
 }
 
-export interface PlanCommentEdit {
+interface PlanCommentEdit {
   id: string;
   body: string;
 }

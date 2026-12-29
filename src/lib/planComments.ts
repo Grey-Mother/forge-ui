@@ -13,7 +13,7 @@ export type PickedWords = Place & Required<Pick<Place, 'anchor'>>;
 export type Marked = Place & Pick<Types.PlanComment, 'id'>;
 
 /** The new comment being typed, which forge has not given an id. */
-export const NEW_COMMENT: string = 'new';
+const NEW_COMMENT: string = 'new';
 
 /** The one comment being typed: a new one on picked words, or a saved one being edited. */
 export type Writing = { text: string; /** Why forge did not take it. */ problem?: string } & (
@@ -53,10 +53,7 @@ export const isEditable = (comment: Types.PlanComment, me?: string): boolean =>
   !isSent(comment) && isMine(comment, me);
 
 /** `Line 4`, or `Lines 4–7`. */
-export const lineLabel = ({
-  start_line,
-  end_line,
-}: Pick<Place, 'start_line' | 'end_line'>): string =>
+const lineLabel = ({ start_line, end_line }: Pick<Place, 'start_line' | 'end_line'>): string =>
   end_line > start_line ? `Lines ${start_line}–${end_line}` : `Line ${start_line}`;
 
 /** Where a comment is, for a reader of `plan`: the lines of another version are not that plan's. */
@@ -67,10 +64,16 @@ export function placeLabel(place: Place, plan: PlanVersion): string {
   return label;
 }
 
-const compare = (a: Marked, b: Marked): number =>
-  a.start_line - b.start_line ||
-  (a.anchor?.from ?? 0) - (b.anchor?.from ?? 0) ||
-  (a.anchor?.start ?? 0) - (b.anchor?.start ?? 0);
+const NO_ANCHOR: Types.PlanAnchor = { from: 0, start: 0, until: 0, end: 0 };
+
+function compare(
+  { start_line: lineA, anchor: a = NO_ANCHOR }: Marked,
+  { start_line: lineB, anchor: b = NO_ANCHOR }: Marked,
+): number {
+  const order: number = lineA - lineB || a.from - b.from || a.start - b.start;
+
+  return order;
+}
 
 /** By where they are in the plan. Forge lists the oldest first, which stays so on the same words. */
 export const inPlanOrder = <T extends Marked>(comments: T[]): T[] => comments.toSorted(compare);

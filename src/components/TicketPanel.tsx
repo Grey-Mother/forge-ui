@@ -399,7 +399,6 @@ const sendLabels = (kind: GateKind): Record<GateDecision, string> => ({
 });
 
 const merges = ({ kind }: OpenGate): boolean => kind === 'code_review';
-const isPlanGate = ({ kind }: OpenGate): boolean => kind === 'plan_approval';
 const canAskChanges = ({ kind }: OpenGate): boolean => !!CHOICES[kind].changes_requested;
 
 /**
@@ -423,7 +422,7 @@ function Decision({
   const [asking, setAsking] = useState(!!changes);
   const status: GateDecision = statusOf(armed, asking);
   // NOTE: a plan takes its comments in the reader, when there is a plan to open.
-  const canAskHere: boolean = !isPlanGate(gate) || !onPlan;
+  const canAskHere: boolean = !Board.waitsForPlanApproval(ticket) || !onPlan;
   const wrong: string | undefined = isRefusalOld ? undefined : problem;
   const isRejecting: boolean = armed === 'rejected';
   const isApproving: boolean = armed === 'approved';
@@ -569,7 +568,8 @@ function Footer({
   const canWrite: boolean = useCan('tickets:write');
   const { gate } = ticket;
   // NOTE: the plan comes from another read than the gate, and may still be the one before it.
-  const isUnread: boolean = !!gate && isPlanGate(gate) && !isPlanCurrent(ticket, read);
+  const isUnread: boolean =
+    !!gate && Board.waitsForPlanApproval(ticket) && !isPlanCurrent(ticket, read);
   // NOTE: what was typed stays on screen, and only sending it waits.
   if (canDecide && isUnread && !deciding.changes)
     return <p className={cx(FOOTER, 'text-muted')}>{PLAN_UNREAD}</p>;

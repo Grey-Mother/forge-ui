@@ -175,6 +175,42 @@ describe('the comments in the plan reader', () => {
     expect(opened.reader.queryByRole('button', { name: 'Delete' })).toBeNull();
   });
 
+  describe('opening one', () => {
+    const rectOfElement = Element.prototype.getBoundingClientRect;
+    const LINE_HEIGHT: number = 100;
+
+    beforeEach(() => {
+      // NOTE: jsdom lays nothing out, so each part is as far down as its line.
+      Element.prototype.getBoundingClientRect = function (this: Element): DOMRect {
+        const line: number = Number(this.getAttribute('data-line') ?? 0);
+
+        return new DOMRect(0, line * LINE_HEIGHT, 0, 0);
+      };
+    });
+
+    afterEach(() => {
+      Element.prototype.getBoundingClientRect = rectOfElement;
+    });
+
+    it('scrolls to its part when it has only lines', async () => {
+      const { reader, user } = await openPlan([planComment({ anchor: undefined })]);
+      await user.click(reader.getByRole('button', { name: /Line 7/ }));
+      expect(vi.mocked(Element.prototype.scrollTo).mock.calls).toEqual([
+        [expect.objectContaining({ top: 7 * LINE_HEIGHT - 14 })],
+      ]);
+    });
+
+    it('does not scroll to one on an earlier version', async () => {
+      const { reader, user } = await openPlan([
+        planComment({ version: '2026-12-07T10:15:00.000Z' }),
+      ]);
+
+      await user.click(reader.getByRole('button', { name: /Earlier version, line 7/ }));
+      expect(reader.getByRole('textbox', { name: /^Your comment/ })).toBeInTheDocument();
+      expect(Element.prototype.scrollTo).not.toHaveBeenCalled();
+    });
+  });
+
   it('lists one on an earlier version apart, with its quote, and marks no words for it', async () => {
     const { reader } = await openPlan([planComment({ version: '2026-12-07T10:15:00.000Z' })]);
     const earlier = within(reader.getByRole('region', { name: 'Earlier versions' }));
@@ -214,6 +250,18 @@ describe('the comments in the plan reader', () => {
     await press(opened, 'Delete');
     expect(await opened.reader.findByRole('alert')).toHaveTextContent('It is sent');
     expect(opened.reader.getByRole('textbox', { name: /^Your comment/ })).toHaveValue('Two');
+  });
+
+  it('only lets go of an edit once its comment is sent', async () => {
+    const mine = planComment();
+    const opened = await openPlan([mine]);
+    await opened.user.click(opened.reader.getByRole('button', { name: /Line 7/ }));
+    await opened.user.type(opened.reader.getByRole('textbox', { name: /^Your comment/ }), '!');
+    opened.forge.comments = [{ ...mine, sent: AT, gate_id: 'g1' }];
+    await opened.poll();
+    await opened.user.click(await opened.reader.findByRole('button', { name: 'Discard' }));
+    expect(opened.reader.queryByRole('textbox', { name: /^Your comment/ })).toBeNull();
+    expect(writes()).toEqual([]);
   });
 
   it('deletes without a complaint one that is gone already', async () => {
@@ -340,6 +388,20 @@ describe('the comments in the plan reader', () => {
     await waitFor(() =>
       expect(writes()).toEqual([{ url: DECIDE, method: 'PATCH', body: { status: 'approved' } }]),
     );
+  });
+
+  it('does not count a press on Approve for a comment written after it', async () => {
+    const opened = await openPlan([planComment({ user_id: JONAS })]);
+    const { reader, forge } = opened;
+    await press(opened, 'Approve');
+    forge.comments = [];
+    await opened.poll();
+    await waitFor(() => expect(reader.queryByRole('button', { name: 'Yes, approve' })).toBeNull());
+    forge.comments = [planComment({ user_id: JONAS, body: 'Later' })];
+    await opened.poll();
+    expect(await reader.findByRole('button', { name: 'Send' })).toBeEnabled();
+    expect(reader.getByRole('button', { name: 'Approve' })).toBeEnabled();
+    expect(writes()).toEqual([]);
   });
 
   it('approves in one press, with no Send, when nothing is unsent', async () => {

@@ -168,10 +168,18 @@ export function NeedsPerson({ kind, onDecide }: { kind: GateKind; onDecide: () =
 const isApproval = (choice: GateDecision): boolean => choice === 'approved';
 const asksChanges = (choice: GateDecision): boolean => choice === 'changes_requested';
 
+interface UnsentAt {
+  warning?: string;
+  isSure: boolean;
+  setSure: (isSure: boolean) => void;
+  isPending: boolean;
+  needsComment: boolean;
+}
+
 /** What the choice needs because of the comments on the plan that forge has and nobody sent. */
-function useUnsentAt(ticket: Decided, choice: GateDecision) {
+function useUnsentAt(ticket: Decided, choice: GateDecision): UnsentAt {
   const unsent: Unsent = useUnsent(ticket);
-  const [isSure, setSure] = useState(false);
+  const [isSure, setSure] = useState<boolean>(false);
   const warning: string | undefined = isApproval(choice) ? approveWarning(unsent) : undefined;
   // NOTE: a press counts for what the warning said then, not for a comment that came after it all.
   if (isSure && !warning) setSure(false);
@@ -196,7 +204,10 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (warning && !isSure) return setSure(true);
+    if (warning && !isSure) {
+      setSure(true);
+      return;
+    }
     const comment = String(new FormData(e.currentTarget).get('comment') ?? '').trim();
     const invalid = invalidIf({
       ...(needsComment && !comment && { comment: 'Say what to change.' }),
