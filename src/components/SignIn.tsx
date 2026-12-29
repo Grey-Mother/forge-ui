@@ -45,6 +45,7 @@ const BUTTON: string =
   'bg-ink text-bg mt-6 inline-flex h-9 items-center gap-[9px] rounded-lg px-3.5 text-body font-medium transition-opacity duration-150 hover:opacity-[.86]';
 
 // NOTE: the "G" as Google's branding guidelines have it; only its size may change.
+/* eslint-disable no-restricted-syntax -- Google's own colours */
 function GoogleMark({ size = 18 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
@@ -67,6 +68,7 @@ function GoogleMark({ size = 18 }: { size?: number }) {
     </svg>
   );
 }
+/* eslint-enable no-restricted-syntax */
 
 /** The words under the big agent. The heading takes the focus when it brings news. */
 function Message({ words, news, children }: { words: Words; news: boolean; children: ReactNode }) {
@@ -110,6 +112,7 @@ export function SignIn({ reason, onLeave }: { reason?: SignInReason; onLeave: ()
           className={refused ? BUTTON : `${BUTTON} pl-2`}
         >
           {!refused && (
+            // eslint-disable-next-line no-restricted-syntax -- Google's mark goes on white, in dark mode too
             <span className="grid size-5 shrink-0 place-items-center rounded-full bg-white">
               <GoogleMark size={13} />
             </span>

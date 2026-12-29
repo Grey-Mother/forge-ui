@@ -1,6 +1,8 @@
 dist
 coverage
 pnpm-lock.yaml
+# Written by ESLint
+eslint-suppressions.json
 src/seed/board.local.json
 # Helm templates are Go templates, not YAML
 chart/*/templates

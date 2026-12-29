@@ -12,3 +12,5 @@ coverage
 src/seed/board.local.json
 # Not part of the image; keeps a chart-only change from rebuilding it
 chart
+# Pictures for DESIGN.md, not part of the app
+design

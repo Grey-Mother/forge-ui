@@ -30,6 +30,8 @@ The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API 
 - **MCP servers** (`/mcp-servers`), for admins: the remote MCP servers the agents use (`/v1/mcp-servers`). An admin adds one with its URL and a bearer or header token, gives it to all or selected organizations and to the plan, build or review runs, turns it off or removes it. A saved token is never shown: an edit keeps it unless you replace it. A change applies from the next run. It needs a forge with `AI_CREDENTIALS_KEY`, and the page says so when forge has none or is too old.
 - **Settings**: your nickname, the theme, your AI plans, how to connect an AI client, and the GitHub organizations forge works in. Under AI plans you save, replace or remove the token of your own Claude plan, which `claude setup-token` prints: the runs of the tickets you create then use that plan. The page says since when it is there, and when Claude refused it or the plan reached its limit. Forge takes AI plans only when it has an `AI_CREDENTIALS_KEY` and sign-in is on. The MCP part gives the setup for Claude Code, Cursor and others, creates your personal tokens, and lists and revokes them and the apps you connected. An app that signs in by itself, such as Claude Code, asks on `/connect` what it may do. Everyone sees your nickname, or else your Google name, instead of your email; the email shows on hover, and next to the name when two people share one.
 
+How it should look and talk is in [DESIGN.md](DESIGN.md), with a picture of each screen.
+
 ## Quick start
 
 Needs Node 26 (`.nvmrc`), pnpm 11 and Docker.
