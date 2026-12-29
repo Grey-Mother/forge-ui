@@ -304,6 +304,7 @@ export const ROLES = ['viewer', 'member', 'approver', 'admin'] as const;
 export type Role = (typeof ROLES)[number];
 
 export type Permission =
+  | 'mcp-servers:manage'
   | 'tickets:write'
   | 'tickets:delete'
   | 'gates:decide'
@@ -492,3 +493,39 @@ export interface Pipeline {
   stations: PipelineStation[];
   gates: { name: GateKind; title: string; after: PipelineStation['key'] }[];
 }
+
+export type McpAuthType = 'bearer' | 'header';
+
+/** The stations an agent works at, so whose runs can get an MCP server. */
+export const MCP_STATIONS = ['plan', 'build', 'review'] as const;
+export type McpStation = (typeof MCP_STATIONS)[number];
+
+/** A remote MCP server of the agents. Forge never answers with its token. */
+export interface McpServer {
+  id: string;
+  name: string;
+  url: string;
+  auth_type: McpAuthType;
+  auth_header?: string;
+  enabled: boolean;
+  all_organizations: boolean;
+  organizations: string[];
+  stations: McpStation[];
+  token_set: boolean;
+  /** False once forge's key changed: the token has to be saved again. */
+  token_readable: boolean;
+  token_saved: string;
+  created: string;
+  modified: string;
+}
+
+type McpServerSent = 'name' | 'url' | 'auth_type' | 'auth_header' | 'stations';
+export type McpServerFields = Pick<McpServer, McpServerSent | 'all_organizations'> & {
+  organizations?: string[];
+};
+
+/** The body of POST /v1/mcp-servers. */
+export type CreateMcpServer = McpServerFields & { token: string };
+
+/** The body of PATCH /v1/mcp-servers/{id}: a field left out keeps its value, the token too. */
+export type UpdateMcpServer = Partial<CreateMcpServer & Pick<McpServer, 'enabled'>>;

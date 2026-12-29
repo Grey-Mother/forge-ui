@@ -1,7 +1,8 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, isRouteErrorResponse, useRouteError } from 'react-router';
 import { isSignedOut } from '../api';
-import { useCan, useSession, useTicketsQuietly } from '../api/queries';
+import { useCan, useMe, useSession, useTicketsQuietly } from '../api/queries';
+import type { Me } from '../api/types';
 import { setPref, usePref } from '../lib/prefs';
 import { MOD_KEY, hasOpenDialog } from '../lib/shortcut';
 import { holdToast, releaseToast, toast, useToast } from '../lib/toast';
@@ -17,7 +18,8 @@ const NAV = [
   { to: '/tickets', label: 'Board', icon: 'ticket' },
   { to: '/artifacts', label: 'Artifacts', icon: 'artifact' },
   { to: '/agents', label: 'Agents', icon: 'agent' },
-  { to: '/members', label: 'Members', icon: 'people', admin: true },
+  { to: '/members', label: 'Members', icon: 'people', needs: 'users:manage' },
+  { to: '/mcp-servers', label: 'MCP servers', icon: 'server', needs: 'mcp-servers:manage' },
   { to: '/settings', label: 'Settings', icon: 'settings' },
 ] as const;
 
@@ -121,8 +123,8 @@ function SearchTrigger({ onOpen }: { onOpen: () => void }) {
 
 export function AppShell() {
   const [searching, setSearching] = useState(false);
-  const isAdmin: boolean = useCan('users:manage');
-  const nav = NAV.filter((item) => isAdmin || !('admin' in item));
+  const me: Me | undefined = useMe();
+  const nav = NAV.filter((item) => !('needs' in item) || me?.permissions.includes(item.needs));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

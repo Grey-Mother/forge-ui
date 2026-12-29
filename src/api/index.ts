@@ -461,3 +461,34 @@ export const updateArtifact = (id: string, body: Types.UpdateArtifact) =>
 
 export const deleteArtifact = (id: string) =>
   request<void>(`/v1/artifacts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+export async function listMcpServers(): Promise<Types.McpServer[]> {
+  const { data }: { data: Types.McpServer[] } = await request('/v1/mcp-servers');
+
+  return data;
+}
+
+export const createMcpServer = (body: Types.CreateMcpServer): Promise<Types.McpServer> => {
+  const init: SendInit = { method: 'POST', body: JSON.stringify(body) };
+  const created: Promise<Types.McpServer> = request('/v1/mcp-servers', init);
+
+  return created;
+};
+
+export const updateMcpServer = (
+  id: string,
+  body: Types.UpdateMcpServer,
+): Promise<Types.McpServer> => {
+  const path: string = `/v1/mcp-servers/${encodeURIComponent(id)}`;
+  const init: SendInit = { method: 'PATCH', body: JSON.stringify(body) };
+  const updated: Promise<Types.McpServer> = request(path, init);
+
+  return updated;
+};
+
+export const deleteMcpServer = (id: string): Promise<void> => {
+  const path: string = `/v1/mcp-servers/${encodeURIComponent(id)}`;
+  const deleted: Promise<void> = request(path, { method: 'DELETE' });
+
+  return deleted;
+};
