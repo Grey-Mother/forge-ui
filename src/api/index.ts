@@ -274,6 +274,28 @@ export const getStats = () => request<Types.Stats>('/v1/stats');
 
 export const getPipeline = () => request<Types.Pipeline>('/v1/pipeline');
 
+/** The models an agent can run on. `null` from a forge that is older than the choice of one: 404. */
+export async function listModels(): Promise<Types.ModelList | null> {
+  try {
+    const models: Types.ModelList = await request<Types.ModelList>('/v1/models');
+
+    return models;
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
+}
+
+/** Saves an agent's model, effort or both, for every run from the next one on. */
+export async function saveAgentSettings(
+  name: string,
+  settings: Types.SaveAgentSettings,
+): Promise<void> {
+  const path: string = `/v1/pipeline/agents/${encodeURIComponent(name)}/settings`;
+  const body: string = JSON.stringify(settings);
+  await request<unknown>(path, { method: 'PUT', body });
+}
+
 /**
  * The GitHub organizations forge works with, ordered by login. A forge from before it had them
  * answers 404: it works with one organization, so there is none to choose and none to show.

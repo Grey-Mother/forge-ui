@@ -12,7 +12,7 @@ const PERMISSIONS: Record<Role, Permission[]> = {
   viewer: [],
   member: MEMBER,
   approver: APPROVER,
-  admin: [...APPROVER, 'tickets:delete', 'artifacts:delete', 'users:manage'],
+  admin: [...APPROVER, 'tickets:delete', 'artifacts:delete', 'models:manage', 'users:manage'],
 };
 
 export const meAs = (role: Role): Me => ({
@@ -107,3 +107,12 @@ export function ToastProbe() {
 
 export const toastText = (): string =>
   screen.getByRole('status', { name: 'toast' }).textContent ?? '';
+
+/** What a stubbed forge answers, or nothing for a route it leaves to the test's own stub. */
+export type Answer = (url: string, init?: RequestInit) => Response | undefined;
+
+/** A forge from before the choice of a model. */
+export const olderForge: Answer = (url) =>
+  url.endsWith('/v1/models')
+    ? new Response(JSON.stringify({ description: 'Not Found' }), { status: 404 })
+    : undefined;

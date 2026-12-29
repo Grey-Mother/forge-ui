@@ -1,5 +1,6 @@
 import {
   type UseMutationResult,
+  type MutationState,
   skipToken,
   useSuspenseQuery,
   useQueryClient,
@@ -12,8 +13,9 @@ import {
   useQueries,
   useQuery,
 } from '@tanstack/react-query';
-import { useCallback, useState } from 'react';
+import { withSettings, type ModelChange } from '../lib/agentSettings';
 import { moveOutcome, plainReason, startedAnyway } from '../lib/board';
+import { useCallback, useMemo, useState } from 'react';
 import type { ColumnId, TicketAction } from '../lib/board';
 import { settleArtifact, type ArtifactEdit } from '../lib/drafts';
 import { namesByEmail } from '../lib/people';
@@ -32,7 +34,9 @@ import type {
   LinkedTicket,
   ListedArtifact,
   Me,
+  ModelList,
   Permission,
+  Pipeline,
   Run,
   RunSummary,
   Ticket,
@@ -55,6 +59,8 @@ const AI_CREDENTIALS_KEY = ['ai-credentials'] as const;
 const ME_STALE_MS: number = 60_000;
 /** How old the list of organizations may get before a new ticket or a return to the tab asks again. */
 const ORGANIZATIONS_STALE_MS: number = 60_000;
+/** How old the pipeline may get before the Agents page or a return to the tab asks again. */
+const PIPELINE_STALE_MS: number = 60_000;
 const MAX_RETRIES: number = 1;
 
 const isSessionError = (error: unknown): boolean =>
@@ -188,11 +194,127 @@ export function useBoardTrouble() {
   return { down, since: dataUpdatedAt, trying: isFetching, retry: () => void refetch() };
 }
 
-/** The pipeline changes only with a rollout of forge, so one read lasts the visit. */
-const PIPELINE = { queryKey: ['pipeline'], queryFn: api.getPipeline, staleTime: Infinity };
-export const usePipeline = () => useSuspenseQuery(PIPELINE).data;
+// NOTE: admins change its models and efforts, and a rollout of forge all of it, so a return to the
+// page or the tab asks again.
+const PIPELINE = {
+  queryKey: ['pipeline'],
+  queryFn: api.getPipeline,
+  staleTime: PIPELINE_STALE_MS,
+};
+
+const SETTINGS_MUTATION = ['pipeline', 'settings'] as const;
+
+/** A choice of an agent's model, effort or both. */
+interface AgentSave extends ModelChange {
+  name: string;
+}
+
+type UnansweredSave = MutationState<unknown, Error, AgentSave>;
+
+function usePipelineQuery(): typeof PIPELINE {
+  const inFlight: number = useIsMutating({ mutationKey: SETTINGS_MUTATION });
+  // NOTE: read again after the last save, so a read in between would only show older values.
+  const fresh = isAny(inFlight) && { staleTime: Infinity };
+  const query: typeof PIPELINE = { ...PIPELINE, ...fresh };
+
+  return query;
+}
+
+/** The pipeline as forge has it, with the choices on it that forge has yet to answer. */
+export function usePipeline(): Pipeline {
+  const query: typeof PIPELINE = usePipelineQuery();
+  const { data } = useSuspenseQuery(query);
+  const unanswered: UnansweredSave[] = useMutationState<UnansweredSave>({
+    filters: { mutationKey: SETTINGS_MUTATION, status: 'pending' },
+  });
+
+  const pipeline: Pipeline = useMemo(
+    () =>
+      unanswered.reduce(
+        (shown, { variables }) =>
+          variables ? withSettings(shown, variables.name, variables.body) : shown,
+        data,
+      ),
+    [data, unanswered],
+  );
+
+  return pipeline;
+}
+
 /** Whether forge has answered, with the pipeline or an error: until then the page shows its skeleton. */
-export const usePipelineSettled = (): boolean => !useQuery(PIPELINE).isPending;
+export const usePipelineSettled = (): boolean => !useQuery(usePipelineQuery()).isPending;
+
+function sayDropped({ body, dropped }: AgentSave): void {
+  if (!dropped) return;
+  const text: string = `Effort is back to the default: ${body.model} does not support ${dropped}.`;
+  toast(text);
+}
+
+/**
+ * Saves an agent's model or effort. `usePipeline` shows the choice until forge answers, so a refused
+ * one is gone by itself. Forge hears of them one after another, and is read again after the last.
+ */
+export function useSaveAgentSettings(): UseMutationResult<void, Error, AgentSave> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: SETTINGS_MUTATION,
+    scope: { id: 'agent-settings' },
+    // NOTE: offline too: a save that waits for the network would show as if forge had it.
+    networkMode: 'always',
+    mutationFn: ({ name, body }: AgentSave) => api.saveAgentSettings(name, body),
+    // NOTE: a read already on its way may be from before a save, and land after it.
+    onMutate: () => qc.cancelQueries({ queryKey: PIPELINE.queryKey }),
+    onSuccess: (_, save) => {
+      qc.setQueryData<Pipeline>(
+        PIPELINE.queryKey,
+        (saved) => saved && withSettings(saved, save.name, save.body),
+      );
+
+      sayDropped(save);
+    },
+    onError: (refusal) => toast(refusal.message, { stays: true }),
+    // NOTE: not returned: a refused choice would show until forge is read again.
+    onSettled: () => void refreshAfterLast(qc, SETTINGS_MUTATION, PIPELINE.queryKey),
+  });
+}
+
+const isOlderForge = (models?: ModelList | null): boolean => models === null;
+
+/** A list that could not be asked for, as one forge cannot fetch: with the models read before. */
+function unavailable(error: Error, last?: ModelList): ModelList {
+  const list: ModelList = {
+    metadata: {
+      source: 'gateway',
+      available: false,
+      error: error.message,
+      ...(last?.metadata.fetched && { fetched: last.metadata.fetched }),
+    },
+    data: last?.data ?? [],
+  };
+
+  return list;
+}
+
+/**
+ * The models an agent can run on, read each time the page opens. `undefined` until forge has
+ * answered, and `null` from a forge that is older than the choice.
+ */
+export function useModels(): ModelList | null | undefined {
+  const { data, error } = useQuery({
+    queryKey: ['models'],
+    queryFn: api.listModels,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+
+  // NOTE: a session that ended has its own page (SessionGate).
+  const isWorthSaying: boolean = !api.isSignedOut(error) && !isOlderForge(data);
+  const models: ModelList | null | undefined =
+    error && isWorthSaying ? unavailable(error, data ?? undefined) : data;
+
+  return models;
+}
 
 // NOTE: they change only with a rollout of forge, but a tab open since before it must not miss a
 // second one: its new tickets would go to the default organization for good.

@@ -293,6 +293,7 @@ export type Permission =
   | 'risks:ungate'
   | 'artifacts:write'
   | 'artifacts:delete'
+  | 'models:manage'
   | 'users:manage';
 
 /** `invited` until the first sign-in; `disabled` people were removed and cannot sign in. */
@@ -406,14 +407,50 @@ export interface Page<T> {
   data: T[];
 }
 
+/** How hard a model thinks, least to most. */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** A model an agent can run on, and the efforts it supports: none when it takes no effort. */
+export interface Model {
+  id: string;
+  efforts: Effort[];
+}
+
+/** GET /v1/models: the gateway's models, or its last good list while it does not answer. */
+export interface ModelList {
+  metadata: {
+    source: 'gateway';
+    available: boolean;
+    /** When the list was read; left out when it never was. */
+    fetched?: string;
+    /** Why it cannot be read now. */
+    error?: string;
+  };
+  data: Model[];
+}
+
+/** Whose value it is: the agent's own, or the pipeline's default. */
+export type ValueSource = 'agent' | 'default';
+
+/** The body of PUT /v1/pipeline/agents/{name}/settings: at least one field. `null` is the default. */
+export interface SaveAgentSettings {
+  model?: string | null;
+  effort?: Effort | null;
+}
+
 /** An agent of the pipeline: `work` for a station's worker, and with `enabled` as a check or advisor. */
 export interface PipelineAgent {
   name: string;
   /** The name a person sees. */
   title: string;
   description: string;
-  /** The agent's model, or the pipeline's default; left out when neither is set. */
+  /** The model its next run uses: its own, or the default; left out when neither is set. */
   model?: string;
+  /** Left out by a forge up to 1.9.1, as are the effort and its source. */
+  model_from?: ValueSource;
+  /** Left out also when the model does not support the effort that is set. */
+  effort?: Effort;
+  effort_from?: ValueSource;
   system_prompt: string;
   skills: { name: string; description: string; content: string }[];
   /** On a check or an advisor: false when the station's `off` names it. */
@@ -431,7 +468,7 @@ export interface PipelineStation {
   slack?: { channel: string };
 }
 
-/** `GET /v1/pipeline`: the pipeline file forge loaded at startup, resolved. Read only. */
+/** `GET /v1/pipeline`: the file forge loaded at startup, with each agent's saved model and effort. */
 export interface Pipeline {
   /** The sha256 of the pipeline file forge loaded. */
   config: string;
