@@ -1,4 +1,5 @@
 import type { ReactNode, SyntheticEvent } from 'react';
+import { Link } from 'react-router';
 import { useCan, useNameOf, useSeveralOrganizations } from '../api/queries';
 import type { GateKind, Priority, TicketSummary } from '../api/types';
 import {
@@ -49,10 +50,23 @@ function PriorityLevel({ prio }: { prio: Priority }) {
   );
 }
 
-function CardTop({ ticket: { key, risk, priority } }: { ticket: TicketSummary }) {
+/** The board's card opens the ticket beside it, so what has a press of its own keeps it from the card. */
+const hold = (e: SyntheticEvent) => e.stopPropagation();
+
+function CardTop({ ticket: { id, key, risk, priority } }: { ticket: TicketSummary }) {
   return (
     <div className="flex h-4 items-center gap-2">
-      <span className="text-muted mr-auto font-mono text-[11.5px] font-medium">{key}</span>
+      <Link
+        to={`/tickets/${id}`}
+        aria-label={`Open the page of ${key}`}
+        title="Open full ticket"
+        draggable={false}
+        onClick={hold}
+        className="text-muted hover:text-ink mr-auto inline-flex items-center gap-1 font-mono text-[11.5px] font-medium underline-offset-2 hover:underline"
+      >
+        {key}
+        <Icon name="arrow" size={9} />
+      </Link>
       {risk && (
         <span
           title={risk.reason ?? RISK_MEANS[risk.level]}
@@ -104,7 +118,6 @@ function CardAsk({ ticket }: { ticket: TicketSummary }) {
 
 /** The agent at work. Poke it and it calls its crew; where nothing may move, the card opens. */
 function CardWork({ ticket }: { ticket: TicketSummary }) {
-  const hold = (e: SyntheticEvent) => e.stopPropagation();
   return (
     <div className="border-line mt-0.5 flex min-h-[29px] items-center gap-[7px] border-t pt-2.5 text-[12.5px] whitespace-nowrap">
       <span
@@ -144,7 +157,7 @@ function CardFoot({ ticket }: { ticket: TicketSummary }) {
   return <div className={cx(NOTE, 'text-muted')}>{doingOf(ticket)}</div>;
 }
 
-// NOTE: plain text, as the card is a button and can hold no links.
+// NOTE: plain text: the card is a button, and the one link in it is its own key.
 function CardLinks({ ticket }: { ticket: TicketSummary }): ReactNode {
   const texts: (string | undefined)[] = [waitsText(ticket), waitedText(ticket)];
   const notes: ReactNode[] = texts.map(

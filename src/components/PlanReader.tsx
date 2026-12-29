@@ -16,7 +16,7 @@ import { isStill, useMedia } from '../lib/media';
 import * as Plan from '../lib/planComments';
 import { rem } from '../lib/scale';
 import { useEscape } from '../lib/shortcut';
-import { ArtifactContent } from './ArtifactLink';
+import { ArtifactContent, OpenInArtifacts } from './ArtifactLink';
 import { Markdown } from './Markdown';
 import { PLAN_UNREAD, ReadProblem, isPlanCurrent, isRepeat, useDecision } from './TicketPanel';
 import { Icon } from './ui';
@@ -706,9 +706,12 @@ export function PlanReader({
             Plan
           </span>
         </nav>
-        <h2 className="line-clamp-2 text-[26px] leading-[1.15] font-semibold tracking-[-0.025em] [overflow-wrap:anywhere]">
-          {ticket.title}
-        </h2>
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+          <h2 className="line-clamp-2 text-[26px] leading-[1.15] font-semibold tracking-[-0.025em] [overflow-wrap:anywhere]">
+            {ticket.title}
+          </h2>
+          <OpenInArtifacts id={artifact.id} />
+        </div>
         {!gate && <p className="text-muted">{whyNoGate(waits)}</p>}
         <ReadProblem {...read} />
       </header>
