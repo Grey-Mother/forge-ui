@@ -108,18 +108,23 @@ export interface ForgeComments {
   refuse: Partial<Record<string, () => Response | Promise<Response>>>;
 }
 
+const isGet = (method: string): boolean => method === 'GET';
+const isDelete = (method: string): boolean => method === 'DELETE';
+
 /** Answers for the comments on a plan as forge does, and leaves the rest as stubbed. */
 export function stubPlanComments(...comments: PlanComment[]): ForgeComments {
   const forge: ForgeComments = { comments, refuse: {} };
   const rest: typeof fetch | undefined = vi.mocked(fetch).getMockImplementation();
   const answer = (method: string, id: string, body: Partial<PlanComment>): Response => {
-    if (method === 'GET') {
-      const metadata = { total: forge.comments.length };
+    if (isGet(method)) {
+      const metadata: { total: number } = { total: forge.comments.length };
+      const list: string = JSON.stringify({ metadata, data: forge.comments });
+      const listed: Response = new Response(list);
 
-      return new Response(JSON.stringify({ metadata, data: forge.comments }));
+      return listed;
     }
 
-    if (method === 'DELETE') {
+    if (isDelete(method)) {
       forge.comments = forge.comments.filter((c) => c.id !== id);
 
       return new Response(null, { status: 204 });
@@ -129,14 +134,17 @@ export function stubPlanComments(...comments: PlanComment[]): ForgeComments {
     const saved: PlanComment = { ...(before ?? planComment()), ...body };
     forge.comments = [...forge.comments.filter((c) => c !== before), saved];
 
-    return new Response(JSON.stringify(saved));
+    const text: string = JSON.stringify(saved);
+    const response: Response = new Response(text);
+
+    return response;
   };
 
   vi.mocked(fetch).mockImplementation(async (url, init) => {
     const [, id] = /\/plan-comments(?:\/([^/?]+))?(?:\?.*)?$/.exec(String(url)) ?? [];
     if (!String(url).includes('/plan-comments')) return rest!(url, init);
     const method: string = init?.method ?? 'GET';
-    const body = JSON.parse(String(init?.body ?? '{}')) as Partial<PlanComment>;
+    const body: Partial<PlanComment> = JSON.parse(String(init?.body ?? '{}'));
     const response: Response = await (forge.refuse[method]?.() ?? answer(method, id ?? '', body));
 
     return response;

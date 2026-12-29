@@ -1,6 +1,7 @@
-import type { OpenGate, PlanComment, TicketSummary } from '../api/types';
+import type { CreatePlanComment, OpenGate, PlanComment, TicketSummary } from '../api/types';
 import { PLAN_UNREAD, ReadProblem, useDecision } from './TicketPanel';
 import { useState, type ReactNode, type RefObject } from 'react';
+import { SMALL_BUTTON, WORDLESS_NOTE } from '../lib/constants';
 import { isRepeat, isTyping } from '../lib/shortcut';
 import { waitsForPlanApproval } from '../lib/board';
 import * as Plan from '../lib/planComments';
@@ -21,8 +22,6 @@ export interface Writer {
   canDelete: boolean;
 }
 
-const WORDLESS: string = 'Write the comment or delete it.';
-
 const reasonOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
@@ -33,11 +32,16 @@ function useStore(ticketId: string): Store {
   const { mutateAsync: edit } = Api.useEditPlanComment(ticketId);
   const store: Store = async ({ edited, words, text }: Plan.Writing): Promise<PlanComment> => {
     const body: string = text.trim();
-    const saved: PlanComment = edited
-      ? await edit({ id: edited.id, body })
-      : await add(Plan.toCreateComment(words, body));
+    if (edited) {
+      const changed: PlanComment = await edit({ id: edited.id, body });
 
-    return saved;
+      return changed;
+    }
+
+    const comment: CreatePlanComment = Plan.toCreateComment(words, body);
+    const added: PlanComment = await add(comment);
+
+    return added;
   };
 
   return store;
@@ -78,6 +82,7 @@ function useOpenCard({ writing }: Plan.PlanDraft, onDraft: Plan.EditDraft): Open
 
       return false;
     }
+
     close();
 
     return true;
@@ -102,10 +107,11 @@ function useSave(
     }
 
     if (!writing.text.trim()) {
-      change({ problem: WORDLESS });
+      change({ problem: WORDLESS_NOTE });
 
       return false;
     }
+
     const isStored: boolean = await attempt(() => store(writing));
 
     return isStored;
@@ -144,6 +150,7 @@ export function useWriter(
       close();
       return;
     }
+
     await attempt(() => erase(openId));
   };
 
@@ -151,8 +158,6 @@ export function useWriter(
 
   return { openId, isSaving, begin, open, write, save, remove, canDelete };
 }
-
-const SMALL: string = 'tk-btn h-7 px-[9px] text-[12.5px]';
 
 function CardHead({ card, place }: { card: Plan.Marked; place: string }): ReactNode {
   const nameOf: ReturnType<typeof Api.useNameOf> = Api.useNameOf();
@@ -217,12 +222,12 @@ function EditorActions({ writing, writer }: { writing: Plan.Writing; writer: Wri
       {writer.isSaving && <span className="text-muted mr-auto text-[12.5px]">Not saved yet…</span>}
       <button
         type="button"
-        className={cx(SMALL, 'text-muted')}
+        className={cx(SMALL_BUTTON, 'text-muted')}
         onClick={() => void writer.remove()}
       >
         {dropLabel}
       </button>
-      <button type="button" className={SMALL} onClick={() => void writer.save()}>
+      <button type="button" className={SMALL_BUTTON} onClick={() => void writer.save()}>
         Done
       </button>
     </span>
@@ -310,6 +315,7 @@ function useSend(
       decide('changes_requested', note);
       return;
     }
+
     // NOTE: the card says why, but the plan may have been closed meanwhile.
     toast(`${ticket.key}: a comment could not be saved, so the plan was not sent back.`);
   };
@@ -453,6 +459,7 @@ function Card({
   const place: string = Plan.placeLabel(card, version);
   if (writing && Plan.cardOf(writing) === card.id)
     return <CommentEditor card={card} place={place} writing={writing} writer={writer} />;
+
   if (!Plan.isSaved(card)) return null;
 
   return (
@@ -499,7 +506,7 @@ function Cards(props: RailProps): ReactNode {
           <Card card={card} {...props} />
         </div>
       ))}
-      {earlier.length > 0 && <EarlierCards earlier={earlier} {...props} />}
+      {Plan.hasCards(earlier) && <EarlierCards earlier={earlier} {...props} />}
     </>
   );
 }

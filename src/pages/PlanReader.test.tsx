@@ -60,6 +60,7 @@ describe('the comments in the plan reader', () => {
   const forgeAnswer = (url: string): unknown => {
     if (url.includes('/v1/tickets?'))
       return { metadata: { limit: 50, page: 1, total: 1 }, data: [ticket] };
+
     if (url.includes('/v1/artifacts/')) return { ...PLAN, content: TEXT };
 
     return ticket;
@@ -108,6 +109,7 @@ describe('the comments in the plan reader', () => {
 
     const poll = (): Promise<void> =>
       act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
+
     const user: UserEvent = userEvent.setup();
 
     return { forge, reader, user, poll, unmount };
@@ -238,6 +240,7 @@ describe('the comments in the plan reader', () => {
     const { reader }: Opened = await openPlan([
       planComment({ version: '2026-12-07T10:15:00.000Z' }),
     ]);
+
     const earlier: Within = within(reader.getByRole('region', { name: 'Earlier versions' }));
     expect(earlier.getByText('One per wait.')).toBeInTheDocument();
     expect(earlier.getByText('Earlier version, line 7')).toBeInTheDocument();
@@ -403,6 +406,58 @@ describe('the comments in the plan reader', () => {
     await waitFor(() =>
       expect(sent()).toEqual([`POST ${COMMENTS}`, `PATCH ${DECIDE}`, `PATCH ${DECIDE}`]),
     );
+  });
+
+  it('keeps an edit that forge refuses, and does not send the plan back', async () => {
+    const opened: Opened = await openPlan([planComment({ id: 'c1' })]);
+    await opened.user.click(opened.reader.getByRole('button', { name: /Line 7/ }));
+    await opened.user.type(opened.reader.getByRole('textbox', { name: /^Your comment/ }), '!');
+    opened.forge.refuse.PATCH = () => json({ description: 'It was sent' }, 409);
+    await press(opened, 'Send');
+    expect(await opened.reader.findByRole('alert')).toHaveTextContent('It was sent');
+    expect(opened.reader.getByRole('textbox', { name: /^Your comment/ })).toHaveValue('Two!');
+    expect(sent()).toEqual([`PATCH ${COMMENTS}/c1`]);
+  });
+
+  describe('leaving one that is being typed', () => {
+    const other: PlanComment = planComment({
+      body: 'Why?',
+      start_line: 3,
+      end_line: 3,
+      anchor: undefined,
+    });
+
+    const fieldOn = ({ reader }: Opened, line: number): HTMLElement | null =>
+      reader.queryByRole('textbox', { name: `Your comment on line ${line}` });
+
+    it('saves it when another one opens', async () => {
+      const opened: Opened = await openPlan([other]);
+      await write(opened, 'Two');
+      await opened.user.click(opened.reader.getByRole('button', { name: /Why\?/ }));
+      await waitFor(() => expect(fieldOn(opened, 3)).toHaveValue('Why?'));
+      expect(fieldOn(opened, 7)).toBeNull();
+      expect(writes()).toEqual([
+        { url: COMMENTS, method: 'POST', body: expect.objectContaining({ body: 'Two' }) },
+      ]);
+    });
+
+    it('stays on it, with its text, when forge refuses it', async () => {
+      const opened: Opened = await openPlan([other]);
+      await write(opened, 'Two');
+      opened.forge.refuse.POST = () => json({ description: 'The plan has changed' }, 409);
+      await opened.user.click(opened.reader.getByRole('button', { name: /Why\?/ }));
+      expect(await opened.reader.findByRole('alert')).toHaveTextContent('The plan has changed');
+      expect(fieldOn(opened, 7)).toHaveValue('Two');
+      expect(fieldOn(opened, 3)).toBeNull();
+    });
+
+    it('saves it at a press elsewhere in the plan', async () => {
+      const opened: Opened = await openPlan();
+      await write(opened, 'Two');
+      fireEvent.click(opened.reader.getByText('Retry what failed.', { selector: 'p' }));
+      expect(await opened.reader.findByRole('button', { name: /Line 7.*Two/ })).toBeInTheDocument();
+      expect(sent()).toEqual([`POST ${COMMENTS}`]);
+    });
   });
 
   it('sends nothing while an edit has no text', async () => {

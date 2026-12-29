@@ -1,4 +1,6 @@
+import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
 import { Fragment, useState, type ReactNode } from 'react';
+import { isRepeat } from '../lib/shortcut';
 import { Link } from 'react-router';
 import {
   useCan,
@@ -25,8 +27,6 @@ import { openable } from '../lib/artifacts';
 import * as Board from '../lib/board';
 import { ago, capital, cx, dateTime, money, shortDay } from '../lib/format';
 import { RISK_MEANS } from '../lib/pipeline';
-import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
-import { isRepeat } from '../lib/shortcut';
 import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
 import { CHOICES } from './GateDialog';
@@ -89,6 +89,8 @@ function Cut({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+const hasUnsent = (count: number): boolean => count > 0;
+
 function Artifacts({
   artifacts,
   plan,
@@ -109,7 +111,7 @@ function Artifacts({
           <button key={a.id} type="button" className="tk-row" onClick={onPlan}>
             <Icon name="plan" size={17} strokeWidth="1.35" className="text-plan" />
             <span className="min-w-0 flex-1 truncate font-medium">{a.name}</span>
-            {count > 0 && (
+            {hasUnsent(count) && (
               <span className="flex-none text-[12.5px] text-(--tk-ask)">{count} not sent</span>
             )}
           </button>
@@ -369,6 +371,8 @@ const rejectTip = ({ pull_requests }: TicketSummary): string =>
 /** A decision that asks twice, pressed once and not yet confirmed. */
 type Armed = Extract<GateDecision, 'approved' | 'rejected'>;
 
+const isApproved = (decision?: GateDecision): boolean => decision === 'approved';
+
 /** What the footer decides as it is now: what was armed comes first. */
 function statusOf(armed: Armed | undefined, asking: boolean): GateDecision {
   if (armed) return armed;
@@ -386,7 +390,7 @@ const SURE: Record<GateKind, string> = {
 /** What the button on the right says: the way back from a rejection, but the approval itself. */
 function rightLabel(kind: GateKind, armed?: Armed): string {
   if (!armed) return 'Reject';
-  const label: string = armed === 'approved' ? SURE[kind] : 'Keep it';
+  const label: string = isApproved(armed) ? SURE[kind] : 'Keep it';
 
   return label;
 }
@@ -400,6 +404,30 @@ const sendLabels = (kind: GateKind): Record<GateDecision, string> => ({
 
 const merges = ({ kind }: OpenGate): boolean => kind === 'code_review';
 const canAskChanges = ({ kind }: OpenGate): boolean => !!CHOICES[kind].changes_requested;
+
+// NOTE: until the comments are read, nobody can say what an approval leaves behind.
+const isIncomplete = (asking: boolean, changes: string, { isPending }: Unsent): boolean =>
+  asking ? !changes.trim() : isPending;
+
+function ChangesField({
+  changes,
+  pending,
+  onChanges,
+}: Pick<Deciding, 'changes' | 'onChanges'> & { pending: boolean }): ReactNode {
+  return (
+    <textarea
+      autoFocus
+      value={changes}
+      // NOTE: the ticket closes once forge has the decision, so nothing is added meanwhile.
+      readOnly={pending}
+      maxLength={MAX_COMMENT}
+      onChange={(e) => onChanges(e.target.value)}
+      placeholder="What should change?"
+      aria-label="What to change"
+      className="tk-field max-h-40 min-h-[60px]"
+    />
+  );
+}
 
 /**
  * The open gate's decision. A merge, a rejection and a plan approved with comments unsent ask twice,
@@ -425,13 +453,12 @@ function Decision({
   const canAskHere: boolean = !Board.waitsForPlanApproval(ticket) || !onPlan;
   const wrong: string | undefined = isRefusalOld ? undefined : problem;
   const isRejecting: boolean = armed === 'rejected';
-  const isApproving: boolean = armed === 'approved';
+  const isApproving: boolean = isApproved(armed);
   const asksTwice: boolean = merges(gate) || !!approveWarning(unsent);
   // NOTE: what was armed goes when there is nothing left to warn about.
   if (isApproving && !asksTwice) setArmed(undefined);
   const isOff: boolean = pending || isUnread;
-  // NOTE: until the comments are read, nobody can say what an approval leaves behind.
-  const cannotSend: boolean = asking && !armed ? !changes.trim() : !armed && unsent.isPending;
+  const cannotSend: boolean = !armed && isIncomplete(asking, changes, unsent);
   const doing: string = isRejecting
     ? rejectTip(ticket)
     : APPROVE_TIP[gate.kind](ticket, !!onPlan, unsent);
@@ -456,14 +483,14 @@ function Decision({
   };
 
   const onLeft = () => {
-    if (isApproving) return arm();
-    if (status === 'approved' && asksTwice) return arm('approved');
-    decide();
+    if (isApproving) arm();
+    else if (isApproved(status) && asksTwice) arm('approved');
+    else decide();
   };
 
   const onRight = () => {
-    if (isApproving) return decide();
-    arm(isRejecting ? undefined : 'rejected');
+    if (isApproving) decide();
+    else arm(isRejecting ? undefined : 'rejected');
   };
 
   return (
@@ -476,17 +503,7 @@ function Decision({
         {wrong ?? tip}
       </p>
       {asking && !armed && (
-        <textarea
-          autoFocus
-          value={changes}
-          // NOTE: the ticket closes once forge has the decision, so nothing is added meanwhile.
-          readOnly={pending}
-          maxLength={MAX_COMMENT}
-          onChange={(e) => onChanges(e.target.value)}
-          placeholder="What should change?"
-          aria-label="What to change"
-          className="tk-field max-h-40 min-h-[60px]"
-        />
+        <ChangesField changes={changes} pending={pending} onChanges={onChanges} />
       )}
       <div className="flex flex-wrap items-center gap-1.5">
         <button
@@ -542,7 +559,7 @@ export function ReadProblem({
   error,
   trying,
   retry,
-}: Pick<TicketRead, 'error' | 'trying' | 'retry'>) {
+}: Pick<TicketRead, 'error' | 'trying' | 'retry'>): ReactNode {
   if (!error) return null;
 
   return (
@@ -558,6 +575,10 @@ export function ReadProblem({
   );
 }
 
+// NOTE: the plan comes from another read than the gate, and may still be the one before it.
+const isPlanUnread = (ticket: TicketSummary, read: TicketRead): boolean =>
+  Board.waitsForPlanApproval(ticket) && !isPlanCurrent(ticket, read);
+
 /** What this person can do about the ticket now. */
 function Footer({
   ticket,
@@ -567,9 +588,7 @@ function Footer({
   const canDecide: boolean = useCan('gates:decide');
   const canWrite: boolean = useCan('tickets:write');
   const { gate } = ticket;
-  // NOTE: the plan comes from another read than the gate, and may still be the one before it.
-  const isUnread: boolean =
-    !!gate && Board.waitsForPlanApproval(ticket) && !isPlanCurrent(ticket, read);
+  const isUnread: boolean = isPlanUnread(ticket, read);
   // NOTE: what was typed stays on screen, and only sending it waits.
   if (canDecide && isUnread && !deciding.changes)
     return <p className={cx(FOOTER, 'text-muted')}>{PLAN_UNREAD}</p>;

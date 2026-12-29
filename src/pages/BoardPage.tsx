@@ -1,3 +1,4 @@
+import { NO_DRAFT, approveWarning, dropRefusal, type Unsent } from '../lib/planComments';
 import * as Dnd from '@dnd-kit/core';
 import {
   verticalListSortingStrategy,
@@ -48,7 +49,6 @@ import { useHighlight } from '../lib/highlight';
 import { closestInLane, laneCoordinates } from '../lib/laneKeys';
 import { waitedText, waitsText } from '../lib/links';
 import { isStill, useMedia } from '../lib/media';
-import { NO_DRAFT, approveWarning, dropRefusal, type Unsent } from '../lib/planComments';
 import { useEscape, useShortcut } from '../lib/shortcut';
 import { useStaysTrue } from '../lib/staysTrue';
 import { BLANK_DRAFT, type TicketDraft } from '../lib/ticketDraft';
@@ -309,7 +309,7 @@ function useDragPreview(tickets: TicketSummary[], byId: ById, base: Board.Column
 
   const columns: Board.ColumnMap = preview ?? landed ?? base;
   const settle = (map: Board.ColumnMap) => setDropped({ tickets, map });
-  const putBack = () => setDropped(undefined);
+  const putBack = (): void => setDropped(undefined);
 
   return { columns, active, ticketOf, endDrag, settle, putBack, onDragStart, onDragOver };
 }
@@ -326,22 +326,33 @@ interface DropShown {
   putBack: () => void;
 }
 
+type Drop = (board: DragBoard, ticket: TicketSummary, overId: string) => void;
+
 /** Asks forge for what a drop on `overId` means, or says why it is refused. */
-function useDrop({ settle, putBack }: DropShown, onOpen: (id: string) => void) {
+function useDrop({ settle, putBack }: DropShown, onOpen: (id: string) => void): Drop {
   const act = useTicketAction();
   /** Approves a plan, unless comments would stay unsent: the ticket then opens, to choose there. */
   const approve = async (change: TicketChange): Promise<void> => {
     const { id, key } = change.ticket;
     const unsent: Unsent = await readUnsent(id);
-    if (!approveWarning(unsent)) return act.mutate(change);
+    if (!approveWarning(unsent)) {
+      act.mutate(change);
+      return;
+    }
+
+    const refusal: string = dropRefusal(key, unsent);
     putBack();
     onOpen(id);
-    toast(dropRefusal(key, unsent));
+    toast(refusal);
   };
 
   const drop = (board: DragBoard, ticket: TicketSummary, overId: string): void => {
     // NOTE: a merge cannot be undone, so a drop only opens the ticket, with the button for it.
-    if (isMergeDrop(board.map, ticket, overId)) return onOpen(ticket.id);
+    if (isMergeDrop(board.map, ticket, overId)) {
+      onOpen(ticket.id);
+      return;
+    }
+
     const settled: Board.ColumnMap = settleOn(board.map, ticket.id, overId);
     const change: TicketChange | string | undefined = changeOf(board, ticket, settled, overId);
     if (isRefusal(change)) return toast(change);
@@ -1227,6 +1238,20 @@ function SidePanel({
   );
 }
 
+type OpenTicket = (id: string) => void;
+
+// NOTE: a drop that approves reads the comments first, and the person may be off the board by then.
+function useOpenDropped(
+  page: RefObject<HTMLDivElement | null>,
+  { show }: Pick<BoardView, 'show'>,
+): OpenTicket {
+  const openDropped: OpenTicket = (id) => {
+    if (page.current) show({ ticket: id });
+  };
+
+  return openDropped;
+}
+
 function TicketBoard() {
   const tickets: TicketSummary[] = useTickets();
   const canWrite: boolean = useCan('tickets:write');
@@ -1248,8 +1273,7 @@ function TicketBoard() {
   const { open, plan, isReaderOpen } = beside;
   const answers: Answers = useAnswers(page, sky, view, drafts.ticket);
   const toggle = (id: string) => (id === view.ticketId ? show() : show({ ticket: id }));
-  // NOTE: a drop that approves reads the comments first, and the person may be off the board by then.
-  const openDropped = (id: string) => page.current && show({ ticket: id });
+  const openDropped: OpenTicket = useOpenDropped(page, view);
   const drag = useBoardDrag(movable, movable.filter(isShown), openDropped);
   // NOTE: the drag works on tickets without the gates this person cannot decide; the cards show all.
   const byId: ById = useMemo(() => new Map(tickets.map((t) => [t.id, t])), [tickets]);

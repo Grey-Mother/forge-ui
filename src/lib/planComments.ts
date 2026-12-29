@@ -45,7 +45,7 @@ export const isOn = (
 ): boolean => artifact_id === id && version === modified;
 
 const isMine = ({ user_id }: Types.PlanComment, me?: string): boolean => user_id === me;
-
+export const hasCards = (cards: Marked[]): boolean => cards.length > 0;
 export const isSent = ({ sent }: Types.PlanComment): boolean => !!sent;
 
 /** Whether forge lets that person change the comment: its author, until it is sent. */
@@ -123,7 +123,8 @@ export function toUnsent(
   draft: PlanDraft,
 ): Unsent {
   const saved: number = comments.filter((comment) => !isSent(comment)).length;
-  const count: number = saved + Number(isNewText(draft)) + Number(hasNote(draft));
+  const typed: boolean[] = [isNewText(draft), hasNote(draft)];
+  const count: number = saved + typed.filter(Boolean).length;
   const unsent: Unsent = { saved, count, isPending, hasFailed: !!error };
 
   return unsent;
@@ -337,8 +338,10 @@ export function partsOn(plan: HTMLElement, start: number, end: number): HTMLElem
   return around;
 }
 
+type Point = [Node, number];
+
 /** The range from one point of the plan's text to another. */
-function rangeFrom(start: [Node, number], end: [Node, number]): Range {
+function rangeFrom(start: Point, end: Point): Range {
   const range: Range = document.createRange();
   range.setStart(...start);
   range.setEnd(...end);
@@ -351,7 +354,9 @@ function anchoredRange(plan: HTMLElement, anchor: Types.PlanAnchor): Range | und
   const first: HTMLElement | undefined = parts[anchor.from];
   const last: HTMLElement | undefined = parts[anchor.until];
   if (!first || !last) return undefined;
-  const range: Range = rangeFrom(pointIn(first, anchor.start), pointIn(last, anchor.end));
+  const start: Point = pointIn(first, anchor.start);
+  const end: Point = pointIn(last, anchor.end);
+  const range: Range = rangeFrom(start, end);
 
   return range;
 }
@@ -362,7 +367,9 @@ function linesRange(plan: HTMLElement, { start_line, end_line }: Place): Range |
   const last: HTMLElement | undefined = parts.at(-1);
   if (!first || !last) return undefined;
   const { length }: string = (last.textContent ?? '').trimEnd();
-  const range: Range = rangeFrom(pointIn(first, 0), pointIn(last, length));
+  const start: Point = pointIn(first, 0);
+  const end: Point = pointIn(last, length);
+  const range: Range = rangeFrom(start, end);
 
   return range;
 }

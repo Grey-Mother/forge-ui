@@ -1,6 +1,8 @@
+import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { Link } from 'react-router';
 import { useDecideGate, useUnsent } from '../api/queries';
+import { isRepeat } from '../lib/shortcut';
+import { Link } from 'react-router';
 import { GATE_DECISIONS } from '../api/types';
 import type { ArtifactSummary, GateDecision, GateKind, TicketSummary } from '../api/types';
 import type { RunSummary } from '../api/types';
@@ -8,9 +10,7 @@ import { moveOutcome, plainReason } from '../lib/board';
 import { ago, cx, money } from '../lib/format';
 import { nudge } from '../lib/nudge';
 import { GATE_LABEL, STATION_LABEL } from '../lib/pipeline';
-import { approveWarning, type Unsent } from '../lib/planComments';
 import { isScreenshot } from '../lib/screenshots';
-import { isRepeat } from '../lib/shortcut';
 import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
 import { Dialog } from './Dialog';
@@ -190,6 +190,17 @@ function useUnsentAt(ticket: Decided, choice: GateDecision): UnsentAt {
   return { warning, isSure, setSure, isPending, needsComment };
 }
 
+function problemsOf(comment: string, needsComment: boolean): ReturnType<typeof invalidIf> {
+  const problems: ReturnType<typeof invalidIf> = invalidIf({
+    ...(needsComment && !comment && { comment: 'Say what to change.' }),
+    ...(comment.length > MAX_COMMENT && {
+      comment: 'A comment can be at most 10,000 characters.',
+    }),
+  });
+
+  return problems;
+}
+
 /** A person's decision at the ticket's open gate: approve, reject, or ask for changes where it can. */
 export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () => void }) {
   const decide = useDecideGate();
@@ -208,11 +219,9 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
       setSure(true);
       return;
     }
+
     const comment = String(new FormData(e.currentTarget).get('comment') ?? '').trim();
-    const invalid = invalidIf({
-      ...(needsComment && !comment && { comment: 'Say what to change.' }),
-      ...(comment.length > 10000 && { comment: 'A comment can be at most 10,000 characters.' }),
-    });
+    const invalid: ReturnType<typeof invalidIf> = problemsOf(comment, needsComment);
     if (invalid) {
       setProblems(invalid.problems);
       nudge(e.currentTarget, invalid.problems);

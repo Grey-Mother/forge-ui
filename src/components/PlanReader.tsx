@@ -9,18 +9,18 @@ import {
   type RefObject,
 } from 'react';
 import { useArtifact, useCan, usePlanComments, useSentDecision } from '../api/queries';
+import { PlanCommentsRail, useWriter, type Judged, type Writer } from './PlanComments';
 import type { PlanCommentsRead, TicketRead } from '../api/queries';
 import type { ArtifactSummary, TicketSummary } from '../api/types';
-import { isLink } from '../lib/artifacts';
+import { ReadProblem, isPlanCurrent } from './TicketPanel';
 import { waitsForPlanApproval } from '../lib/board';
+import { isLink } from '../lib/artifacts';
 import { isStill, useMedia } from '../lib/media';
 import * as Plan from '../lib/planComments';
 import { rem } from '../lib/scale';
 import { useEscape } from '../lib/shortcut';
 import { ArtifactContent, OpenInArtifacts } from './ArtifactLink';
 import { Markdown } from './Markdown';
-import { PlanCommentsRail, useWriter, type Judged, type Writer } from './PlanComments';
-import { ReadProblem, isPlanCurrent } from './TicketPanel';
 import { Icon } from './ui';
 
 // NOTE: kept out of every keystroke in a comment, so the words picked in it stay picked.
@@ -115,6 +115,7 @@ function place(
 
     return after;
   }
+
   card.style.removeProperty('top');
 
   return next;
@@ -382,7 +383,9 @@ function PlanPane({
 }: Pane & { children: ReactNode }): ReactNode {
   const [beside, setBeside] = useState<PartBeside>();
   const onPart = (): void => {
-    if (plan.current && beside) onComment(Plan.wholePart(plan.current, beside.part));
+    if (!plan.current || !beside) return;
+    const words: Plan.PickedWords = Plan.wholePart(plan.current, beside.part);
+    onComment(words);
   };
 
   return (
@@ -443,9 +446,10 @@ function useCards({ ticket, version, content, draft, onDraft }: JudgedText): Sho
   const canWrite: boolean = useCan('tickets:write') && isWaiting && content !== undefined;
   // NOTE: the plan closes once forge has the decision, so no comment is added meanwhile.
   const isLocked: boolean = useSentDecision(ticket.gate?.id).pending || writer.isSaving;
-  const cards: Plan.Marked[] = Plan.inPlanOrder(Plan.cardsOf(read.comments, draft.writing));
+  const all: Plan.Marked[] = Plan.cardsOf(read.comments, draft.writing);
+  const cards: Plan.Marked[] = Plan.inPlanOrder(all);
   const placed: Plan.Marked[] = cards.filter((card) => Plan.isOn(card, version));
-  const hasRail: boolean = isWaiting || cards.length > 0 || !!read.error;
+  const hasRail: boolean = isWaiting || Plan.hasCards(cards) || !!read.error;
 
   return { read, writer, canWrite, isLocked, cards, placed, hasRail };
 }

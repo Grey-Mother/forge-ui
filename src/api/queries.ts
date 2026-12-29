@@ -7,6 +7,7 @@ import {
   useIsMutating,
   useMutationState,
   type UseQueryResult,
+  type QueryKey,
   MutationCache,
   QueryClient,
   QueryCache,
@@ -14,12 +15,12 @@ import {
   useQueries,
   useQuery,
 } from '@tanstack/react-query';
+import { moveOutcome, plainReason, startedAnyway, waitsForPlanApproval } from '../lib/board';
+import { planDraftOf, settleArtifact, useDrafts, type ArtifactEdit } from '../lib/drafts';
 import { NO_DRAFT, toUnsent, type PlanDraft, type Unsent } from '../lib/planComments';
 import { withSettings, type ModelChange } from '../lib/agentSettings';
-import { moveOutcome, plainReason, startedAnyway, waitsForPlanApproval } from '../lib/board';
 import { useCallback, useMemo, useState } from 'react';
 import type { ColumnId, TicketAction } from '../lib/board';
-import { planDraftOf, settleArtifact, useDrafts, type ArtifactEdit } from '../lib/drafts';
 import { RUN_LOG_SETTLE_MS } from '../lib/constants';
 import { namesByEmail } from '../lib/people';
 import { leaveEverywhere } from '../lib/signIn';
@@ -398,7 +399,7 @@ export function useTicketQuietly(id?: string): TicketRead {
 }
 
 // NOTE: under the ticket's own key, so whatever reads the ticket again reads its comments again too.
-const planCommentsKey = (ticketId?: string) => [...LIST_KEY, ticketId, 'plan-comments'] as const;
+const planCommentsKey = (ticketId?: string): QueryKey => [...LIST_KEY, ticketId, 'plan-comments'];
 
 /** The comments on a ticket's plans as last read. */
 export interface PlanCommentsRead {
@@ -469,7 +470,7 @@ async function showComments(
   ticketId: string,
   update: CommentsUpdate,
 ): Promise<void> {
-  const queryKey: ReturnType<typeof planCommentsKey> = planCommentsKey(ticketId);
+  const queryKey: QueryKey = planCommentsKey(ticketId);
   // NOTE: a poll already on its way may be from before the change.
   await qc.cancelQueries({ queryKey });
   qc.setQueryData<PlanComment[]>(queryKey, (comments) => comments && update(comments));
@@ -483,14 +484,22 @@ const refreshComments = (qc: QueryClient, ticketId: string): void =>
 const planCommentMutation = (ticketId: string): string[] => ['plan-comments', ticketId];
 
 /** Whether a comment on the ticket's plan is on its way, also one sent before the plan was closed. */
-export const useIsSavingComment = (ticketId: string): boolean =>
-  isAny(useIsMutating({ mutationKey: planCommentMutation(ticketId) }));
+export const useIsSavingComment = (ticketId: string): boolean => {
+  const count: number = useIsMutating({ mutationKey: planCommentMutation(ticketId) });
+  const isSaving: boolean = isAny(count);
+
+  return isSaving;
+};
 
 /** The same, asked for at a press: a render says it only after the press that follows at once. */
 export function useIsSavingNow(ticketId: string): () => boolean {
   const qc: QueryClient = useQueryClient();
-  const isSavingNow = (): boolean =>
-    isAny(qc.isMutating({ mutationKey: planCommentMutation(ticketId) }));
+  const isSavingNow = (): boolean => {
+    const count: number = qc.isMutating({ mutationKey: planCommentMutation(ticketId) });
+    const isSaving: boolean = isAny(count);
+
+    return isSaving;
+  };
 
   return isSavingNow;
 }

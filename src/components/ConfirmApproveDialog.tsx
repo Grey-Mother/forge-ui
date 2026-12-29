@@ -1,7 +1,8 @@
 import type { TicketSummary } from '../api/types';
+import type { ReactNode } from 'react';
 import { Dialog } from './Dialog';
 
-/** Asked before a move to Build that would leave comments on the plan unsent. */
+// NOTE: asked before a move to Build that would leave comments on the plan unsent.
 export function ConfirmApproveDialog({
   ticket,
   warning,
@@ -12,7 +13,7 @@ export function ConfirmApproveDialog({
   warning: string;
   onConfirm: () => void;
   onClose: () => void;
-}) {
+}): ReactNode {
   return (
     <Dialog
       title={`Approve the plan of ${ticket.key}?`}

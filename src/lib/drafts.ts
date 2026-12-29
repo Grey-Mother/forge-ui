@@ -40,8 +40,11 @@ export const planDraftOf = (ticketId: string): PlanDraft => drafts.plans[ticketI
 
 export const editPlanDraft =
   (ticketId: string): EditDraft =>
-  (edit) =>
-    change({ plans: { ...drafts.plans, [ticketId]: edit(planDraftOf(ticketId)) } });
+  (edit) => {
+    const before: PlanDraft = planDraftOf(ticketId);
+    const edited: PlanDraft = edit(before);
+    change({ plans: { ...drafts.plans, [ticketId]: edited } });
+  };
 
 export const writeChanges = (gateId: string, text: string): void =>
   change({ changes: { ...drafts.changes, [gateId]: text } });

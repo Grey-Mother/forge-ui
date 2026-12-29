@@ -1,8 +1,8 @@
 import { render } from '@testing-library/react';
-import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
-import { Markdown } from '../components/Markdown';
 import { planComment } from '../test/helpers';
+import { createElement } from 'react';
+import { Markdown } from '../components/Markdown';
 import * as Plan from './planComments';
 
 function rendered(): HTMLElement {
