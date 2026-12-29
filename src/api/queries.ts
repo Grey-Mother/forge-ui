@@ -18,6 +18,7 @@ import { moveOutcome, plainReason, startedAnyway } from '../lib/board';
 import { useCallback, useMemo, useState } from 'react';
 import type { ColumnId, TicketAction } from '../lib/board';
 import { settleArtifact, type ArtifactEdit } from '../lib/drafts';
+import { isAgentOn } from '../lib/passes';
 import { namesByEmail } from '../lib/people';
 import { leaveEverywhere } from '../lib/signIn';
 import { askStartAnyway } from '../lib/startAnyway';
@@ -38,6 +39,8 @@ import type {
   Permission,
   Pipeline,
   Run,
+  RunEvent,
+  RunEventList,
   RunSummary,
   Ticket,
   TicketSummary,
@@ -50,6 +53,8 @@ import type {
 // The orchestrator moves tickets on its own, so the board asks again every few seconds.
 const POLL_MS = 5000;
 const STATS_POLL_MS: number = 60_000;
+// NOTE: a run's last batch of events can arrive just after its end.
+const RUN_LOG_SETTLE_MS: number = 30_000;
 const LIST_KEY = ['tickets'] as const;
 const ME_KEY = ['me'] as const;
 const USERS_KEY = ['users'] as const;
@@ -422,6 +427,57 @@ export function useRuns(ticketId: string, runs: RunSummary[]): Map<string, RunRe
       { run: data, missing: isMissing(error), error: error ?? undefined },
     ]),
   );
+}
+
+/** A run's log as last read. `missing` from a forge that keeps none. */
+export interface RunLogRead {
+  log?: RunEventList;
+  missing: boolean;
+  error?: Error;
+}
+
+// ponytail: by the browser's clock; one that is 30 s ahead of forge can miss the last batch.
+const isSettling = (finished: string): boolean =>
+  Date.now() - Date.parse(finished) < RUN_LOG_SETTLE_MS;
+
+const mayGrow = ({ status, finished }: RunSummary): boolean =>
+  isAgentOn(status) || (!!finished && isSettling(finished));
+
+/** `known` with what forge has had since. */
+async function readOn(
+  ticketId: string,
+  runId: string,
+  known: RunEvent[] = [],
+): Promise<RunEventList> {
+  const after: number = known.at(-1)?.seq ?? 0;
+  const next: RunEventList = await api.listRunEvents(ticketId, runId, after);
+  const list: RunEventList = { ...next, data: [...known, ...next.data] };
+
+  return list;
+}
+
+/** What the run's agent did, followed while it works. */
+export function useRunLog(ticketId: string, run: RunSummary): RunLogRead {
+  const queryKey: string[] = ['run-events', ticketId, run.id];
+  const { data, error } = useQuery({
+    queryKey,
+    queryFn: ({ client }) =>
+      readOn(ticketId, run.id, client.getQueryData<RunEventList>(queryKey)?.data),
+    refetchInterval: ({ state }: { state: { error: Error | null } }) => {
+      const again: boolean = !isMissing(state.error) && (!!state.error || mayGrow(run));
+      const interval: number | false = again ? POLL_MS : NO_POLL;
+
+      return interval;
+    },
+    retry: (failures: number, error: Error) =>
+      !isMissing(error) && !isSessionError(error) && failures < MAX_RETRIES,
+  });
+
+  const lastError: Error | undefined = useLastError(run.id, error, !!data);
+  const shown: Error | undefined = error ?? lastError;
+  const read: RunLogRead = { log: data, missing: isMissing(shown ?? null), error: shown };
+
+  return read;
 }
 
 /** The numbers of the last days. They change when a run ends, so a slow poll is enough. */

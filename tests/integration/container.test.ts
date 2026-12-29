@@ -103,6 +103,8 @@ it.each([
   { method: 'GET', path: '/api/v1/tickets/some-id/%72uns/some-run/instructions' },
   { method: 'GET', path: '/api/v1//tickets/some-id/runs/some-run/../some-run/instructions' },
   { method: 'GET', path: '/api/v1/tickets/some-id/runs/some-run/ai-credentials/claude' },
+  { method: 'POST', path: '/api/v1/tickets/some-id/runs/some-run/events' },
+  { method: 'GET', path: '/api/v1/tickets/some-id/runs/some-run/events/more' },
   { method: 'GET', path: '/api/v1/budget' },
   { method: 'GET', path: '/api/v1/Budget/' },
 ])('keeps $method $path from the browser', async ({ method, path }) => {
@@ -110,6 +112,13 @@ it.each([
   expect(response.status).toBe(404);
   // NOTE: nginx's own page: forge answers JSON.
   expect(response.headers.get('content-type')).toContain('text/html');
+});
+
+// NOTE: forge refuses these ids itself, or has no such route yet, in JSON either way.
+it("passes the read of a run's log to forge", async () => {
+  const path: string = '/api/v1/tickets/some-id/runs/some-run/events?after=0';
+  const response: Response = await fetch(UI + path, { headers: headers() });
+  expect(response.headers.get('content-type')).not.toContain('text/html');
 });
 
 it('creates, reads, lists and deletes a ticket through the proxy', async () => {
