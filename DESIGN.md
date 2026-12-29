@@ -138,13 +138,14 @@ See [the picture](design/messages.png). Pick by what happened, not by how import
 - [ ] It looks right at 1440px and at 390px wide. Below 700px the rail is a bar at the bottom, and the board shows one column.
 - [ ] It works by keyboard, the focus ring shows, and buttons with only an icon have a name.
 - [ ] Empty, loading, failed and very long content are handled.
-- [ ] No colour is written in a component, and no text size is outside the table above.
+- [ ] No colour is written in a component, and no text size is outside the table above. `pnpm lint` checks both.
 
 ## Where the app still differs
 
 Known on 2026-12-29. Do not copy these into new work, and remove a line here when it is fixed.
 
 - **Page titles.** Tickets, Artifacts, Agents and a ticket's page use `text-display font-bold` (28px, 700). The design has 26px semibold, as Settings, Members and MCP servers do.
+- **Text sizes and colours.** `eslint-suppressions.json` counts, per file, the ones from before `pnpm lint` checked them.
 - **Buttons.** The dialogs, the ticket page, Artifacts and parts of Settings use the older `btn`: 36px high, 8px corners and a shadow. The design's button is flat, as `tk-btn`.
 - **Weights.** `font-semibold` is 550 in the app and 600 in the design.
 - **Red.** The app has one red. The design's messages use a brighter one for marks (`#e5484d`) and a darker one for words (`#c4302b`).
