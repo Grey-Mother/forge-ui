@@ -411,6 +411,14 @@ describe('the pipeline', () => {
     expect(stop).toHaveTextContent('9m · $1.50');
   });
 
+  it('waits for no agent on a run that a merge by hand overtook', async () => {
+    const [plan] = TICKET.runs;
+    const requested = { ...TICKET.runs[1]!, id: 'b', status: 'requested' } as const;
+    renderTicket({ status: 'done', runs: [plan!, requested] }, { entry: '/tickets/t1?run=b' });
+    expect(await screen.findByRole('region', { name: 'Build' })).toHaveTextContent('skipped');
+    expect(screen.queryByText('Waiting for an agent to pick it up.')).not.toBeInTheDocument();
+  });
+
   it('says a run is only queued until an agent picks it up', async () => {
     const started = [{ ...TICKET.runs[0]!, status: 'requested' as const }];
     renderTicket({ status: 'in_progress', station: 'plan', runs: started });

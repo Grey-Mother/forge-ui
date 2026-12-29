@@ -8,7 +8,6 @@ import type {
   Run,
   RunUsage,
   RunSummary,
-  RunStatus,
   Ticket,
 } from '../api/types';
 import { openable } from '../lib/artifacts';
@@ -483,7 +482,7 @@ function AtWork({ state }: { state: PassState }): ReactNode {
   );
 }
 
-const isQueued = (status: RunStatus): boolean => status === 'requested';
+const isQueued = (state: PassState): boolean => state === 'requested';
 
 /** An agent's run: its log in the report's place while it works, and under the report after. */
 function AgentRun({
@@ -500,10 +499,9 @@ function AgentRun({
   isLatest: boolean;
 }): ReactNode {
   const run: Run | undefined = read?.run;
-  const queued: boolean = isQueued(record.status);
   const going: boolean = isRunning(record.status);
   // NOTE: one keyed element in two places, so the end of a run does not reset it.
-  const log: ReactNode = !queued && (
+  const log: ReactNode = !isQueued(record.status) && (
     <RunLog
       key="log"
       ticketId={ticket.id}
@@ -515,7 +513,8 @@ function AgentRun({
   return (
     <>
       <RunFacts record={record} run={run} state={state} />
-      {queued && <AtWork state={record.status} />}
+      {/* NOTE: by the stop's state: a run a merge overtook stays requested and reads as skipped. */}
+      {isQueued(state) && <AtWork state={state} />}
       {going && log}
       {run ? (
         <RunBody run={run} ticket={ticket} isLatest={isLatest} />
