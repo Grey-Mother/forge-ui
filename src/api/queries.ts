@@ -6,6 +6,7 @@ import {
   useQueryClient,
   useIsMutating,
   useMutationState,
+  type UseQueryResult,
   MutationCache,
   QueryClient,
   QueryCache,
@@ -32,7 +33,10 @@ import type {
   DecideGate,
   InviteUser,
   LinkedTicket,
+  CreateMcpServer,
+  UpdateMcpServer,
   ListedArtifact,
+  McpServer,
   Me,
   ModelList,
   Permission,
@@ -990,4 +994,68 @@ export function useDeleteArtifact() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ARTIFACTS_KEY }),
     onError: say,
   });
+}
+
+const MCP_SERVERS_KEY = ['mcp-servers'] as const;
+
+/** A 404 is a forge from before MCP servers, and a 409 one that has no key to keep tokens with. */
+const retryMcpServers = (failures: number, error: Error): boolean => {
+  const isRetried: boolean = retryUnlessOff(failures, error) && !api.isNotFound(error);
+
+  return isRetried;
+};
+
+export function useMcpServers(): UseQueryResult<McpServer[], Error> {
+  const servers: UseQueryResult<McpServer[], Error> = useQuery({
+    queryKey: MCP_SERVERS_KEY,
+    queryFn: api.listMcpServers,
+    retry: retryMcpServers,
+  });
+
+  return servers;
+}
+
+/** A change to the server `id`, or without one a new server. */
+export type McpServerSave =
+  { id: string; body: UpdateMcpServer } | { id?: undefined; body: CreateMcpServer };
+
+const saveMcpServer = (save: McpServerSave): Promise<McpServer> => {
+  const saved: Promise<McpServer> =
+    save.id === undefined
+      ? api.createMcpServer(save.body)
+      : api.updateMcpServer(save.id, save.body);
+
+  return saved;
+};
+
+export function useSaveMcpServer(): UseMutationResult<McpServer, Error, McpServerSave> {
+  const qc: QueryClient = useQueryClient();
+  const save: UseMutationResult<McpServer, Error, McpServerSave> = useMutation({
+    mutationFn: saveMcpServer,
+    // NOTE: the variables can have a token: not kept, and not held back until the network returns.
+    gcTime: 0,
+    networkMode: 'always',
+    onSettled: () => qc.invalidateQueries({ queryKey: MCP_SERVERS_KEY }),
+  });
+
+  return save;
+}
+
+async function removeMcpServer(id: string): Promise<void> {
+  try {
+    await api.deleteMcpServer(id);
+  } catch (error) {
+    // NOTE: already removed, in another tab perhaps, which is what was asked for.
+    if (!api.isNotFound(error)) throw error;
+  }
+}
+
+export function useRemoveMcpServer(): UseMutationResult<void, Error, string> {
+  const qc: QueryClient = useQueryClient();
+  const remove: UseMutationResult<void, Error, string> = useMutation({
+    mutationFn: removeMcpServer,
+    onSettled: () => qc.invalidateQueries({ queryKey: MCP_SERVERS_KEY }),
+  });
+
+  return remove;
 }

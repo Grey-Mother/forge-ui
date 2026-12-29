@@ -58,6 +58,7 @@ export const router = createBrowserRouter([
           { path: 'members', lazy: () => import('./pages/MembersPage') },
           // The page's old name.
           { path: 'people', element: <Navigate to="/members" replace /> },
+          { path: 'mcp-servers', lazy: () => import('./pages/McpServersPage') },
           { path: 'settings', lazy: () => import('./pages/SettingsPage') },
           { path: '*', element: <RouteError /> },
         ],
