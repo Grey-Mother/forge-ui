@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useCan, useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
+import type { ArtifactSummary } from '../api/types';
 import type { GateKind, LinkedTicket, OpenGate, Station, Ticket } from '../api/types';
 import { ArtifactLink } from '../components/ArtifactLink';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
@@ -10,6 +11,7 @@ import { GateDialog, NeedsPerson } from '../components/GateDialog';
 import { FoldedMarkdown, Markdown } from '../components/Markdown';
 import { PipelineFlow, type Picked } from '../components/PipelineFlow';
 import { ArtifactList, PullList } from '../components/RunDetail';
+import { Screenshots } from '../components/Screenshots';
 import { TicketLinks } from '../components/TicketLinks';
 import { latestPlan } from '../components/TicketPanel';
 import { TryAgain } from '../components/TryAgain';
@@ -18,6 +20,7 @@ import { Who } from '../components/Who';
 import * as Board from '../lib/board';
 import { ago, cx, dateTime } from '../lib/format';
 import { STATION_LABEL } from '../lib/pipeline';
+import { isScreenshot } from '../lib/screenshots';
 import { toast } from '../lib/toast';
 
 const PANEL_TITLE = 'label border-line border-b px-4 py-2.5';
@@ -305,10 +308,22 @@ function Actions({ ticket }: { ticket: Ticket }) {
   );
 }
 
-/** What the ticket's runs made, its plans among them, and the pull requests of its latest build. */
+function ScreenshotsPanel({ ticket }: { ticket: Ticket }): ReactNode {
+  return (
+    <section aria-label="Screenshots" className="panel">
+      <h2 className={PANEL_TITLE}>screenshots</h2>
+      <div className="px-4 py-3">
+        <Screenshots artifacts={ticket.artifacts ?? []} runs={ticket.runs} />
+      </div>
+    </section>
+  );
+}
+
+/** What the ticket's runs made, its plans and images among them, and the pull requests of its latest build. */
 function Made({ ticket }: { ticket: Ticket }) {
   const pulls = ticket.pull_requests ?? [];
-  const artifacts = ticket.artifacts ?? [];
+  const made: ArtifactSummary[] = ticket.artifacts ?? [];
+  const artifacts: ArtifactSummary[] = made.filter((a) => !isScreenshot(a));
   return (
     <>
       {pulls.length > 0 && (
@@ -319,6 +334,7 @@ function Made({ ticket }: { ticket: Ticket }) {
           </div>
         </section>
       )}
+      {made.some(isScreenshot) && <ScreenshotsPanel ticket={ticket} />}
       {artifacts.length > 0 && (
         <section aria-label="Artifacts" className="panel">
           <h2 className={PANEL_TITLE}>artifacts · {artifacts.length}</h2>

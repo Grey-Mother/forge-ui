@@ -263,14 +263,26 @@ export interface Stats {
   stations: { station: Station; agent_ms: number; person_ms: number }[];
 }
 
-export const ARTIFACT_TYPES = ['plan', 'design', 'data', 'link'] as const;
+/** The types whose content is text, which a person can write here. */
+export const TEXT_ARTIFACT_TYPES = ['plan', 'design', 'data', 'link'] as const;
+export type TextArtifactType = (typeof TEXT_ARTIFACT_TYPES)[number];
+export const ARTIFACT_TYPES = [...TEXT_ARTIFACT_TYPES, 'image'] as const;
 export type ArtifactType = (typeof ARTIFACT_TYPES)[number];
+
+/** What an image shows. Two images of the same screen and size are a pair. */
+export interface ArtifactImage {
+  stage: 'before' | 'after';
+  screen: string;
+  size: 'desktop' | 'tablet' | 'mobile';
+}
 
 /** An artifact as lists and tickets show it: without its content, which can be large. */
 export interface ArtifactSummary {
   id: string;
   type: ArtifactType;
   name: string;
+  /** Only on an image. */
+  image?: ArtifactImage;
   /** Who created it */
   user_id: string;
   created: string;
@@ -287,12 +299,12 @@ export interface ListedArtifact extends ArtifactSummary {
 
 /** GET /v1/artifacts/{id}: what a run made or uses, such as a plan's Markdown. */
 export interface Artifact extends ArtifactSummary {
-  /** The whole artifact; a link's content is its link. */
+  /** The whole artifact; a link's content is its link, and an image's a base64 data URL. */
   content: string;
 }
 
-/** The body of POST /v1/artifacts. */
-export type CreateArtifact = Pick<Artifact, 'type' | 'name' | 'content'>;
+/** The body of POST /v1/artifacts, for what a person writes. Forge takes images too. */
+export type CreateArtifact = Pick<Artifact, 'name' | 'content'> & { type: TextArtifactType };
 
 /** The body of PATCH /v1/artifacts/{id}. Its type cannot change. */
 export type UpdateArtifact = Partial<Pick<Artifact, 'name' | 'content'>>;

@@ -12,6 +12,11 @@ it('links an image instead of loading it', () => {
   );
 });
 
+it('does not show an image from its data either', () => {
+  const { container } = render(<Markdown>![board](data:image/png;base64,iVBORw0KGgo=)</Markdown>);
+  expect(container.querySelector('img')).toBeNull();
+});
+
 it.each([
   ['a list in a list, 2000 deep', '- '.repeat(2000) + 'end'],
   ['quotes, 2000 deep', '> '.repeat(2000) + 'end'],

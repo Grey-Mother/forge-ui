@@ -4,8 +4,16 @@ import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChecksStatus, PullRequest, Role, Run, RunSummary, Ticket } from '../api/types';
-import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
+import type {
+  ChecksStatus,
+  GateKind,
+  PullRequest,
+  Role,
+  Run,
+  RunSummary,
+  Ticket,
+} from '../api/types';
+import { ToastProbe, meAs, screenshot, signedIn, toastText, writes } from '../test/helpers';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toUpdateTicket } from '../components/EditTicketDialog';
@@ -117,7 +125,9 @@ function renderTicket(
           new Response(
             JSON.stringify({
               ...ticket.artifacts?.find((a) => a.id === artifactId),
-              content: '# The plan\n\nAdd a **limit** per key.',
+              content: ticket.artifacts?.some((a) => a.id === artifactId && a.type === 'image')
+                ? 'data:image/png;base64,iVBORw0KGgo='
+                : '# The plan\n\nAdd a **limit** per key.',
             }),
           ),
         );
@@ -687,6 +697,99 @@ it('lists what the runs of the ticket made, and shows one when clicked', async (
   await user.click(dialog.getByRole('button', { name: 'Close' }));
   await user.click(screen.getByRole('button', { name: 'Open plan' }));
   expect(await screen.findByRole('dialog', { name: 'The plan' })).toBeInTheDocument();
+});
+
+describe('screenshots', () => {
+  const at = TICKET.created;
+  const plan = {
+    id: 'a1',
+    type: 'plan' as const,
+    name: 'The plan',
+    user_id: '*',
+    created: at,
+    modified: at,
+  };
+  const pair = [screenshot('before', { id: 'i1' }), screenshot('after', { id: 'i2' })];
+  const gate = (kind: GateKind) => ({ id: 'g1', kind, created: at });
+
+  it('are apart from the other artifacts, in pairs', async () => {
+    renderTicket({ artifacts: [plan, ...pair] });
+    const shots = within(await screen.findByRole('region', { name: 'Screenshots' }));
+    expect(shots.getByRole('figure')).toHaveTextContent('Board, desktop');
+    expect(await shots.findByRole('img', { name: 'Board, desktop, before' })).toBeInTheDocument();
+    expect(await shots.findByRole('img', { name: 'Board, desktop, after' })).toBeInTheDocument();
+    const made = within(screen.getByRole('region', { name: 'Artifacts' }));
+    expect(made.getByRole('heading')).toHaveTextContent('artifacts · 1');
+    expect(made.getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it('are apart by build, on the page and in the code review', async () => {
+    const user = userEvent.setup();
+    const [planRun, first, second] = TICKET.runs as [RunSummary, RunSummary, RunSummary];
+    renderTicket({
+      station: 'review',
+      gate: gate('code_review'),
+      runs: [planRun, first, { ...second, created: '2026-12-08T10:00:00.000Z' }],
+      artifacts: [
+        screenshot('after', { id: 'i1', created: '2026-12-08T09:30:00.000Z' }),
+        screenshot('after', { id: 'i2', created: '2026-12-08T10:15:00.000Z' }),
+      ],
+    });
+    const isByBuild = (place: Within) => {
+      const shots = within(place.getByRole('region', { name: 'Screenshots' }));
+      expect(shots.getByRole('region', { name: 'Build #2' })).toBeInTheDocument();
+      expect(shots.getByText('Earlier builds')).toBeInTheDocument();
+      expect(shots.queryByRole('region', { name: 'Build #1' })).toBeNull();
+    };
+    await screen.findByRole('region', { name: 'Screenshots' });
+    isByBuild(screen);
+    await user.click(screen.getByRole('button', { name: 'Decide' }));
+    isByBuild(within(screen.getByRole('dialog', { name: 'Code review · GM-007' })));
+  });
+
+  it('leave no Artifacts panel when there is nothing else in it', async () => {
+    renderTicket({ artifacts: pair });
+    await screen.findByRole('region', { name: 'Screenshots' });
+    expect(screen.queryByRole('region', { name: 'Artifacts' })).toBeNull();
+  });
+
+  it('have no place on a ticket without images, nor in its review', async () => {
+    const user = userEvent.setup();
+    renderTicket({ station: 'review', artifacts: [plan], gate: gate('code_review') });
+    await screen.findByRole('region', { name: 'Artifacts' });
+    await user.click(screen.getByRole('button', { name: 'Decide' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Screenshots' })).toBeNull();
+  });
+
+  it.each([{ kind: 'plan_approval' as const }, { kind: 'budget' as const }])(
+    'are not in a $kind decision',
+    async ({ kind }) => {
+      const user = userEvent.setup();
+      renderTicket({ artifacts: pair, gate: gate(kind) });
+      await user.click(await screen.findByRole('button', { name: 'Decide' }));
+      const dialog = within(screen.getByRole('dialog'));
+      expect(dialog.queryByRole('region', { name: 'Screenshots' })).toBeNull();
+    },
+  );
+
+  it('enlarge from the code review, which stays open with its comment when one closes', async () => {
+    const user = userEvent.setup();
+    renderTicket({ station: 'review', artifacts: pair, gate: gate('code_review') });
+    await user.click(await screen.findByRole('button', { name: 'Decide' }));
+    const name = 'Code review · GM-007';
+    const review = within(screen.getByRole('dialog', { name }));
+    await user.type(review.getByRole('textbox'), 'Looks right');
+    await user.click(await review.findByRole('button', { name: 'Board, desktop, after' }));
+    const image = screen.getByRole('dialog', { name: 'Board, desktop, after' });
+
+    // As the browser closes it on Escape.
+    act(() => (image as HTMLDialogElement).close());
+    expect(screen.queryByRole('dialog', { name: 'Board, desktop, after' })).toBeNull();
+    expect(screen.getByRole('dialog', { name })).toBeInTheDocument();
+    expect(review.getByRole('textbox')).toHaveValue('Looks right');
+    expect(writes()).toEqual([]);
+  });
 });
 
 it('links only the web pages of the pull requests under review', async () => {

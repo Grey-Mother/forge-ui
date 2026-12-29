@@ -31,6 +31,11 @@ const TICKET = {
   created: NOW,
 };
 
+const IMAGE = {
+  ...artifact('a4', 'image', 'After the change'),
+  image: { stage: 'after', screen: 'Board', size: 'desktop' },
+};
+
 /** The tickets that have the plan. */
 let onPlan = [TICKET];
 /** Answers a request in forge's place, for a test that needs it late or refused. */
@@ -167,6 +172,32 @@ it('edits an artifact, and keeps what was typed when the card closes', async () 
     content: 'Stage,Runs\nPlan,2',
   });
   await screen.findByRole('region', { name: 'Runs and cost' });
+});
+
+it('shows an image, which nobody can write or edit here', async () => {
+  answer = (call) => {
+    if (call.includes('/v1/artifacts?'))
+      return Promise.resolve(new Response(JSON.stringify(list([PLAN, IMAGE]))));
+    if (!call.endsWith('/v1/artifacts/a4')) return undefined;
+    const content = 'data:image/png;base64,iVBORw0KGgo=';
+    return Promise.resolve(new Response(JSON.stringify({ ...IMAGE, content })));
+  };
+  cleanup();
+  renderAs('admin');
+  await screen.findByRole('button', { name: /Flow metrics/ });
+  fireEvent.click(screen.getByRole('button', { name: 'Images' }));
+  expect(row(/Flow metrics/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /After the change/ }));
+  expect(await screen.findByRole('img', { name: 'Board, desktop, after' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /to delete/ })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /to edit/ })).toBeNull();
+  press('e');
+  expect(screen.queryByRole('form')).toBeNull();
+
+  press('n');
+  const composer = within(await screen.findByRole('form', { name: 'New artifact' }));
+  expect(composer.getByRole('button', { name: 'Link' })).toBeInTheDocument();
+  expect(composer.queryByRole('button', { name: 'Image' })).toBeNull();
 });
 
 describe('an edit', () => {
@@ -373,6 +404,13 @@ describe('drafts', () => {
     drop(new File(['# Another'], 'other.md'));
     await toasted('Your draft already has text, so the file was left out.');
     expect(screen.getByLabelText('Content')).toHaveValue('# Dropped');
+  });
+
+  it('takes no dropped image', async () => {
+    await openDraft();
+    drop(new File(['\u0089PNG\0'], 'board.png'));
+    await toasted('Only text can be added here. For an image or another file, paste a link to it.');
+    expect(screen.getByLabelText('Content')).toHaveValue('');
   });
 
   it('says so when what was dropped cannot be read', async () => {

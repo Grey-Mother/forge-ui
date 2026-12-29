@@ -3,8 +3,10 @@ import { Link } from 'react-router';
 import { useArtifact } from '../api/queries';
 import type { ArtifactSummary } from '../api/types';
 import { isLink, linkIn, openable, tableIn } from '../lib/artifacts';
+import { altOf } from '../lib/screenshots';
 import { Dialog } from './Dialog';
 import { Markdown } from './Markdown';
+import { Picture } from './Screenshots';
 import { Icon } from './ui';
 
 /** A link as a card: its site, then the rest of its address. An `s3://` one cannot be opened. */
@@ -93,7 +95,7 @@ export function ContentSkeleton() {
   );
 }
 
-/** What an artifact holds, read when shown: a link, a table, or else Markdown. */
+/** What an artifact holds, read when shown: a link, a table, an image, or else Markdown. */
 export function ArtifactContent({ id, modified }: { id: string; modified?: string }) {
   const { data, error, isPending } = useArtifact(id, modified);
   const link: string | undefined = data && isLink(data.content) ? linkIn(data.content) : undefined;
@@ -103,6 +105,15 @@ export function ArtifactContent({ id, modified }: { id: string; modified?: strin
   );
   if (error) return <p className="text-bad text-body">{error.message}</p>;
   if (isPending) return <ContentSkeleton />;
+  if (data.type === 'image')
+    return (
+      <Picture
+        content={data.content}
+        alt={data.image ? altOf(data.image) : data.name}
+        className="mx-auto max-w-full"
+      />
+    );
+
   if (link) return <LinkCard link={link} />;
   return table ? <DataTable rows={table} /> : <Markdown>{data.content}</Markdown>;
 }
