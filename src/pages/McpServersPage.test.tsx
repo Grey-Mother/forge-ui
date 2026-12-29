@@ -219,6 +219,30 @@ describe('adding and editing', () => {
     });
   });
 
+  it('keeps the saved token when the replacing field is left empty', async () => {
+    const { user } = renderPage();
+    await openEdit(user);
+    await user.click(screen.getByRole('button', { name: 'Replace token' }));
+    await user.keyboard('  ');
+    await user.click(await screen.findByRole('checkbox', { name: 'acme' }));
+    await save(user);
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]?.body).not.toHaveProperty('token');
+    expect(writes()[0]?.body).toHaveProperty('organizations', ['acme', 'gone-org']);
+  });
+
+  it('asks for what a new server still needs', async () => {
+    const { user } = renderPage();
+    await openAdd(user);
+    await user.click(screen.getByRole('radio', { name: 'Token in a header' }));
+    await save(user);
+    expect(screen.getByText('Give the server a name.')).toBeInTheDocument();
+    expect(screen.getByText('Give the server’s address.')).toBeInTheDocument();
+    expect(screen.getByText('Name the header.')).toBeInTheDocument();
+    expect(screen.getByText('Paste the token.')).toBeInTheDocument();
+    expect(writes()).toEqual([]);
+  });
+
   it('sends nothing until organizations and stations are picked', async () => {
     const { user } = renderPage();
     await openEdit(user);
@@ -259,6 +283,13 @@ describe('the list', () => {
     expect(writes()).toEqual([
       { url: '/api/v1/mcp-servers/s-docs', method: 'PATCH', body: { enabled: false } },
     ]);
+  });
+
+  it('takes a server that is already gone as removed', async () => {
+    const { user } = renderPage({ refusal: () => json({ description: 'gone' }, 404) });
+    await user.click(await screen.findByRole('button', { name: 'Remove docs' }));
+    await user.click(screen.getByRole('button', { name: 'Click again to remove docs' }));
+    await waitFor(() => expect(toastText()).toBe('docs removed.'));
   });
 
   it('removes on the second click, after saying what stays', async () => {

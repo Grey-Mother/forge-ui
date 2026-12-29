@@ -2,7 +2,7 @@ import { useMcpServers, useRemoveMcpServer, useSaveMcpServer } from '../api/quer
 import { McpServerDialog, STATION_NAMES } from '../components/McpServerDialog';
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { TwoClickButton } from '../components/TwoClickButton';
-import type { McpServer, Me } from '../api/types';
+import type { McpAuthType, McpServer, Me } from '../api/types';
 import { isConflict, isNotFound } from '../api';
 import { NETWORK_NOTE } from '../lib/constants';
 import { useCan, useMe } from '../api/queries';
@@ -12,9 +12,13 @@ import { Link } from 'react-router';
 const H1: string = 'text-[26px] leading-[1.15] font-semibold tracking-[-0.025em] outline-none';
 const REMOVE_WARNS: string =
   'A running agent keeps the server until it ends. Revoke the token at the provider to cut it off at once.';
+
 const TOO_OLD: string = 'This forge is too old for MCP servers. Upgrade forge, then reload.';
 
-const isBearer = ({ auth_type }: McpServer): boolean => auth_type === 'bearer';
+const SIGN_IN: Record<McpAuthType, (header?: string) => string> = {
+  bearer: () => 'Bearer token',
+  header: (header) => `Header ${header}`,
+};
 
 function Notice({ title, children }: { title: string; children: ReactNode }): ReactNode {
   return (
@@ -29,8 +33,9 @@ function Notice({ title, children }: { title: string; children: ReactNode }): Re
 }
 
 function Facts({ server }: { server: McpServer }): ReactNode {
-  const { auth_header, all_organizations, organizations, stations, token_readable } = server;
-  const signsIn: string = isBearer(server) ? 'Bearer token' : `Header ${auth_header}`;
+  const { auth_type, auth_header, all_organizations, organizations, stations, token_readable } =
+    server;
+  const signsIn: string = SIGN_IN[auth_type](auth_header);
   const picked: string = organizations.join(', ') || 'No organization';
   const who: string = all_organizations ? 'All organizations' : picked;
   const where: string = stations.map((station) => STATION_NAMES[station]).join(', ');
@@ -48,11 +53,13 @@ function Facts({ server }: { server: McpServer }): ReactNode {
 }
 
 function EnabledSwitch({ server }: { server: McpServer }): ReactNode {
-  const save: ReturnType<typeof useSaveMcpServer> = useSaveMcpServer();
+  const save: ReturnType<typeof useSaveMcpServer> = useSaveMcpServer((error) =>
+    toast(error.message),
+  );
   const { id, name, enabled }: McpServer = server;
   const flip = (): void => {
     const body: Pick<McpServer, 'enabled'> = { enabled: !enabled };
-    save.mutate({ id, body }, { onError: (error) => toast(error.message) });
+    save.mutate({ id, body });
   };
 
   return (
@@ -71,18 +78,11 @@ function EnabledSwitch({ server }: { server: McpServer }): ReactNode {
 }
 
 function Remove({ server, onRemoved }: { server: McpServer; onRemoved: () => void }): ReactNode {
-  const remove: ReturnType<typeof useRemoveMcpServer> = useRemoveMcpServer();
   const { id, name }: McpServer = server;
-  // NOTE: not mutate's callbacks: the row, and they with it, can be gone before the answer is in.
-  const confirm = async (): Promise<void> => {
-    try {
-      await remove.mutateAsync(id);
-      toast(`${name} removed.`);
-      onRemoved();
-    } catch (error) {
-      if (error instanceof Error) toast(error.message);
-    }
-  };
+  const remove: ReturnType<typeof useRemoveMcpServer> = useRemoveMcpServer(() => {
+    toast(`${name} removed.`);
+    onRemoved();
+  });
 
   return (
     <TwoClickButton
@@ -90,7 +90,7 @@ function Remove({ server, onRemoved }: { server: McpServer; onRemoved: () => voi
       what={name}
       warns={REMOVE_WARNS}
       busy={remove.isPending}
-      onConfirm={() => void confirm()}
+      onConfirm={() => remove.mutate(id)}
     />
   );
 }
@@ -147,7 +147,7 @@ function List({
   );
 }
 
-/** The dialog that is open: for a new server, for a saved one, or none. */
+// NOTE: the dialog that is open: for a new server, for a saved one, or none.
 type Open = { server?: McpServer } | undefined;
 
 function Intro({
@@ -174,13 +174,18 @@ function Intro({
   );
 }
 
-function Servers({ servers }: { servers: McpServer[] }): ReactNode {
+function Servers({ servers, stale }: { servers: McpServer[]; stale?: string }): ReactNode {
   const [open, setOpen]: [Open, (open: Open) => void] = useState<Open>();
   const heading: RefObject<HTMLHeadingElement | null> = useRef<HTMLHeadingElement>(null);
 
   return (
     <div className="grid max-w-[980px] gap-4 px-7 pt-5.5 pb-10 max-sm:px-4 max-sm:pt-4">
       <Intro heading={heading} onAdd={() => setOpen({})} />
+      {stale && (
+        <p role="alert" className="text-bad text-body">
+          This list could not be refreshed. {stale}
+        </p>
+      )}
       <List
         servers={servers}
         onEdit={(server) => setOpen({ server })}
@@ -195,7 +200,7 @@ function Loaded(): ReactNode {
   const { data, error, refetch }: ReturnType<typeof useMcpServers> = useMcpServers();
   if (isNotFound(error)) return <Notice title="MCP servers">{TOO_OLD}</Notice>;
   if (isConflict(error)) return <Notice title="MCP servers are off">{error?.message}</Notice>;
-  if (data) return <Servers servers={data} />;
+  if (data) return <Servers servers={data} stale={error?.message} />;
   if (!error) return <p className="label animate-breathe p-6">loading…</p>;
 
   return (

@@ -11,6 +11,8 @@ import { toast } from '../lib/toast';
 import { cx } from '../lib/format';
 import { Dialog } from './Dialog';
 
+const KEEPS: string = 'Left empty, the saved token stays';
+
 type Audience = 'all' | 'some';
 
 const AUTH_CARDS: RadioCard<McpAuthType>[] = [
@@ -67,7 +69,7 @@ function toFields(data: FormData, { authType, audience }: Choices): McpServerFie
   return fields;
 }
 
-/** What the form still needs; what the values may be is forge's to say. */
+// NOTE: only what is missing; what the values may be is forge's to say.
 function missingIn(fields: McpServerFields, token: string, isNew: boolean): Problems {
   const needs: [string, boolean, string][] = [
     ['name', !fields.name, 'Give the server a name.'],
@@ -77,6 +79,7 @@ function missingIn(fields: McpServerFields, token: string, isNew: boolean): Prob
     ['organizations', isEmpty(fields.organizations), 'Pick at least one organization.'],
     ['stations', isEmpty(fields.stations), 'Pick at least one station.'],
   ];
+
   const missing: typeof needs = needs.filter(([, isMissing]) => isMissing);
   const problems: Problems = Object.fromEntries(missing.map(([name, , says]) => [name, says]));
 
@@ -128,7 +131,8 @@ function useSaving(choices: Choices, onClose: () => void, server?: McpServer): S
   const onSubmit = (e: FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
     if (save.isPending) return;
-    const { fields, token, missing }: Read = read(e.currentTarget, choices, !server);
+    const isNew: boolean = !server;
+    const { fields, token, missing }: Read = read(e.currentTarget, choices, isNew);
     setProblems(missing);
     if (hasAny(missing)) {
       nudge(e.currentTarget, missing);
@@ -198,7 +202,15 @@ function Address({ server, problems }: { server?: McpServer; problems: Problems 
 }
 
 // NOTE: not a controlled input, so the token is in no state and goes with the field.
-function TokenInput({ problems, focused }: { problems: Problems; focused: boolean }): ReactNode {
+function TokenInput({
+  problems,
+  focused,
+  hint,
+}: {
+  problems: Problems;
+  focused: boolean;
+  hint?: string;
+}): ReactNode {
   return (
     <div data-secret>
       <Field name="token" label="Token" problems={problems}>
@@ -207,6 +219,7 @@ function TokenInput({ problems, focused }: { problems: Problems; focused: boolea
             {...props}
             ref={focused ? focus : undefined}
             type="password"
+            placeholder={hint}
             // NOTE: "off" would still let a password manager fill in a saved password.
             autoComplete="new-password"
             className="field h-9 w-full py-0"
@@ -220,12 +233,13 @@ function TokenInput({ problems, focused }: { problems: Problems; focused: boolea
 function Token({ server, problems }: { server?: McpServer; problems: Problems }): ReactNode {
   const [asked, setAsked]: [boolean, (asked: boolean) => void] = useState<boolean>(false);
   const isUnreadable: boolean = isOff(server?.token_readable);
-  if (!server || asked) return <TokenInput problems={problems} focused={asked} />;
+  if (!server) return <TokenInput problems={problems} focused={false} />;
+  if (asked) return <TokenInput problems={problems} focused hint={KEEPS} />;
   if (isUnreadable)
     return (
       <div className="grid gap-1.5">
         <p className="text-bad text-caption">Token unreadable, replace it.</p>
-        <TokenInput problems={problems} focused={false} />
+        <TokenInput problems={problems} focused={false} hint={KEEPS} />
       </div>
     );
 
@@ -311,8 +325,9 @@ interface ChoiceState extends Choices {
 
 function useChoices(server?: McpServer): ChoiceState {
   const saved: Audience = isOff(server?.all_organizations) ? 'some' : 'all';
-  const [authType, setAuthType] = useState<McpAuthType>(server?.auth_type ?? 'bearer');
-  const [audience, setAudience] = useState<Audience>(saved);
+  const sent: McpAuthType = server?.auth_type ?? 'bearer';
+  const [authType, setAuthType]: [McpAuthType, (type: McpAuthType) => void] = useState(sent);
+  const [audience, setAudience]: [Audience, (audience: Audience) => void] = useState(saved);
 
   return { authType, setAuthType, audience, setAudience };
 }
@@ -412,7 +427,7 @@ function Footer({
   );
 }
 
-/** Adds an MCP server, or changes `server`. What is typed goes when it closes. */
+// NOTE: what is typed goes when it closes.
 export function McpServerDialog({
   server,
   onClose,

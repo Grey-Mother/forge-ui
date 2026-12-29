@@ -1028,10 +1028,13 @@ const saveMcpServer = (save: McpServerSave): Promise<McpServer> => {
   return saved;
 };
 
-export function useSaveMcpServer(): UseMutationResult<McpServer, Error, McpServerSave> {
+export function useSaveMcpServer(
+  onError?: (error: Error) => void,
+): UseMutationResult<McpServer, Error, McpServerSave> {
   const qc: QueryClient = useQueryClient();
   const save: UseMutationResult<McpServer, Error, McpServerSave> = useMutation({
     mutationFn: saveMcpServer,
+    onError,
     // NOTE: the variables can have a token: not kept, and not held back until the network returns.
     gcTime: 0,
     networkMode: 'always',
@@ -1050,10 +1053,13 @@ async function removeMcpServer(id: string): Promise<void> {
   }
 }
 
-export function useRemoveMcpServer(): UseMutationResult<void, Error, string> {
+export function useRemoveMcpServer(onRemoved: () => void): UseMutationResult<void, Error, string> {
   const qc: QueryClient = useQueryClient();
   const remove: UseMutationResult<void, Error, string> = useMutation({
     mutationFn: removeMcpServer,
+    // NOTE: here and not on `mutate`: the row, and its callbacks, can be gone before the answer.
+    onSuccess: onRemoved,
+    onError: say,
     onSettled: () => qc.invalidateQueries({ queryKey: MCP_SERVERS_KEY }),
   });
 
