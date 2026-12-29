@@ -138,6 +138,23 @@ export interface Run extends RunSummary {
   modified: string;
 }
 
+export type RunEventType = 'step' | 'tool' | 'error';
+
+/** One thing the agent of a run did. Its text is written by an agent: show it as text only. */
+export interface RunEvent {
+  seq: number;
+  time: string;
+  type: RunEventType;
+  text: string;
+}
+
+export interface RunEventList {
+  data: RunEvent[];
+  /** Also once they are deleted. */
+  has_events: boolean;
+  kept_days: number;
+}
+
 /** A ticket as the list returns it: without its runs. */
 export interface TicketSummary {
   id: string;

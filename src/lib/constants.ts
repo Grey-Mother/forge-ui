@@ -18,3 +18,9 @@ export const PRIVATE_IPV4: RegExp =
   /^(0|10|127)\.|^169\.254\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
 
 export const PRIVATE_IPV6: RegExp = /^\[(::1?\]|::ffff:|f[cd]|fe[89ab])/;
+
+// NOTE: a run's last batch of events can arrive just after its end.
+export const RUN_LOG_SETTLE_MS: number = 30_000;
+export const LAST_ACTIVITY_TICK_MS: number = 1000;
+// NOTE: a scroll position at the end of the log can be a fraction off it.
+export const LOG_END_SLACK_PX: number = 8;

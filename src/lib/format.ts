@@ -28,6 +28,10 @@ export const tokens = (count: number): string => `${COMPACT.format(count)} token
 /** A time in full, as this browser writes it. */
 export const dateTime = (iso: string): string => new Date(iso).toLocaleString();
 
+/** A time of day, to the minute. */
+export const clock = (iso: string): string =>
+  new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+
 /** A day as this browser writes it: `22 Mar 2027`. */
 export const day = (when: number | string): string =>
   new Date(when).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });

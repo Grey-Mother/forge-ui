@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useCan, useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
 import type { GateKind, LinkedTicket, OpenGate, Station, Ticket } from '../api/types';
+import { ArtifactLink } from '../components/ArtifactLink';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
 import { Dialog } from '../components/Dialog';
 import { EditTicketDialog } from '../components/EditTicketDialog';
@@ -10,8 +11,9 @@ import { FoldedMarkdown, Markdown } from '../components/Markdown';
 import { PipelineFlow, type Picked } from '../components/PipelineFlow';
 import { ArtifactList, PullList } from '../components/RunDetail';
 import { TicketLinks } from '../components/TicketLinks';
+import { latestPlan } from '../components/TicketPanel';
 import { TryAgain } from '../components/TryAgain';
-import { PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
+import { Icon, PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
 import { Who } from '../components/Who';
 import * as Board from '../lib/board';
 import { ago, cx, dateTime } from '../lib/format';
@@ -485,6 +487,7 @@ export function Component() {
   const [deciding, setDeciding] = useState<Ticket>();
   const decide = () => setDeciding(ticket);
   const mergeError = Board.mergeErrorOf(ticket);
+  const plan = latestPlan(ticket);
 
   return (
     <div className="grid grid-cols-1 gap-4 px-6 pt-6 pb-10 fit:-mb-6 fit:flex fit:h-dvh fit:flex-col fit:pb-5">
@@ -498,6 +501,12 @@ export function Component() {
         <h1 className="text-display font-bold text-balance">{ticket.title}</h1>
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
           <State ticket={ticket} onDecide={canDecide ? decide : undefined} />
+          {plan && (
+            <ArtifactLink artifact={plan} className="btn btn-sm">
+              <Icon name="plan" size={14} className="text-plan" />
+              Open plan
+            </ArtifactLink>
+          )}
           <span className="text-muted flex items-center gap-1.5 text-caption">
             created by
             <Who email={ticket.user_id} size={18} />

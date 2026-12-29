@@ -121,6 +121,10 @@ function renderTicket(
             }),
           ),
         );
+      // NOTE: a forge without run logs; RunLog.test.tsx has one with them.
+      if (url.includes('/events?'))
+        return Promise.resolve(new Response('Not Found', { status: 404 }));
+
       const runId = /\/runs\/([^/]+)$/.exec(url)?.[1];
       if (runId) {
         const has = runs[runId] ?? 404;
@@ -407,6 +411,14 @@ describe('the pipeline', () => {
     expect(stop).toHaveTextContent('9m · $1.50');
   });
 
+  it('waits for no agent on a run that a merge by hand overtook', async () => {
+    const [plan] = TICKET.runs;
+    const requested = { ...TICKET.runs[1]!, id: 'b', status: 'requested' } as const;
+    renderTicket({ status: 'done', runs: [plan!, requested] }, { entry: '/tickets/t1?run=b' });
+    expect(await screen.findByRole('region', { name: 'Build' })).toHaveTextContent('skipped');
+    expect(screen.queryByText('Waiting for an agent to pick it up.')).not.toBeInTheDocument();
+  });
+
   it('says a run is only queued until an agent picks it up', async () => {
     const started = [{ ...TICKET.runs[0]!, status: 'requested' as const }];
     renderTicket({ status: 'in_progress', station: 'plan', runs: started });
@@ -668,6 +680,13 @@ it('lists what the runs of the ticket made, and shows one when clicked', async (
   await user.click(made.getByRole('button', { name: 'The plan' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'The plan' }));
   expect(await dialog.findByText('limit')).toBeInTheDocument();
+  expect(dialog.getByRole('link', { name: 'Open in Artifacts' })).toHaveAttribute(
+    'href',
+    '/artifacts?id=a1',
+  );
+  await user.click(dialog.getByRole('button', { name: 'Close' }));
+  await user.click(screen.getByRole('button', { name: 'Open plan' }));
+  expect(await screen.findByRole('dialog', { name: 'The plan' })).toBeInTheDocument();
 });
 
 it('links only the web pages of the pull requests under review', async () => {

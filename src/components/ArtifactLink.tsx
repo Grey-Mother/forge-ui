@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
 import { useArtifact } from '../api/queries';
 import type { ArtifactSummary } from '../api/types';
 import { isLink, linkIn, openable, tableIn } from '../lib/artifacts';
@@ -106,22 +107,38 @@ export function ArtifactContent({ id, modified }: { id: string; modified?: strin
   return table ? <DataTable rows={table} /> : <Markdown>{data.content}</Markdown>;
 }
 
+/** The way to an artifact on the Artifacts page, where it has its tickets, its edit and its URL. */
+export function OpenInArtifacts({ id }: { id: string }) {
+  return (
+    <Link to={`/artifacts?id=${id}`} className="btn btn-sm">
+      Open in Artifacts
+      <Icon name="arrow" size={11} />
+    </Link>
+  );
+}
+
 /** An artifact's name. Lists leave its content out, so a click fetches it and shows it. */
-export function ArtifactLink({ artifact }: { artifact: Pick<ArtifactSummary, 'id' | 'name'> }) {
+export function ArtifactLink({
+  artifact,
+  className = 'min-w-0 truncate text-left underline-offset-2 hover:underline',
+  children = artifact.name,
+}: {
+  artifact: Pick<ArtifactSummary, 'id' | 'name'>;
+  className?: string;
+  /** What to click, when that is not its name. */
+  children?: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="min-w-0 truncate text-left underline-offset-2 hover:underline"
-      >
-        {artifact.name}
+      <button type="button" onClick={() => setOpen(true)} className={className}>
+        {children}
       </button>
       {open && (
         <Dialog
           title={artifact.name}
           onClose={() => setOpen(false)}
+          header={<OpenInArtifacts id={artifact.id} />}
           className="w-[min(860px,94vw)]"
         >
           <div className="min-h-0 overflow-y-auto p-4">

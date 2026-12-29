@@ -617,12 +617,8 @@ export function TicketPanel({
         <ReceiptTop
           onClose={onClose}
           action={
-            <Link
-              to={`/tickets/${ticket.id}`}
-              aria-label="Open full ticket"
-              title="Open full ticket"
-              className="tk-icon"
-            >
+            <Link to={`/tickets/${ticket.id}`} className="tk-btn tk-line h-7 px-2.5 text-[12.5px]">
+              Open full ticket
               <Icon name="arrow" size={12} />
             </Link>
           }
