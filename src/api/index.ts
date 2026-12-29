@@ -237,6 +237,19 @@ export const getRun = async (ticketId: string, runId: string): Promise<Types.Run
   return 'name' in sent ? toRun(sent) : sent;
 };
 
+/** What a run's agent did after event `after`. A forge from before run logs answers 404. */
+export const listRunEvents = (
+  ticketId: string,
+  runId: string,
+  after: number,
+): Promise<Types.RunEventList> => {
+  const run: string = `/v1/tickets/${encodeURIComponent(ticketId)}/runs/${encodeURIComponent(runId)}`;
+  const path: string = `${run}/events?after=${after}`;
+  const list: Promise<Types.RunEventList> = request<Types.RunEventList>(path);
+
+  return list;
+};
+
 /** Submits a ticket, with or without a name. Forge starts it at once, unless its status is `ready`. */
 export const createTicket = (ticket: Types.CreateTicket) =>
   requestTicket('/v1/tickets', {
