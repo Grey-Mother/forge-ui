@@ -11,12 +11,12 @@ import type {
   Ticket,
 } from '../api/types';
 import { openable } from '../lib/artifacts';
-import { isSamePull, pullName } from '../lib/board';
 import { ago, cx, dateTime, duration } from '../lib/format';
 import { TOKEN_FIELDS, isRunning, passLabel, paymentOf } from '../lib/passes';
 import type { PassState, PassNode, Payment } from '../lib/passes';
 import { channelName, type StepState } from '../lib/pipeline';
 import { isAgentOn, isOnPlan, spentOn } from '../lib/passes';
+import { isSamePull, pullName } from '../lib/board';
 import { ArtifactLink } from './ArtifactLink';
 import { FoldedMarkdown, Markdown } from './Markdown';
 import { RunLog } from './RunLog';

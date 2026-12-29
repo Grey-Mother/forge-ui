@@ -1,12 +1,12 @@
-import { Fragment } from 'react';
-import { useNameOf } from '../api/queries';
 import type { Gate, GateDecision, PullRequest, PullRequestKey, Ticket } from '../api/types';
-import { isSamePull, pullName } from '../lib/board';
-import { ago, dateTime, duration } from '../lib/format';
 import { GATE_AFTER, type PassNode } from '../lib/passes';
-import { GATE_LABEL } from '../lib/pipeline';
-import { Markdown } from './Markdown';
+import { ago, dateTime, duration } from '../lib/format';
+import { isSamePull, pullName } from '../lib/board';
 import { Detail, OutLink } from './RunDetail';
+import { GATE_LABEL } from '../lib/pipeline';
+import { useNameOf } from '../api/queries';
+import { Markdown } from './Markdown';
+import { Fragment } from 'react';
 import { Avatar } from './ui';
 
 /** How a gate stands, in words and in its colour. */
@@ -32,7 +32,7 @@ function isMergedBy(ticket: Ticket, { pull_requests }: Gate, next: Gate): boolea
     return isInTime;
   };
 
-  const isAllMerged: boolean = !!pull_requests && pull_requests.every(isMerged);
+  const isAllMerged: boolean = pull_requests?.every(isMerged) ?? false;
 
   return isAllMerged;
 }
@@ -58,6 +58,8 @@ function outcome(ticket: Ticket, gate: Gate, next?: Gate): string {
     : 'The pull requests were merged.';
 }
 
+const isFirst = (index: number): boolean => index === 0;
+
 /** What an approval was for, each a link while the ticket still has it. */
 function ApprovedPulls({ ticket, keys }: { ticket: Ticket; keys: PullRequestKey[] }) {
   return (
@@ -65,7 +67,7 @@ function ApprovedPulls({ ticket, keys }: { ticket: Ticket; keys: PullRequestKey[
       For{' '}
       {keys.map((key, i) => (
         <Fragment key={pullName(key)}>
-          {i > 0 && ', '}
+          {!isFirst(i) && ', '}
           <OutLink href={findPull(ticket, key)?.url}>{pullName(key)}</OutLink>
         </Fragment>
       ))}

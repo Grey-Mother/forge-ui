@@ -1,9 +1,7 @@
 import type {
   RunSummary,
-  PullRequestKey,
   TicketSummary,
   TicketStatus,
-  PullRequest,
   UpdateTicket,
   LinkedTicket,
   GateKind,
@@ -12,6 +10,7 @@ import type {
   Station,
   Ticket,
 } from '../api/types';
+import type { PullRequestKey, PullRequest } from '../api/types';
 import { doingOf } from './pipeline';
 
 export const COLUMNS = [
@@ -313,6 +312,9 @@ export const isSamePull = (a: PullRequestKey, b: PullRequestKey): boolean =>
 export const pullName = ({ repository, number }: PullRequestKey): string =>
   `${repository}#${number}`;
 
+const isAllMerged = (pulls: PullRequest[]): boolean =>
+  pulls.length > 0 && pulls.every(({ merged }) => merged);
+
 /**
  * What to say after an approval of only some pull requests. It looks at those alone, as an old
  * merge error of one nobody chose says nothing about this approval.
@@ -322,7 +324,7 @@ export function partialOutcome(t: Outcome, chosen: PullRequestKey[]): string {
   const isChosen = (pull: PullRequest): boolean => chosen.some((key) => isSamePull(key, pull));
   const approved: PullRequest[] = pulls.filter(isChosen);
   const rest: PullRequest[] = pulls.filter((pull) => !isChosen(pull) && !pull.merged);
-  const isMerged: boolean = approved.length > 0 && approved.every(({ merged }) => merged);
+  const isMerged: boolean = isAllMerged(approved);
   const total: number = approved.length + rest.length;
 
   if (isMerged && rest.length)

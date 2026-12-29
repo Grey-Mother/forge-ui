@@ -6,13 +6,13 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ChecksStatus,
-  Gate,
   GateKind,
   PullRequest,
   Role,
   Run,
   RunSummary,
   Ticket,
+  Gate,
 } from '../api/types';
 import { ToastProbe, meAs, screenshot, signedIn, toastText, writes } from '../test/helpers';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
@@ -92,7 +92,8 @@ function renderTicket(
     role,
   }: {
     refusal?: { status: number; description: string };
-    after?: Partial<Ticket>;
+    /** Or the status that reading the ticket then fails with. */
+    after?: Partial<Ticket> | number;
     /**
      * What forge has on a run, by its id, or the status it fails with. Any other run is a 404, as
      * from a forge up to 1.3.0.
@@ -152,9 +153,15 @@ function renderTicket(
             status: refusal.status,
           }),
         );
+      if (written && !init?.method && typeof after === 'number')
+        return Promise.resolve(
+          new Response(JSON.stringify({ description: 'Forge is down' }), { status: after }),
+        );
       written ||= !!init?.method;
       return Promise.resolve(
-        new Response(JSON.stringify(written ? { ...ticket, ...after } : ticket)),
+        new Response(
+          JSON.stringify(written ? { ...ticket, ...(typeof after === 'object' && after) } : ticket),
+        ),
       );
     }),
   );
@@ -807,6 +814,17 @@ describe('approving only some pull requests', () => {
     await waitFor(() =>
       expect(toastText()).toBe('GM-007: 1 of 2 merged. It waits for a decision on the rest.'),
     );
+  });
+
+  it('says that forge merges what was chosen when the ticket cannot be read after', async () => {
+    const { user, dialog } = await openDialog([PULL, web], { after: 500 });
+    await user.click(dialog.getByRole('checkbox', { name: 'Merge example/web#9' }));
+    await user.click(dialog.getByRole('button', { name: 'Approve and merge 1 of 2' }));
+    await waitFor(() =>
+      expect(toastText()).toBe('GM-007: approved, forge is merging what you chose.'),
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(writes()).toHaveLength(1);
   });
 
   it('sends nothing while none is chosen, not on Enter either', async () => {

@@ -3,17 +3,17 @@ import { Link } from 'react-router';
 import { useDecideGate } from '../api/queries';
 import { GATE_DECISIONS } from '../api/types';
 import type { ArtifactSummary, GateDecision, GateKind, TicketSummary } from '../api/types';
-import type { PullRequest, PullRequestKey, RunSummary, Ticket } from '../api/types';
+import type { DecideGate, PullRequest, PullRequestKey, RunSummary, Ticket } from '../api/types';
 import { moveOutcome, partialOutcome, plainReason, pullName } from '../lib/board';
 import { ago, cx, money } from '../lib/format';
 import { nudge } from '../lib/nudge';
+import { PullList, type PullChoice } from './RunDetail';
 import { GATE_LABEL, STATION_LABEL } from '../lib/pipeline';
 import { isScreenshot } from '../lib/screenshots';
 import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
 import { Dialog } from './Dialog';
-import { Field, invalidIf, useProblems } from './Field';
-import { PullList, type PullChoice } from './RunDetail';
+import { Field, invalidIf, useProblems, type Invalid } from './Field';
 import { Screenshots } from './Screenshots';
 import { Icon, StatusBadge } from './ui';
 
@@ -108,20 +108,26 @@ function PlansUnderReview({ ticket }: { ticket: Decided }): ReactNode {
   );
 }
 
-// NOTE: undefined when there is nothing to choose: another decision, or fewer than two left to merge.
 type Merge = PullChoice & { chosen: PullRequest[]; total: number };
 
+const isCodeReview = (kind?: GateKind): boolean => kind === 'code_review';
+
+const isApproval = (decision: GateDecision): boolean => decision === 'approved';
+
+const hasSeveral = (pulls: PullRequest[]): boolean => pulls.length > 1;
+
+// NOTE: undefined when there is nothing to choose: another decision, or fewer than two left to merge.
 function useMergeChoice(ticket: Decided, decision: GateDecision): Merge | undefined {
   const [skipped, setSkipped] = useState<string[]>([]);
   const open: PullRequest[] = (ticket.pull_requests ?? []).filter(({ merged }) => !merged);
-  const isMerge: boolean = ticket.gate?.kind === 'code_review' && decision === 'approved';
+  const isMerge: boolean = isCodeReview(ticket.gate?.kind) && isApproval(decision);
   const isChosen = (pull: PullRequest): boolean => !skipped.includes(pullName(pull));
   const onToggle = (pull: PullRequest): void => {
     const name: string = pullName(pull);
     setSkipped((now) => (now.includes(name) ? now.filter((n) => n !== name) : [...now, name]));
   };
 
-  if (!isMerge || open.length < 2) return undefined;
+  if (!isMerge || !hasSeveral(open)) return undefined;
 
   const merge: Merge = {
     chosen: open.filter(isChosen),
@@ -135,11 +141,13 @@ function useMergeChoice(ticket: Decided, decision: GateDecision): Merge | undefi
 
 const isAll = ({ chosen, total }: Merge): boolean => chosen.length === total;
 
+const isNoneChosen = ({ chosen }: Merge): boolean => chosen.length === 0;
+
 const countOf = (merge: Merge): string =>
   isAll(merge) ? `all ${merge.total}` : `${merge.chosen.length} of ${merge.total}`;
 
 function mergeHint(merge: Merge): string {
-  if (!merge.chosen.length) return 'Choose at least one pull request to merge.';
+  if (isNoneChosen(merge)) return 'Choose at least one pull request to merge.';
 
   const merges: string = `Forge merges ${countOf(merge)} open pull requests.`;
   const hint: string = isAll(merge)
@@ -155,13 +163,41 @@ const keysOf = (merge?: Merge): PullRequestKey[] | undefined =>
     ? merge.chosen.map(({ repository, number }) => ({ repository, number }))
     : undefined;
 
-/** What to say once forge took the approval; without `now`, the ticket could not be read after it. */
-function approvedOutcome(key: string, chosen: PullRequestKey[], now?: Ticket): string {
-  const outcome: string = now
-    ? partialOutcome(now, chosen)
-    : `${key}: approved, forge is merging what you chose.`;
+const isMissingChange = (decision: GateDecision, comment: string): boolean =>
+  decision === 'changes_requested' && !comment;
 
-  return outcome;
+const isTooLong = (comment: string): boolean => comment.length > 10000;
+
+function problemsOf(decision: GateDecision, comment: string): Invalid | undefined {
+  const invalid: Invalid | undefined = invalidIf({
+    ...(isMissingChange(decision, comment) && { comment: 'Say what to change.' }),
+    ...(isTooLong(comment) && { comment: 'A comment can be at most 10,000 characters.' }),
+  });
+
+  return invalid;
+}
+
+function toDecision(status: GateDecision, comment: string, merge?: Merge): DecideGate {
+  const pull_requests: PullRequestKey[] | undefined = keysOf(merge);
+  const decision: DecideGate = {
+    status,
+    ...(comment && { comment }),
+    ...(pull_requests && { pull_requests }),
+  };
+
+  return decision;
+}
+
+/** What to say once forge took the decision; without `now`, the ticket was not read after it. */
+function outcomeOf(
+  { key, gate }: Decided,
+  { status, pull_requests }: DecideGate,
+  now?: Ticket,
+): string {
+  if (now && pull_requests) return partialOutcome(now, pull_requests);
+  if (now) return moveOutcome(now, 'done');
+  if (pull_requests) return `${key}: approved, forge is merging what you chose.`;
+  return `${key}: ${gate && CHOICES[gate.kind][status]?.done}.`;
 }
 
 const isUnknownChoice = (message: string): boolean =>
@@ -246,45 +282,35 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
   const choices = CHOICES[gate.kind];
   const offered: GateDecision[] = GATE_DECISIONS.filter((d) => choices[d]);
 
-  const isNoneChosen: boolean = merge?.chosen.length === 0;
+  const isBlocked: boolean = !!merge && isNoneChosen(merge);
   const label: string | undefined = choices[choice]?.label;
   const action: string | undefined = merge ? `${label} ${countOf(merge)}` : label;
 
-  const submit = (e: FormEvent<HTMLFormElement>) => {
+  const submit = (e: FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
-    if (isNoneChosen) return;
-    const comment = String(new FormData(e.currentTarget).get('comment') ?? '').trim();
-    const invalid = invalidIf({
-      ...(choice === 'changes_requested' && !comment && { comment: 'Say what to change.' }),
-      ...(comment.length > 10000 && { comment: 'A comment can be at most 10,000 characters.' }),
-    });
+    if (isBlocked) return;
+    const comment: string = String(new FormData(e.currentTarget).get('comment') ?? '').trim();
+    const invalid: Invalid | undefined = problemsOf(choice, comment);
     if (invalid) {
       setProblems(invalid.problems);
       nudge(e.currentTarget, invalid.problems);
       return;
     }
     // NOTE: forge takes an approve even when the merge then fails, so ask where the ticket is.
-    const merges: boolean = gate.kind === 'code_review' && choice === 'approved';
-    const pull_requests: PullRequestKey[] | undefined = keysOf(merge);
+    const merges: boolean = isCodeReview(gate.kind) && isApproval(choice);
+    const body: DecideGate = toDecision(choice, comment, merge);
     decide.mutate(
-      {
-        ...(merges && { ticketId: ticket.id }),
-        gateId: gate.id,
-        body: {
-          status: choice,
-          ...(comment && { comment }),
-          ...(pull_requests && { pull_requests }),
-        },
-      },
+      { ...(merges && { ticketId: ticket.id }), gateId: gate.id, body },
       {
         onSuccess: (now) => {
-          const outcome: string = now
-            ? moveOutcome(now, 'done')
-            : `${ticket.key}: ${choices[choice]?.done}.`;
-          toast(pull_requests ? approvedOutcome(ticket.key, pull_requests, now) : outcome);
+          const outcome: string = outcomeOf(ticket, body, now);
+          toast(outcome);
           onClose();
         },
-        onError: (refusal: Error) => setProblems({ form: refusalOf(refusal.message, ticket) }),
+        onError: (refusal: Error) => {
+          const form: string = refusalOf(refusal.message, ticket);
+          setProblems({ form });
+        },
       },
     );
   };
@@ -368,7 +394,7 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
           <button
             type="submit"
             className={cx('btn', choice === 'rejected' ? 'btn-danger' : 'btn-pri')}
-            disabled={decide.isPending || isNoneChosen}
+            disabled={decide.isPending || isBlocked}
           >
             {decide.isPending ? 'Sending…' : action}
           </button>
