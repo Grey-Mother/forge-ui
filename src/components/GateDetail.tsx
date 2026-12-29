@@ -1,10 +1,12 @@
+import { Fragment } from 'react';
 import { useNameOf } from '../api/queries';
-import type { Gate, GateDecision, Ticket } from '../api/types';
+import type { Gate, GateDecision, PullRequest, PullRequestKey, Ticket } from '../api/types';
+import { isSamePull, pullName } from '../lib/board';
 import { ago, dateTime, duration } from '../lib/format';
 import { GATE_AFTER, type PassNode } from '../lib/passes';
 import { GATE_LABEL } from '../lib/pipeline';
 import { Markdown } from './Markdown';
-import { Detail } from './RunDetail';
+import { Detail, OutLink } from './RunDetail';
 import { Avatar } from './ui';
 
 /** How a gate stands, in words and in its colour. */
@@ -21,8 +23,26 @@ const DID: Record<GateDecision, string> = {
   rejected: 'rejected it',
 };
 
-/** What forge did on the decision. `again`: another gate followed on the same work. */
-function outcome(ticket: Ticket, { kind, status }: Gate, again: boolean): string {
+/** Whether forge merged all an approval was for before it opened the next gate. */
+function isMergedBy(ticket: Ticket, { pull_requests }: Gate, next: Gate): boolean {
+  const isMerged = (key: PullRequestKey): boolean => {
+    const merged: string | undefined = findPull(ticket, key)?.merged;
+    const isInTime: boolean = !!merged && Date.parse(merged) <= Date.parse(next.created);
+
+    return isInTime;
+  };
+
+  const isAllMerged: boolean = !!pull_requests && pull_requests.every(isMerged);
+
+  return isAllMerged;
+}
+
+const findPull = (ticket: Ticket, key: PullRequestKey): PullRequest | undefined =>
+  ticket.pull_requests?.find((pull) => isSamePull(pull, key));
+
+/** What forge did on the decision. `next`: the gate that followed on the same work. */
+function outcome(ticket: Ticket, gate: Gate, next?: Gate): string {
+  const { kind, status }: Gate = gate;
   const isPlan: boolean = kind === 'plan_approval';
   if (status === 'changes_requested') return `Went back to ${isPlan ? 'Plan' : 'Build'}.`;
   if (status === 'rejected')
@@ -30,15 +50,32 @@ function outcome(ticket: Ticket, { kind, status }: Gate, again: boolean): string
       ? 'The ticket was cancelled.'
       : 'The ticket was cancelled and its unmerged pull requests were closed.';
   if (isPlan) return 'The build agent was asked to start.';
-  if (again) return 'The merge failed, so the gate opened again.';
+  if (next && isMergedBy(ticket, gate, next))
+    return 'Forge merged them, and the ticket waited for a decision on the rest.';
+  if (next) return 'The merge failed, so the gate opened again.';
   return ticket.status === 'in_progress'
     ? 'Forge is merging the pull requests.'
     : 'The pull requests were merged.';
 }
 
-function Decision({ ticket, gate, again }: { ticket: Ticket; gate: Gate; again: boolean }) {
+/** What an approval was for, each a link while the ticket still has it. */
+function ApprovedPulls({ ticket, keys }: { ticket: Ticket; keys: PullRequestKey[] }) {
+  return (
+    <p>
+      For{' '}
+      {keys.map((key, i) => (
+        <Fragment key={pullName(key)}>
+          {i > 0 && ', '}
+          <OutLink href={findPull(ticket, key)?.url}>{pullName(key)}</OutLink>
+        </Fragment>
+      ))}
+    </p>
+  );
+}
+
+function Decision({ ticket, gate, next }: { ticket: Ticket; gate: Gate; next?: Gate }) {
   const nameOf = useNameOf();
-  const { status, decided, decided_by, comment } = gate;
+  const { status, decided, decided_by, comment, pull_requests } = gate;
   const decider: string | undefined = decided_by && nameOf(decided_by);
   if (status === 'open' || !decided)
     return (
@@ -62,7 +99,8 @@ function Decision({ ticket, gate, again }: { ticket: Ticket; gate: Gate; again: 
             <Markdown>{comment}</Markdown>
           </blockquote>
         )}
-        <p>{outcome(ticket, gate, again)}</p>
+        {pull_requests && <ApprovedPulls ticket={ticket} keys={pull_requests} />}
+        <p>{outcome(ticket, gate, next)}</p>
         <p className="text-muted text-caption">
           <time dateTime={decided}>{dateTime(decided)}</time>, {ago(decided)}. Waited{' '}
           {duration(Date.parse(decided) - Date.parse(gate.created))} for a decision.
@@ -85,7 +123,7 @@ export function GateDetail({ ticket, node }: { ticket: Ticket; node: PassNode })
     >
       <ol className="grid grid-cols-1 gap-5">
         {node.gates.map((gate, i) => (
-          <Decision key={gate.id} ticket={ticket} gate={gate} again={i < node.gates.length - 1} />
+          <Decision key={gate.id} ticket={ticket} gate={gate} next={node.gates[i + 1]} />
         ))}
       </ol>
     </Detail>

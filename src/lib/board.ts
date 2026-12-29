@@ -1,7 +1,9 @@
 import type {
   RunSummary,
+  PullRequestKey,
   TicketSummary,
   TicketStatus,
+  PullRequest,
   UpdateTicket,
   LinkedTicket,
   GateKind,
@@ -303,6 +305,32 @@ export function moveOutcome(t: Outcome, to: ColumnId): string {
   if (mergeError) return `${t.key} was approved, but its merge failed: ${mergeError}`;
   if (merging) return `${t.key} is approved. Forge is still merging it.`;
   return `${t.key} did not move to ${columnName(to)}; it is ${t.status} at ${t.station}.`;
+}
+
+export const isSamePull = (a: PullRequestKey, b: PullRequestKey): boolean =>
+  a.number === b.number && a.repository.toLowerCase() === b.repository.toLowerCase();
+
+export const pullName = ({ repository, number }: PullRequestKey): string =>
+  `${repository}#${number}`;
+
+/**
+ * What to say after an approval of only some pull requests. It looks at those alone, as an old
+ * merge error of one nobody chose says nothing about this approval.
+ */
+export function partialOutcome(t: Outcome, chosen: PullRequestKey[]): string {
+  const pulls: PullRequest[] = t.pull_requests ?? [];
+  const isChosen = (pull: PullRequest): boolean => chosen.some((key) => isSamePull(key, pull));
+  const approved: PullRequest[] = pulls.filter(isChosen);
+  const rest: PullRequest[] = pulls.filter((pull) => !isChosen(pull) && !pull.merged);
+  const isMerged: boolean = approved.length > 0 && approved.every(({ merged }) => merged);
+  const total: number = approved.length + rest.length;
+
+  if (isMerged && rest.length)
+    return `${t.key}: ${approved.length} of ${total} merged. It waits for a decision on the rest.`;
+
+  const outcome: string = moveOutcome({ ...t, pull_requests: approved }, 'done');
+
+  return outcome;
 }
 
 const PLAIN: [string, string][] = [

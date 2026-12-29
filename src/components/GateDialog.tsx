@@ -3,8 +3,8 @@ import { Link } from 'react-router';
 import { useDecideGate } from '../api/queries';
 import { GATE_DECISIONS } from '../api/types';
 import type { ArtifactSummary, GateDecision, GateKind, TicketSummary } from '../api/types';
-import type { RunSummary } from '../api/types';
-import { moveOutcome, plainReason } from '../lib/board';
+import type { PullRequest, PullRequestKey, RunSummary, Ticket } from '../api/types';
+import { moveOutcome, partialOutcome, plainReason, pullName } from '../lib/board';
 import { ago, cx, money } from '../lib/format';
 import { nudge } from '../lib/nudge';
 import { GATE_LABEL, STATION_LABEL } from '../lib/pipeline';
@@ -13,7 +13,7 @@ import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
 import { Dialog } from './Dialog';
 import { Field, invalidIf, useProblems } from './Field';
-import { PullList } from './RunDetail';
+import { PullList, type PullChoice } from './RunDetail';
 import { Screenshots } from './Screenshots';
 import { Icon, StatusBadge } from './ui';
 
@@ -108,13 +108,85 @@ function PlansUnderReview({ ticket }: { ticket: Decided }): ReactNode {
   );
 }
 
-function CodeUnderReview({ ticket }: { ticket: Decided }): ReactNode {
+// NOTE: undefined when there is nothing to choose: another decision, or fewer than two left to merge.
+type Merge = PullChoice & { chosen: PullRequest[]; total: number };
+
+function useMergeChoice(ticket: Decided, decision: GateDecision): Merge | undefined {
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const open: PullRequest[] = (ticket.pull_requests ?? []).filter(({ merged }) => !merged);
+  const isMerge: boolean = ticket.gate?.kind === 'code_review' && decision === 'approved';
+  const isChosen = (pull: PullRequest): boolean => !skipped.includes(pullName(pull));
+  const onToggle = (pull: PullRequest): void => {
+    const name: string = pullName(pull);
+    setSkipped((now) => (now.includes(name) ? now.filter((n) => n !== name) : [...now, name]));
+  };
+
+  if (!isMerge || open.length < 2) return undefined;
+
+  const merge: Merge = {
+    chosen: open.filter(isChosen),
+    total: open.length,
+    isChosen,
+    onToggle,
+  };
+
+  return merge;
+}
+
+const isAll = ({ chosen, total }: Merge): boolean => chosen.length === total;
+
+const countOf = (merge: Merge): string =>
+  isAll(merge) ? `all ${merge.total}` : `${merge.chosen.length} of ${merge.total}`;
+
+function mergeHint(merge: Merge): string {
+  if (!merge.chosen.length) return 'Choose at least one pull request to merge.';
+
+  const merges: string = `Forge merges ${countOf(merge)} open pull requests.`;
+  const hint: string = isAll(merge)
+    ? merges
+    : `${merges} The ticket keeps waiting for a decision on the rest.`;
+
+  return hint;
+}
+
+// NOTE: only when some are left out, so approving all also works with a forge that cannot choose.
+const keysOf = (merge?: Merge): PullRequestKey[] | undefined =>
+  merge && !isAll(merge)
+    ? merge.chosen.map(({ repository, number }) => ({ repository, number }))
+    : undefined;
+
+/** What to say once forge took the approval; without `now`, the ticket could not be read after it. */
+function approvedOutcome(key: string, chosen: PullRequestKey[], now?: Ticket): string {
+  const outcome: string = now
+    ? partialOutcome(now, chosen)
+    : `${key}: approved, forge is merging what you chose.`;
+
+  return outcome;
+}
+
+const isUnknownChoice = (message: string): boolean =>
+  message.includes("additional properties 'pull_requests'");
+
+function refusalOf(message: string, ticket: Decided): string {
+  const reason: string = isUnknownChoice(message)
+    ? 'This forge cannot approve only some pull requests yet, so nothing was merged. Update forge, or approve all of them.'
+    : plainReason(message, ticket);
+
+  return reason;
+}
+
+function CodeUnderReview({ ticket, merge }: { ticket: Decided; merge?: Merge }): ReactNode {
   return (
     <>
       {ticket.pull_requests?.length ? (
-        <PullList pulls={ticket.pull_requests} />
+        <PullList pulls={ticket.pull_requests} choice={merge} />
       ) : (
         <span className="text-muted">No pull requests.</span>
+      )}
+      {merge && (
+        <p role="status" className="text-muted text-caption">
+          {mergeHint(merge)}
+        </p>
       )}
       {hasScreenshots(ticket) && (
         <section aria-label="Screenshots" className="mt-2.5 grid grid-cols-1 gap-1.5">
@@ -127,7 +199,7 @@ function CodeUnderReview({ ticket }: { ticket: Decided }): ReactNode {
 }
 
 /** What the person reads before deciding: the plan, the pull requests and what they change on screen, or the cost. */
-function UnderReview({ ticket, kind }: { ticket: Decided; kind: GateKind }) {
+function UnderReview({ ticket, kind, merge }: { ticket: Decided; kind: GateKind; merge?: Merge }) {
   if (kind === 'budget')
     return (
       <p className="text-body">
@@ -135,7 +207,7 @@ function UnderReview({ ticket, kind }: { ticket: Decided; kind: GateKind }) {
         waits to run.
       </p>
     );
-  if (kind === 'code_review') return <CodeUnderReview ticket={ticket} />;
+  if (kind === 'code_review') return <CodeUnderReview ticket={ticket} merge={merge} />;
   return <PlansUnderReview ticket={ticket} />;
 }
 
@@ -168,13 +240,19 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
   const decide = useDecideGate();
   const { problems, setProblems, onInput } = useProblems();
   const [choice, setChoice] = useState<GateDecision>('approved');
+  const merge: Merge | undefined = useMergeChoice(ticket, choice);
   const gate = ticket.gate;
   if (!gate) return null;
   const choices = CHOICES[gate.kind];
   const offered: GateDecision[] = GATE_DECISIONS.filter((d) => choices[d]);
 
+  const isNoneChosen: boolean = merge?.chosen.length === 0;
+  const label: string | undefined = choices[choice]?.label;
+  const action: string | undefined = merge ? `${label} ${countOf(merge)}` : label;
+
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (isNoneChosen) return;
     const comment = String(new FormData(e.currentTarget).get('comment') ?? '').trim();
     const invalid = invalidIf({
       ...(choice === 'changes_requested' && !comment && { comment: 'Say what to change.' }),
@@ -187,18 +265,26 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
     }
     // NOTE: forge takes an approve even when the merge then fails, so ask where the ticket is.
     const merges: boolean = gate.kind === 'code_review' && choice === 'approved';
+    const pull_requests: PullRequestKey[] | undefined = keysOf(merge);
     decide.mutate(
       {
         ...(merges && { ticketId: ticket.id }),
         gateId: gate.id,
-        body: { status: choice, ...(comment && { comment }) },
+        body: {
+          status: choice,
+          ...(comment && { comment }),
+          ...(pull_requests && { pull_requests }),
+        },
       },
       {
         onSuccess: (now) => {
-          toast(now ? moveOutcome(now, 'done') : `${ticket.key}: ${choices[choice]?.done}.`);
+          const outcome: string = now
+            ? moveOutcome(now, 'done')
+            : `${ticket.key}: ${choices[choice]?.done}.`;
+          toast(pull_requests ? approvedOutcome(ticket.key, pull_requests, now) : outcome);
           onClose();
         },
-        onError: (refusal: Error) => setProblems({ form: plainReason(refusal.message, ticket) }),
+        onError: (refusal: Error) => setProblems({ form: refusalOf(refusal.message, ticket) }),
       },
     );
   };
@@ -220,7 +306,7 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
           </div>
           <div className="grid gap-1.5">
             <span className="label">{REVIEWED[gate.kind]}</span>
-            <UnderReview ticket={ticket} kind={gate.kind} />
+            <UnderReview ticket={ticket} kind={gate.kind} merge={merge} />
           </div>
           <fieldset className="grid gap-1.5">
             <legend className="label mb-1.5">Your decision</legend>
@@ -282,9 +368,9 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
           <button
             type="submit"
             className={cx('btn', choice === 'rejected' ? 'btn-danger' : 'btn-pri')}
-            disabled={decide.isPending}
+            disabled={decide.isPending || isNoneChosen}
           >
-            {decide.isPending ? 'Sending…' : choices[choice]?.label}
+            {decide.isPending ? 'Sending…' : action}
           </button>
         </div>
       </form>

@@ -399,6 +399,61 @@ describe('moving a ticket', () => {
     ).toBe(said);
   });
 
+  const api = { repository: 'example/api', number: 7, url: 'u' };
+  const web = { repository: 'example/web', number: 9, url: 'u' };
+  const old = {
+    repository: 'example/docs',
+    number: 2,
+    url: 'u',
+    merged: '2026-12-08T09:00:00.000Z',
+  };
+  const merged = '2026-12-08T10:15:00.000Z';
+
+  it.each<{ name: string; now: Partial<TicketSummary>; said: string }>([
+    {
+      name: 'the rest merged meanwhile',
+      now: { station: 'deploy', status: 'done', pull_requests: [{ ...api, merged }] },
+      said: 'GM-007 moved to Done.',
+    },
+    {
+      name: 'the chosen one merged, whatever an earlier merge did',
+      now: { status: 'waiting', pull_requests: [old, { ...api, merged }, web] },
+      said: 'GM-007: 1 of 2 merged. It waits for a decision on the rest.',
+    },
+    {
+      name: 'the chosen one merged, and the other has an old merge error',
+      now: {
+        status: 'waiting',
+        pull_requests: [
+          { ...api, merged },
+          { ...web, merge_error: 'old' },
+        ],
+      },
+      said: 'GM-007: 1 of 2 merged. It waits for a decision on the rest.',
+    },
+    {
+      name: 'the merge of the chosen one failed',
+      now: {
+        status: 'waiting',
+        pull_requests: [
+          { ...web, merge_error: 'old' },
+          { ...api, merge_error: 'CI failed' },
+        ],
+      },
+      said: 'GM-007 was approved, but its merge failed: CI failed',
+    },
+    {
+      name: 'forge is still merging, and the other has an old merge error',
+      now: { status: 'in_progress', pull_requests: [api, { ...web, merge_error: 'old' }] },
+      said: 'GM-007 is approved. Forge is still merging it.',
+    },
+  ])('says how an approval of only one went when $name', ({ now, said }) => {
+    const after = ticket({ station: 'review', ...now });
+    const chosen = [{ repository: 'Example/API', number: 7 }];
+
+    expect(Board.partialOutcome(after, chosen)).toBe(said);
+  });
+
   it('says where a ticket is when another move did not land', () => {
     expect(Board.moveOutcome(ticket({ station: 'build', status: 'in_progress' }), 'build')).toBe(
       'GM-007 moved to Build.',
