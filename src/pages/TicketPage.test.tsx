@@ -294,6 +294,118 @@ describe('the pipeline', () => {
     });
   });
 
+  describe('the way back', () => {
+    /** From the top of a stop with all four lines to the end of who paid. */
+    const STOP: number = 102;
+    const HALF_MARK: number = 15;
+    const PLAN: RunSummary = {
+      id: 'p1',
+      station: 'plan',
+      status: 'failed',
+      attempt: 1,
+      created: '2026-12-08T09:00:00.000Z',
+      paid_by: 'gateway',
+      cost_usd: 1.5,
+    };
+    const TWO_FAILED: Partial<Ticket> = {
+      station: 'plan',
+      runs: [PLAN, { ...PLAN, id: 'p2', attempt: 2 }],
+    };
+    const ASKED_ON_PLAN: Partial<Ticket> = {
+      station: 'plan',
+      runs: [
+        { ...PLAN, status: 'succeeded' },
+        { ...PLAN, id: 'p2', attempt: 2, created: '2026-12-08T11:00:00.000Z' },
+      ],
+      gates: [
+        {
+          id: 'g1',
+          kind: 'plan_approval',
+          status: 'changes_requested',
+          created: '2026-12-08T10:00:00.000Z',
+          decided: '2026-12-08T10:30:00.000Z',
+          decided_by: 'jonas',
+          comment: 'Split it',
+        },
+      ],
+    };
+    const REVIEW_TO_BUILD: Partial<Ticket> = {
+      station: 'build',
+      runs: [
+        { ...PLAN, status: 'succeeded' },
+        { ...PLAN, id: 'b1', station: 'build', status: 'succeeded' },
+        { ...PLAN, id: 'r1', station: 'review' },
+        { ...PLAN, id: 'b2', station: 'build', attempt: 2 },
+      ],
+    };
+
+    const pixels = (size: string): number => {
+      expect(size).toMatch(/rem$/);
+      const px: number = parseFloat(size) * 16;
+
+      return px;
+    };
+    const topOf = (at: HTMLElement): number => pixels(at.style.top);
+    const stopOf = (button: HTMLElement): number => topOf(button.closest('li')!);
+
+    it('keeps its mark clear of a failed run that says who paid', async () => {
+      renderTicket(TWO_FAILED);
+      const pipeline: Within = await pipelineOf();
+      const first: HTMLElement = pipeline.getByRole('button', { name: /^Plan #1/ });
+      expect(first).toHaveTextContent('LiteLLM');
+      expect(pipeline.getByRole('button', { name: /^Plan #2/ })).toHaveTextContent('LiteLLM');
+
+      const loop: HTMLElement = pipeline.getByText('↺').closest('li')!;
+      const mark: HTMLElement = loop.querySelector<HTMLElement>(':scope > span')!;
+      expect(topOf(mark) - HALF_MARK).toBeGreaterThanOrEqual(stopOf(first) + STOP);
+    });
+
+    it('leaves room for all four lines under the last stop', async () => {
+      renderTicket(TWO_FAILED);
+      const pipeline: Within = await pipelineOf();
+      const last: HTMLElement = pipeline.getByRole('button', { name: /^Plan #2/ });
+      const flow: HTMLElement = pipeline.getByRole('list', { name: 'Runs' }).parentElement!;
+      expect(pixels(flow.style.height)).toBeGreaterThanOrEqual(stopOf(last) + STOP);
+    });
+
+    it('keeps the avatar of who asked for changes clear of the run, and opens the decision', async () => {
+      const user = userEvent.setup();
+      renderTicket(ASKED_ON_PLAN);
+      const pipeline: Within = await pipelineOf();
+      const first: HTMLElement = pipeline.getByRole('button', { name: /^Plan #1/ });
+      expect(first).toHaveTextContent('LiteLLM');
+
+      const mark: HTMLElement = pipeline.getByRole('button', {
+        name: /^Plan approval: changes requested by \u2068jonas\u2069, /,
+      });
+      expect(topOf(mark.parentElement!) - HALF_MARK).toBeGreaterThanOrEqual(stopOf(first) + STOP);
+      await user.click(mark);
+      expect(pipeline.getByRole('region', { name: 'Plan approval' })).toHaveTextContent(
+        'jonas asked for changes',
+      );
+    });
+
+    it.each([
+      {
+        name: 'the same station',
+        ticket: TWO_FAILED,
+        way: 'M228 24H276A45 45 0 0 1 321 69V99A45 45 0 0 1 276 144H180A45 45 0 0 0 135 189V219A45 45 0 0 0 180 264H228',
+      },
+      {
+        name: 'an earlier station',
+        ticket: REVIEW_TO_BUILD,
+        way: 'M532 24H580A45 45 0 0 1 625 69V99A45 45 0 0 1 580 144H332A45 45 0 0 0 287 189V219A45 45 0 0 0 332 264H380',
+      },
+    ])('goes from stop to stop with round turns, to $name', async ({ ticket, way }) => {
+      renderTicket(ticket);
+      await pipelineOf();
+      const lines: (string | null)[] = [
+        ...document.querySelectorAll('.flow path[stroke-dasharray="4 4"]'),
+      ].map((line) => line.getAttribute('d'));
+      expect(lines).toEqual([way]);
+    });
+  });
+
   it('adds up the cost of each station and of the ticket', async () => {
     // NOTE: not what the stations add up to, so it shows where the total is read from.
     renderTicket({ ...COSTS, cost_usd: 5.5 }, { runs: RUNS });
