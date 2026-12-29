@@ -208,7 +208,7 @@ The image is nginx serving the static build. It sends `/api/v1/`, `/api/health`,
 - **Keep `/etc/nginx/conf.d` writable.** nginx's config is written there at startup. With a read-only root and no `emptyDir` there, the container exits with "can't create /etc/nginx/conf.d/default.conf".
 - **Forge's name must resolve when nginx starts**, or the container exits and Kubernetes starts it again. After that nginx keeps the address, so point it at a Service, not at a pod.
 - **Tickets that wait for others need a forge newer than 1.9.1.** Release that forge first. With an older one the UI shows no links, no "Ready to start" and no question.
-- **Approving only some pull requests needs a forge newer than 1.9.1.** Release that forge first. An older one refuses the choice and merges nothing, and the dialog says so; approving all of them still works.
+- **Approving only some pull requests needs a forge newer than 1.11.0.** Release that forge first. An older one refuses the choice and merges nothing, and the dialog says so; approving all of them still works.
 - **It needs a forge with sign-in.** Forge signs people in and checks their role on every request; this UI and its nginx hold no secret and decide nothing. With an older forge the UI cannot find out who you are and shows an error instead of the board. The MCP part of Settings needs a forge that has `/mcp` and personal tokens, and AI plans one that has `/v1/users/me/ai-credentials`, so release that forge first.
 - **nginx keeps the agents' routes from browsers.** Forge answers its run routes, the one that gives a run its AI plan token among them, and the budget without a sign-in, for the agent pods and the runner controller in the cluster. nginx answers `404` for those, and for anything else under `/api/`.
 
