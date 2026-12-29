@@ -127,6 +127,20 @@ it("opens a picked agent's prompt, and Escape closes the sheet, then the agent",
   expect(screen.getByText('Pick an agent to see it')).toBeVisible();
 });
 
+it('heads the prompt with its name and "Open ↗", outside the text that scrolls', async () => {
+  const user: UserEvent = userEvent.setup();
+  renderPage();
+  await user.click(await screen.findByRole('button', { name: /^1\. Plan agent/ }));
+  const card = within(screen.getByRole('complementary', { name: 'Agent' }));
+  expect(card.getByText('System prompt')).toBeVisible();
+
+  const text: HTMLElement = card.getByText('The prompt of Plan agent.');
+  const scroller: HTMLElement = text.closest<HTMLElement>('.overflow-y-auto')!;
+  expect(scroller).toBeInTheDocument();
+  expect(scroller).not.toContainElement(card.getByText('System prompt'));
+  expect(scroller).not.toContainElement(card.getByRole('button', { name: 'Open ↗' }));
+});
+
 it('keeps changes in a draft, undoes one, and sends the rest as one R3 ticket', async () => {
   const user = userEvent.setup();
   const fetch = renderPage();
@@ -143,6 +157,7 @@ it('keeps changes in a draft, undoes one, and sends the rest as one R3 ticket', 
   );
   expect(screen.getByText('Edited · in your draft, not live yet')).toBeVisible();
   await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+  expect(card.getByRole('button', { name: 'Edited · Open ↗' })).toBeVisible();
 
   const draft = within(screen.getByRole('region', { name: 'Draft' }));
   await user.click(draft.getByRole('button', { name: /3 unsaved changes/ }));
