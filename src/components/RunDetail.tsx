@@ -13,9 +13,9 @@ import type {
 import { openable } from '../lib/artifacts';
 import { ago, cx, dateTime, duration } from '../lib/format';
 import { TOKEN_FIELDS, isRunning, passLabel, paymentOf } from '../lib/passes';
-import { isAgentOn, isOnPlan, spentOn } from '../lib/passes';
 import type { PassState, PassNode, Payment } from '../lib/passes';
 import { channelName, type StepState } from '../lib/pipeline';
+import { isAgentOn, isOnPlan, spentOn } from '../lib/passes';
 import { ArtifactLink } from './ArtifactLink';
 import { FoldedMarkdown, Markdown } from './Markdown';
 import { RunLog } from './RunLog';

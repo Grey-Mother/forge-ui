@@ -19,10 +19,10 @@ import { useCallback, useMemo, useState } from 'react';
 import type { ColumnId, TicketAction } from '../lib/board';
 import { settleArtifact, type ArtifactEdit } from '../lib/drafts';
 import { RUN_LOG_SETTLE_MS } from '../lib/constants';
-import { isAgentOn } from '../lib/passes';
 import { namesByEmail } from '../lib/people';
 import { leaveEverywhere } from '../lib/signIn';
 import { askStartAnyway } from '../lib/startAnyway';
+import { isAgentOn } from '../lib/passes';
 import { toast } from '../lib/toast';
 import * as api from './index';
 import type {

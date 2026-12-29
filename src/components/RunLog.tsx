@@ -175,6 +175,7 @@ export function RunLog({
   const { log, missing, error }: RunLogRead = useRunLog(ticketId, run);
   const [chosen, setChosen]: [boolean | undefined, Dispatch<SetStateAction<boolean | undefined>>] =
     useState<boolean>();
+
   const open: boolean = chosen ?? OPEN_AT_FIRST[run.status];
   const unread: boolean = !log && (missing || !error);
   if (unread) return asToday;

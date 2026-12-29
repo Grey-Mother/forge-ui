@@ -1,10 +1,10 @@
-import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { act, fireEvent, render, screen, type RenderResult } from '@testing-library/react';
-import type { RunEvent, RunStatus, RunSummary } from '../api/types';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
-import type { ReactElement } from 'react';
+import type { RunEvent, RunStatus, RunSummary } from '../api/types';
 import { createQueryClient } from '../api/queries';
+import type { ReactElement } from 'react';
 import { setPref } from '../lib/prefs';
 import { RunLog } from './RunLog';
 
@@ -63,6 +63,7 @@ describe('the log of a run', () => {
         <RunLog ticketId="t1" run={of} asToday={<p>as today</p>} />
       </QueryClientProvider>
     );
+
     const { rerender }: RenderResult = render(tree(run));
 
     return (next: RunSummary): void => rerender(tree(next));
@@ -71,6 +72,7 @@ describe('the log of a run', () => {
   const pass = (ms: number): Promise<unknown> => act(() => vi.advanceTimersByTimeAsync(ms));
   const lines = (): (string | null)[] =>
     screen.getAllByRole('listitem').map((li) => li.textContent);
+
   const summary = (): Promise<HTMLElement> => screen.findByText('log · attempt 3');
 
   it('shows steps and errors with counts, then every call, and remembers the choice', async () => {
@@ -82,6 +84,7 @@ describe('the log of a run', () => {
         event(3, 'error', 'shell pnpm test (exit code 1)'),
       ],
     };
+
     show(runAs('running'));
     await screen.findByText('1 file read');
     expect(lines()[2]).toContain('! Error: shell pnpm test (exit code 1)');
@@ -194,7 +197,7 @@ describe('the log of a run', () => {
   });
 
   it('shows markup and links as the text they are', async () => {
-    const text = '<img src=x onerror=alert(1)> [docs](http://example.com) **now**';
+    const text: string = '<img src=x onerror=alert(1)> [docs](http://example.com) **now**';
     forge = { has_events: true, events: [event(1, 'step', text)] };
     show(runAs('running'));
     expect(await screen.findByText(text)).toBeInTheDocument();
@@ -207,6 +210,7 @@ describe('the log of a run', () => {
     const height: MockInstance<() => number> = vi
       .spyOn(Element.prototype, 'scrollHeight', 'get')
       .mockReturnValue(1000);
+
     vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(300);
     forge = { has_events: true, events: [event(1, 'step', 'First')] };
     show(runAs('running'));
