@@ -33,6 +33,7 @@ describe('shortLines', () => {
       ['tool', 'edit a'],
       ['tool', 'edit b'],
     );
+
     expect(shortLines(all)).toEqual([
       all[0],
       { type: 'tools', seq: 2, text: '1 file read' },

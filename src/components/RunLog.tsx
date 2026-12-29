@@ -1,7 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, ReactNode, RefObject, SetStateAction, UIEvent } from 'react';
 import type { RunEvent, RunEventList, RunStatus, RunSummary } from '../api/types';
 import { LAST_ACTIVITY_TICK_MS, LOG_END_SLACK_PX } from '../lib/constants';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useRunLog, type RunLogRead } from '../api/queries';
 import { clock, cx, duration, plural } from '../lib/format';
 import { shortLines, type LogLine } from '../lib/runLog';
@@ -173,7 +173,8 @@ export function RunLog({
   asToday: ReactNode;
 }): ReactNode {
   const { log, missing, error }: RunLogRead = useRunLog(ticketId, run);
-  const [chosen, setChosen] = useState<boolean>();
+  const [chosen, setChosen]: [boolean | undefined, Dispatch<SetStateAction<boolean | undefined>>] =
+    useState<boolean>();
   const open: boolean = chosen ?? OPEN_AT_FIRST[run.status];
   const unread: boolean = !log && (missing || !error);
   if (unread) return asToday;

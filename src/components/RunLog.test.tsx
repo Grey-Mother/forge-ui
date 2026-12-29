@@ -1,8 +1,9 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { act, fireEvent, render, screen, type RenderResult } from '@testing-library/react';
 import type { RunEvent, RunStatus, RunSummary } from '../api/types';
-import userEvent from '@testing-library/user-event';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
+import type { ReactElement } from 'react';
 import { createQueryClient } from '../api/queries';
 import { setPref } from '../lib/prefs';
 import { RunLog } from './RunLog';
@@ -28,9 +29,9 @@ describe('the log of a run', () => {
       'fetch',
       vi.fn((url: string) => {
         asked.push(url);
-        const after = Number(url.split('after=')[1]);
+        const after: number = Number(url.split('after=')[1]);
         const { events, has_events, status } = forge;
-        const data = events.filter((e) => e.seq > after);
+        const data: RunEvent[] = events.filter((e) => e.seq > after);
         return Promise.resolve(
           status
             ? new Response(JSON.stringify({ description: 'Database too slow' }), { status })
@@ -55,21 +56,22 @@ describe('the log of a run', () => {
     ...(finished && { finished }),
   });
 
-  function show(run: RunSummary) {
+  function show(run: RunSummary): (next: RunSummary) => void {
     const client: QueryClient = createQueryClient();
-    const tree = (of: RunSummary) => (
+    const tree = (of: RunSummary): ReactElement => (
       <QueryClientProvider client={client}>
         <RunLog ticketId="t1" run={of} asToday={<p>as today</p>} />
       </QueryClientProvider>
     );
-    const { rerender } = render(tree(run));
+    const { rerender }: RenderResult = render(tree(run));
 
-    return (next: RunSummary) => rerender(tree(next));
+    return (next: RunSummary): void => rerender(tree(next));
   }
 
-  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
-  const lines = () => screen.getAllByRole('listitem').map((li) => li.textContent);
-  const summary = () => screen.findByText('log · attempt 3');
+  const pass = (ms: number): Promise<unknown> => act(() => vi.advanceTimersByTimeAsync(ms));
+  const lines = (): (string | null)[] =>
+    screen.getAllByRole('listitem').map((li) => li.textContent);
+  const summary = (): Promise<HTMLElement> => screen.findByText('log · attempt 3');
 
   it('shows steps and errors with counts, then every call, and remembers the choice', async () => {
     forge = {
@@ -86,7 +88,7 @@ describe('the log of a run', () => {
     expect(screen.queryByText('read a.ts')).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Log lines' })).toHaveAttribute('tabindex', '0');
 
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user: UserEvent = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     screen.getByRole('radio', { name: 'Short' }).focus();
     await user.keyboard('{ArrowRight}');
     expect(screen.getByRole('radio', { name: 'All' })).toBeChecked();
@@ -110,7 +112,7 @@ describe('the log of a run', () => {
 
   it('keeps asking for 30 seconds after the run ended, then stops', async () => {
     forge = { has_events: true, events: [event(1, 'step', 'First')] };
-    const rerender = show(runAs('running'));
+    const rerender: (next: RunSummary) => void = show(runAs('running'));
     await screen.findByText('First');
     rerender(runAs('failed', new Date(NOW).toISOString()));
     expect(screen.queryByText(/Last activity/)).not.toBeInTheDocument();
@@ -132,7 +134,7 @@ describe('the log of a run', () => {
   ] as const)('opens the log of a $status run: $open', async ({ status, open }) => {
     forge = { has_events: true, events: [event(1, 'step', 'First')] };
     show(runAs(status, '2026-12-28T14:00:00.000Z'));
-    const title = await summary();
+    const title: HTMLElement = await summary();
     expect(!!screen.queryByText('First')).toBe(open);
     fireEvent.click(title);
     expect(!!screen.queryByText('First')).toBe(!open);
@@ -202,11 +204,13 @@ describe('the log of a run', () => {
 
   it('stops following once the person scrolls up, until Jump to latest', async () => {
     // NOTE: jsdom lays nothing out, so the box says how tall it is.
-    const height = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(1000);
+    const height: MockInstance<() => number> = vi
+      .spyOn(Element.prototype, 'scrollHeight', 'get')
+      .mockReturnValue(1000);
     vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(300);
     forge = { has_events: true, events: [event(1, 'step', 'First')] };
     show(runAs('running'));
-    const box = await screen.findByRole('region', { name: 'Log lines' });
+    const box: HTMLElement = await screen.findByRole('region', { name: 'Log lines' });
     expect(box.scrollTop).toBe(1000);
 
     height.mockReturnValue(1100);

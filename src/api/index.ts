@@ -244,9 +244,8 @@ export const listRunEvents = (
   after: number,
 ): Promise<Types.RunEventList> => {
   const run: string = `/v1/tickets/${encodeURIComponent(ticketId)}/runs/${encodeURIComponent(runId)}`;
-  const list: Promise<Types.RunEventList> = request<Types.RunEventList>(
-    `${run}/events?after=${after}`,
-  );
+  const path: string = `${run}/events?after=${after}`;
+  const list: Promise<Types.RunEventList> = request<Types.RunEventList>(path);
 
   return list;
 };

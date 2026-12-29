@@ -124,6 +124,7 @@ function renderTicket(
       // NOTE: a forge without run logs; RunLog.test.tsx has one with them.
       if (url.includes('/events?'))
         return Promise.resolve(new Response('Not Found', { status: 404 }));
+
       const runId = /\/runs\/([^/]+)$/.exec(url)?.[1];
       if (runId) {
         const has = runs[runId] ?? 404;

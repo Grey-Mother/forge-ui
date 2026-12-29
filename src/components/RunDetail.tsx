@@ -13,15 +13,8 @@ import type {
 } from '../api/types';
 import { openable } from '../lib/artifacts';
 import { ago, cx, dateTime, duration } from '../lib/format';
-import {
-  TOKEN_FIELDS,
-  passLabel,
-  paymentOf,
-  isAgentOn,
-  isOnPlan,
-  spentOn,
-  isRunning,
-} from '../lib/passes';
+import { TOKEN_FIELDS, isRunning, passLabel, paymentOf } from '../lib/passes';
+import { isAgentOn, isOnPlan, spentOn } from '../lib/passes';
 import type { PassState, PassNode, Payment } from '../lib/passes';
 import { channelName, type StepState } from '../lib/pipeline';
 import { ArtifactLink } from './ArtifactLink';
@@ -505,7 +498,7 @@ function AgentRun({
   ticket: Ticket;
   read?: RunRead;
   isLatest: boolean;
-}) {
+}): ReactNode {
   const run: Run | undefined = read?.run;
   const queued: boolean = isQueued(record.status);
   const going: boolean = isRunning(record.status);

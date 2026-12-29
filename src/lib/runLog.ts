@@ -69,6 +69,7 @@ export function shortLines(events: RunEvent[]): LogLine[] {
       lines.push(event);
     }
   }
+
   close();
 
   return lines;
