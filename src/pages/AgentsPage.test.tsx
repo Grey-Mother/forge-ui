@@ -127,6 +127,20 @@ it("opens a picked agent's prompt, and Escape closes the sheet, then the agent",
   expect(screen.getByText('Pick an agent to see it')).toBeVisible();
 });
 
+it('heads the prompt with its name and "Open ↗", outside the text that scrolls', async () => {
+  const user: UserEvent = userEvent.setup();
+  renderPage();
+  await user.click(await screen.findByRole('button', { name: /^1\. Plan agent/ }));
+  const card = within(screen.getByRole('complementary', { name: 'Agent' }));
+  expect(card.getByText('System prompt')).toBeVisible();
+
+  const text: HTMLElement = card.getByText('The prompt of Plan agent.');
+  const scroller: HTMLElement = text.closest<HTMLElement>('.overflow-y-auto')!;
+  expect(scroller).toBeInTheDocument();
+  expect(scroller).not.toContainElement(card.getByText('System prompt'));
+  expect(scroller).not.toContainElement(card.getByRole('button', { name: 'Open ↗' }));
+});
+
 it('keeps changes in a draft, undoes one, and sends the rest as one R3 ticket', async () => {
   const user = userEvent.setup();
   const fetch = renderPage();
