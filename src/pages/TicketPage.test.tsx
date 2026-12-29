@@ -168,6 +168,8 @@ function renderTicket(
   );
   stubPlanComments(...comments).refuse = refuse;
   const qc = signedIn(role);
+  // NOTE: a refused read is tried again only after a second, about as long as a test waits.
+  if (refuse.GET) qc.setDefaultOptions({ queries: { retry: false } });
   render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[entry]}>
