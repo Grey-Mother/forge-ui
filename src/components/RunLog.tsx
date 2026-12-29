@@ -1,9 +1,12 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { Dispatch, ReactNode, RefObject, SetStateAction, UIEvent } from 'react';
 import type { RunEvent, RunEventList, RunStatus, RunSummary } from '../api/types';
+import { LAST_ACTIVITY_TICK_MS, LOG_END_SLACK_PX } from '../lib/constants';
 import { useRunLog, type RunLogRead } from '../api/queries';
-import { shortLines, type LogLine } from '../lib/runLog';
 import { clock, cx, duration, plural } from '../lib/format';
+import { shortLines, type LogLine } from '../lib/runLog';
 import { setPref, usePref } from '../lib/prefs';
+import { isRunning } from '../lib/passes';
 import { useNow } from '../lib/now';
 
 const OPEN_AT_FIRST: Record<RunStatus, boolean> = {
@@ -15,19 +18,23 @@ const OPEN_AT_FIRST: Record<RunStatus, boolean> = {
 };
 
 type Detail = 'short' | 'all';
-const DETAIL_LABEL: Record<Detail, string> = { short: 'Short', all: 'All' };
-const ACTIVITY_TICK_MS: number = 1000;
-// NOTE: a scroll position at the end can be a fraction off it.
-const END_SLACK_PX: number = 8;
 
-const isRunning = (status: RunStatus): boolean => status === 'running';
+interface Following {
+  box: RefObject<HTMLDivElement | null>;
+  follows: boolean;
+  onScroll: (e: UIEvent<HTMLDivElement>) => void;
+  jump: () => void;
+}
+
+const DETAIL_LABEL: Record<Detail, string> = { short: 'Short', all: 'All' };
+
 const isAll = (detail: string): boolean => detail === 'all';
 const isError = (line: LogLine): boolean => line.type === 'error';
 const isStep = (line: LogLine): boolean => line.type === 'step';
 const hasTime = (line: LogLine): line is RunEvent => line.type !== 'tools';
 
 // NOTE: an agent wrote the text, so it is only ever a React text node.
-function Line({ line }: { line: LogLine }) {
+function Line({ line }: { line: LogLine }): ReactNode {
   return (
     <li className="grid grid-cols-[3.5rem_minmax(0,1fr)] gap-2">
       <span className="text-muted tabular-nums">{hasTime(line) && clock(line.time)}</span>
@@ -44,10 +51,10 @@ function Line({ line }: { line: LogLine }) {
   );
 }
 
-/** The lines, in a box that follows the newest one until the person scrolls up. */
-function Lines({ lines }: { lines: LogLine[] }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [follows, setFollows] = useState(true);
+/** Keeps a box at its newest line until the person scrolls up. */
+function useFollowNewest(lines: LogLine[]): Following {
+  const box: RefObject<HTMLDivElement | null> = useRef<HTMLDivElement>(null);
+  const [follows, setFollows]: [boolean, Dispatch<SetStateAction<boolean>>] = useState(true);
   useLayoutEffect(() => {
     if (follows && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [lines, follows]);
@@ -55,13 +62,22 @@ function Lines({ lines }: { lines: LogLine[] }) {
   const onScroll = ({ currentTarget }: UIEvent<HTMLDivElement>): void => {
     const { scrollHeight, scrollTop, clientHeight } = currentTarget;
     const below: number = scrollHeight - scrollTop - clientHeight;
-    const atEnd: boolean = below < END_SLACK_PX;
+    const atEnd: boolean = below < LOG_END_SLACK_PX;
     setFollows(atEnd);
   };
+
   const jump = (): void => {
     setFollows(true);
     box.current?.focus();
   };
+
+  const following: Following = { box, follows, onScroll, jump };
+
+  return following;
+}
+
+function Lines({ lines }: { lines: LogLine[] }): ReactNode {
+  const { box, follows, onScroll, jump }: Following = useFollowNewest(lines);
 
   return (
     <>
@@ -90,15 +106,15 @@ function Lines({ lines }: { lines: LogLine[] }) {
   );
 }
 
-function LastActivity({ time }: { time: string }) {
-  const now: number = useNow(ACTIVITY_TICK_MS);
+function LastActivity({ time }: { time: string }): ReactNode {
+  const now: number = useNow(LAST_ACTIVITY_TICK_MS);
   const since: number = now - Date.parse(time);
   const quiet: string = duration(since);
 
   return <p className="text-muted text-caption">Last activity {quiet} ago</p>;
 }
 
-function DetailSwitch({ all }: { all: boolean }) {
+function DetailSwitch({ all }: { all: boolean }): ReactNode {
   const chosen: Detail = all ? 'all' : 'short';
 
   return (
@@ -129,7 +145,7 @@ function emptyText({ has_events, kept_days }: RunEventList, going: boolean): str
   return text;
 }
 
-function Events({ log, going }: { log: RunEventList; going: boolean }) {
+function Events({ log, going }: { log: RunEventList; going: boolean }): ReactNode {
   const detail: string = usePref('log');
   const all: boolean = isAll(detail);
   const lines: LogLine[] = useMemo(() => (all ? log.data : shortLines(log.data)), [log.data, all]);
@@ -155,7 +171,7 @@ export function RunLog({
   ticketId: string;
   run: RunSummary;
   asToday: ReactNode;
-}) {
+}): ReactNode {
   const { log, missing, error }: RunLogRead = useRunLog(ticketId, run);
   const [chosen, setChosen] = useState<boolean>();
   const open: boolean = chosen ?? OPEN_AT_FIRST[run.status];
@@ -169,7 +185,8 @@ export function RunLog({
         className="label hover:text-ink cursor-pointer px-3 py-2 select-none"
         onClick={(e) => {
           e.preventDefault();
-          setChosen(!open);
+          const next: boolean = !open;
+          setChosen(next);
         }}
       >
         log · attempt {run.attempt}

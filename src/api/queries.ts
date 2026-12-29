@@ -18,6 +18,7 @@ import { moveOutcome, plainReason, startedAnyway } from '../lib/board';
 import { useCallback, useMemo, useState } from 'react';
 import type { ColumnId, TicketAction } from '../lib/board';
 import { settleArtifact, type ArtifactEdit } from '../lib/drafts';
+import { RUN_LOG_SETTLE_MS } from '../lib/constants';
 import { isAgentOn } from '../lib/passes';
 import { namesByEmail } from '../lib/people';
 import { leaveEverywhere } from '../lib/signIn';
@@ -53,8 +54,6 @@ import type {
 // The orchestrator moves tickets on its own, so the board asks again every few seconds.
 const POLL_MS = 5000;
 const STATS_POLL_MS: number = 60_000;
-// NOTE: a run's last batch of events can arrive just after its end.
-const RUN_LOG_SETTLE_MS: number = 30_000;
 const LIST_KEY = ['tickets'] as const;
 const ME_KEY = ['me'] as const;
 const USERS_KEY = ['users'] as const;
@@ -461,8 +460,12 @@ export function useRunLog(ticketId: string, run: RunSummary): RunLogRead {
   const queryKey: string[] = ['run-events', ticketId, run.id];
   const { data, error } = useQuery({
     queryKey,
-    queryFn: ({ client }) =>
-      readOn(ticketId, run.id, client.getQueryData<RunEventList>(queryKey)?.data),
+    queryFn: ({ client }) => {
+      const known: RunEventList | undefined = client.getQueryData<RunEventList>(queryKey);
+      const list: Promise<RunEventList> = readOn(ticketId, run.id, known?.data);
+
+      return list;
+    },
     refetchInterval: ({ state }: { state: { error: Error | null } }) => {
       const again: boolean = !isMissing(state.error) && (!!state.error || mayGrow(run));
       const interval: number | false = again ? POLL_MS : NO_POLL;
@@ -473,9 +476,12 @@ export function useRunLog(ticketId: string, run: RunSummary): RunLogRead {
       !isMissing(error) && !isSessionError(error) && failures < MAX_RETRIES,
   });
 
-  const lastError: Error | undefined = useLastError(run.id, error, !!data);
+  const hasData: boolean = !!data;
+  const lastError: Error | undefined = useLastError(run.id, error, hasData);
   const shown: Error | undefined = error ?? lastError;
-  const read: RunLogRead = { log: data, missing: isMissing(shown ?? null), error: shown };
+  const failure: Error | null = shown ?? null;
+  const missing: boolean = isMissing(failure);
+  const read: RunLogRead = { log: data, missing, error: shown };
 
   return read;
 }

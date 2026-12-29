@@ -13,7 +13,15 @@ import type {
 } from '../api/types';
 import { openable } from '../lib/artifacts';
 import { ago, cx, dateTime, duration } from '../lib/format';
-import { TOKEN_FIELDS, passLabel, paymentOf, isAgentOn, isOnPlan, spentOn } from '../lib/passes';
+import {
+  TOKEN_FIELDS,
+  passLabel,
+  paymentOf,
+  isAgentOn,
+  isOnPlan,
+  spentOn,
+  isRunning,
+} from '../lib/passes';
 import type { PassState, PassNode, Payment } from '../lib/passes';
 import { channelName, type StepState } from '../lib/pipeline';
 import { ArtifactLink } from './ArtifactLink';
@@ -471,8 +479,6 @@ function RunFacts({
     </dl>
   );
 }
-
-const isRunning = (state: PassState): boolean => state === 'running';
 
 function AtWork({ state }: { state: PassState }): ReactNode {
   return (

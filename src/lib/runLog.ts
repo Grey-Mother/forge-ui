@@ -20,7 +20,7 @@ const isOne = (count: number): boolean => count === 1;
 const isSome = (count: number): boolean => count > 0;
 const isTool = (event: RunEvent): boolean => event.type === 'tool';
 
-// NOTE: in the order they are written on the line.
+// NOTE: the counts are written on the line in this order.
 const COUNTED: Record<ToolKind, (count: number) => string> = {
   read: (count) => `${plural(count, 'file')} read`,
   edited: (count) => `${count} edited`,
@@ -29,7 +29,7 @@ const COUNTED: Record<ToolKind, (count: number) => string> = {
   other: (count) => `${count} other`,
 };
 
-/** The first word of a tool's text is the tool's name. */
+// NOTE: the first word of a tool's text is the tool's name.
 function kindOf({ text }: RunEvent): ToolKind {
   const [tool = ''] = text.split(' ', 1);
   const kind: ToolKind = KIND_OF_TOOL.get(tool) ?? 'other';
@@ -55,7 +55,9 @@ export function shortLines(events: RunEvent[]): LogLine[] {
   const lines: LogLine[] = [];
   let tools: RunEvent[] = [];
   const close = (): void => {
-    if (tools.length) lines.push(counted(tools));
+    if (!tools.length) return;
+    const line: LogLine = counted(tools);
+    lines.push(line);
     tools = [];
   };
 
