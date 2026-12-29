@@ -1,11 +1,11 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ArtifactSummary, OpenGate, PlanComment, Role, Ticket } from '../api/types';
 import { planComment, signedIn, stubPlanComments, ToastProbe } from '../test/helpers';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toastText, writes, type ForgeComments } from '../test/helpers';
-import userEvent from '@testing-library/user-event';
 import { Component as BoardPage } from './BoardPage';
+import userEvent from '@testing-library/user-event';
 import { within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 
@@ -22,6 +22,7 @@ describe('the comments in the plan reader', () => {
     created: AT,
     modified: AT,
   };
+
   const TICKET: Ticket = {
     id: 'GM-002',
     key: 'GM-002',
@@ -45,6 +46,7 @@ describe('the comments in the plan reader', () => {
     gates: [],
     runs: [],
   };
+
   const DECIDE: string = '/api/v1/gates/g2';
   const COMMENTS: string = '/api/v1/tickets/GM-002/plan-comments';
   const rectOfRange = Range.prototype.getBoundingClientRect;
@@ -76,6 +78,7 @@ describe('the comments in the plan reader', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
+
     const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
     await reader.findByText('One per wait.', { selector: 'p' });
     await waitFor(() => expect(reader.queryByText('Reading the comments…')).toBeNull());
@@ -117,6 +120,7 @@ describe('the comments in the plan reader', () => {
         }
       },
     );
+
     vi.stubGlobal(
       'fetch',
       vi.fn((url: unknown) => Promise.resolve(json(forgeAnswer(String(url))))),
@@ -151,6 +155,7 @@ describe('the comments in the plan reader', () => {
         },
       ]),
     );
+
     opened.unmount();
     const again = await openPlan(opened.forge.comments);
     expect(again.reader.getByRole('button', { name: /maya.*Line 7.*Two/ })).toBeInTheDocument();
@@ -162,6 +167,7 @@ describe('the comments in the plan reader', () => {
     opened.forge.comments = [
       planComment({ user_id: JONAS, body: 'Why?', start_line: 3, end_line: 3, anchor: undefined }),
     ];
+
     await opened.poll();
     await opened.user.click(await opened.reader.findByRole('button', { name: /jonas.*Why\?/i }));
     expect([...(marks.get('plan-comment-open') ?? [])].map(String)).toEqual(['Retry what failed.']);
@@ -254,6 +260,7 @@ describe('the comments in the plan reader', () => {
       send.click();
       send.click();
     });
+
     await waitFor(() => expect(sent()).toEqual([`POST ${COMMENTS}`, `PATCH ${DECIDE}`]));
   });
 
@@ -297,6 +304,7 @@ describe('the comments in the plan reader', () => {
         ? Promise.resolve(json({ description: 'Not now' }, 409))
         : rest(url, init),
     );
+
     await write(opened, 'Two');
     await press(opened, 'Send');
     expect(await opened.reader.findByRole('alert')).toHaveTextContent('Not now');

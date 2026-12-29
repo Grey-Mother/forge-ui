@@ -1,8 +1,8 @@
-import { PLAN_UNREAD, ReadProblem, useDecision } from './TicketPanel';
 import type { OpenGate, PlanComment, TicketSummary } from '../api/types';
+import { PLAN_UNREAD, ReadProblem, useDecision } from './TicketPanel';
 import { useState, type ReactNode, type RefObject } from 'react';
-import { waitsForPlanApproval } from '../lib/board';
 import { isRepeat, isTyping } from '../lib/shortcut';
+import { waitsForPlanApproval } from '../lib/board';
 import * as Plan from '../lib/planComments';
 import * as Api from '../api/queries';
 import { toast } from '../lib/toast';

@@ -107,6 +107,7 @@ it('orders comments by their line, then their place in it, then their age', () =
     planComment({ id: 'old', start_line: 3, anchor: undefined }),
     planComment({ id: 'new', start_line: 3, anchor: undefined }),
   ];
+
   expect(Plan.inPlanOrder(comments).map(({ id }) => id)).toEqual(['old', 'new', 'far', 'late']);
 });
 

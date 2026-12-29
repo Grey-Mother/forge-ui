@@ -367,6 +367,7 @@ describe('the comments on a plan', () => {
     fetchMock.mockImplementation((_, init) =>
       Promise.resolve(init?.method === 'DELETE' ? new Response(null, { status: 204 }) : json({})),
     );
+
     await Api.createPlanComment('t/1', add);
     await Api.updatePlanComment('t/1', 'c/1', { body: 'Else' });
     expect(await Api.deletePlanComment('t/1', 'c/1')).toBeUndefined();
