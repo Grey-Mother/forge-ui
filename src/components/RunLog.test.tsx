@@ -4,7 +4,10 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import type { RunEvent, RunStatus, RunSummary } from '../api/types';
 import { createQueryClient } from '../api/queries';
+import { listedTicket } from '../test/helpers';
+import type { PassNode } from '../lib/passes';
 import type { ReactElement } from 'react';
+import { StopDetail } from './RunDetail';
 import { setPref } from '../lib/prefs';
 import { RunLog } from './RunLog';
 
@@ -235,5 +238,42 @@ describe('the log of a run', () => {
     expect(box).toHaveFocus();
     expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
     vi.restoreAllMocks();
+  });
+
+  // NOTE: a browser resets the scroll of a node that moves, which jsdom does not.
+  it('keeps the log where it is in the page when the run fails', async () => {
+    forge = { has_events: true, events: [event(1, 'step', 'First')] };
+    const client: QueryClient = createQueryClient();
+    const stop = (status: RunStatus): ReactElement => {
+      const run: RunSummary = runAs(status);
+      const node: PassNode = {
+        key: run.id,
+        station: 'build',
+        state: status,
+        pass: 0,
+        run,
+        label: 'Build',
+        gates: [],
+      };
+
+      return (
+        <QueryClientProvider client={client}>
+          <StopDetail
+            ticket={{ ...listedTicket({ id: 't1' }), runs: [run] }}
+            node={node}
+            isLatest
+          />
+        </QueryClientProvider>
+      );
+    };
+
+    const { rerender }: RenderResult = render(stop('running'));
+    const log: HTMLElement = (await summary()).closest('details')!;
+    const moves: MutationObserver = new MutationObserver(() => {});
+    moves.observe(log.parentElement!, { childList: true });
+    rerender(stop('failed'));
+    const removed: Node[] = moves.takeRecords().flatMap((record) => [...record.removedNodes]);
+    expect(removed).not.toContain(log);
+    expect(log).toBeInTheDocument();
   });
 });

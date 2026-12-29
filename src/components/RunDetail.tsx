@@ -484,7 +484,7 @@ function AtWork({ state }: { state: PassState }): ReactNode {
 
 const isQueued = (state: PassState): boolean => state === 'requested';
 
-/** An agent's run: its log in the report's place while it works, and under the report after. */
+/** An agent's run, with its log under the report. */
 function AgentRun({
   record,
   state,
@@ -500,28 +500,25 @@ function AgentRun({
 }): ReactNode {
   const run: Run | undefined = read?.run;
   const going: boolean = isRunning(record.status);
-  // NOTE: one keyed element in two places, so the end of a run does not reset it.
-  const log: ReactNode = !isQueued(record.status) && (
-    <RunLog
-      key="log"
-      ticketId={ticket.id}
-      run={record}
-      asToday={going && <AtWork state={record.status} />}
-    />
-  );
 
   return (
     <>
       <RunFacts record={record} run={run} state={state} />
       {/* NOTE: by the stop's state: a run a merge overtook stays requested and reads as skipped. */}
       {isQueued(state) && <AtWork state={state} />}
-      {going && log}
       {run ? (
         <RunBody run={run} ticket={ticket} isLatest={isLatest} />
       ) : (
         <Unread ticket={ticket} read={read} />
       )}
-      {!going && log}
+      {/* NOTE: one place while it runs and after: a node that moves loses its scroll. */}
+      {!isQueued(record.status) && (
+        <RunLog
+          ticketId={ticket.id}
+          run={record}
+          asToday={going && <AtWork state={record.status} />}
+        />
+      )}
     </>
   );
 }
