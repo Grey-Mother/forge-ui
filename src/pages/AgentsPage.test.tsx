@@ -157,6 +157,7 @@ it('keeps changes in a draft, undoes one, and sends the rest as one R3 ticket', 
   );
   expect(screen.getByText('Edited · in your draft, not live yet')).toBeVisible();
   await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+  expect(card.getByRole('button', { name: 'Edited · Open ↗' })).toBeVisible();
 
   const draft = within(screen.getByRole('region', { name: 'Draft' }));
   await user.click(draft.getByRole('button', { name: /3 unsaved changes/ }));
