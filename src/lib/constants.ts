@@ -15,7 +15,6 @@ export const NETWORK_NOTE: string =
 
 export const WORDLESS_NOTE: string = 'Write the comment or delete it.';
 export const SMALL_BUTTON: string = 'tk-btn h-7 px-[9px] text-[12.5px]';
-
 export const PRIVATE_SUFFIXES: string[] = ['.svc', '.internal', '.local', '.localhost'];
 export const IPV4: RegExp = /^\d+(\.\d+){3}$/;
 // NOTE: loopback, the private ranges, link-local and carrier-grade NAT.

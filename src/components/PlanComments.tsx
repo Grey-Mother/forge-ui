@@ -120,6 +120,24 @@ function useSave(
   return save;
 }
 
+function useRemove(
+  ticketId: string,
+  { openId, close, attempt }: OpenCard,
+  canDelete: boolean,
+): () => Promise<void> {
+  const { mutateAsync: erase } = Api.useDeletePlanComment(ticketId);
+  const remove = async (): Promise<void> => {
+    if (!openId || !canDelete) {
+      close();
+      return;
+    }
+
+    await attempt(() => erase(openId));
+  };
+
+  return remove;
+}
+
 export function useWriter(
   ticketId: string,
   comments: PlanComment[],
@@ -128,11 +146,11 @@ export function useWriter(
 ): Writer {
   const me: string | undefined = Api.useMe()?.email;
   const card: OpenCard = useOpenCard(draft, onDraft);
-  const { openId, start, change, show, close, attempt } = card;
+  const { openId, start, change, show }: OpenCard = card;
   const save: () => Promise<boolean> = useSave(ticketId, draft, card);
-  const { mutateAsync: erase } = Api.useDeletePlanComment(ticketId);
   const isSaving: boolean = Api.useIsSavingComment(ticketId);
   const canDelete: boolean = comments.some((c) => c.id === openId && Plan.isEditable(c, me));
+  const remove: () => Promise<void> = useRemove(ticketId, card, canDelete);
   const begin = async (words: Plan.PickedWords): Promise<void> => {
     const isFree: boolean = await save();
     if (isFree) start({ words, text: '' });
@@ -143,15 +161,6 @@ export function useWriter(
     if (!isFree || !Plan.isSaved(to)) return;
     if (Plan.isEditable(to, me)) start({ edited: to, text: to.body });
     else show(to.id);
-  };
-
-  const remove = async (): Promise<void> => {
-    if (!openId || !canDelete) {
-      close();
-      return;
-    }
-
-    await attempt(() => erase(openId));
   };
 
   const write = (text: string): void => change({ text, problem: undefined });

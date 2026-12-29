@@ -409,6 +409,24 @@ const canAskChanges = ({ kind }: OpenGate): boolean => !!CHOICES[kind].changes_r
 const isIncomplete = (asking: boolean, changes: string, { isPending }: Unsent): boolean =>
   asking ? !changes.trim() : isPending;
 
+interface ArmedState {
+  armed?: Armed;
+  setArmed: (next?: Armed) => void;
+  isApproving: boolean;
+  asksTwice: boolean;
+}
+
+/** What the first of two presses armed. */
+function useArmed(gate: OpenGate, unsent: Unsent): ArmedState {
+  const [armed, setArmed] = useState<Armed>();
+  const isApproving: boolean = isApproved(armed);
+  const asksTwice: boolean = merges(gate) || !!approveWarning(unsent);
+  // NOTE: what was armed goes when there is nothing left to warn about.
+  if (isApproving && !asksTwice) setArmed(undefined);
+
+  return { armed, setArmed, isApproving, asksTwice };
+}
+
 function ChangesField({
   changes,
   pending,
@@ -444,7 +462,7 @@ function Decision({
 }: Deciding & { ticket: TicketSummary; gate: OpenGate; isUnread: boolean }) {
   const { send, problem, pending } = useDecision(ticket, gate, onDecided);
   const unsent: Unsent = useUnsent(ticket);
-  const [armed, setArmed] = useState<Armed>();
+  const { armed, setArmed, isApproving, asksTwice }: ArmedState = useArmed(gate, unsent);
   // NOTE: a refusal was about the choice before this one, unless this one was sent too.
   const [isRefusalOld, setRefusalOld] = useState(false);
   const [asking, setAsking] = useState(!!changes);
@@ -453,10 +471,6 @@ function Decision({
   const canAskHere: boolean = !Board.waitsForPlanApproval(ticket) || !onPlan;
   const wrong: string | undefined = isRefusalOld ? undefined : problem;
   const isRejecting: boolean = armed === 'rejected';
-  const isApproving: boolean = isApproved(armed);
-  const asksTwice: boolean = merges(gate) || !!approveWarning(unsent);
-  // NOTE: what was armed goes when there is nothing left to warn about.
-  if (isApproving && !asksTwice) setArmed(undefined);
   const isOff: boolean = pending || isUnread;
   const cannotSend: boolean = !armed && isIncomplete(asking, changes, unsent);
   const doing: string = isRejecting

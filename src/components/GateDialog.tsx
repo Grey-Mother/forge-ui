@@ -190,6 +190,31 @@ function useUnsentAt(ticket: Decided, choice: GateDecision): UnsentAt {
   return { warning, isSure, setSure, isPending, needsComment };
 }
 
+const isRejection = (choice: GateDecision): boolean => choice === 'rejected';
+
+function SubmitButton({
+  choice,
+  isSending,
+  isReading,
+  children,
+}: {
+  choice: GateDecision;
+  isSending: boolean;
+  isReading: boolean;
+  children: ReactNode;
+}): ReactNode {
+  return (
+    <button
+      type="submit"
+      className={cx('btn', isRejection(choice) ? 'btn-danger' : 'btn-pri')}
+      disabled={isSending || isReading}
+      onClick={(e) => isRepeat(e) && e.preventDefault()}
+    >
+      {isSending ? 'Sending…' : children}
+    </button>
+  );
+}
+
 function problemsOf(comment: string, needsComment: boolean): ReturnType<typeof invalidIf> {
   const problems: ReturnType<typeof invalidIf> = invalidIf({
     ...(needsComment && !comment && { comment: 'Say what to change.' }),
@@ -321,14 +346,9 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
           <button type="button" className="btn" onClick={onClose} disabled={decide.isPending}>
             Not now
           </button>
-          <button
-            type="submit"
-            className={cx('btn', choice === 'rejected' ? 'btn-danger' : 'btn-pri')}
-            disabled={decide.isPending || isPending}
-            onClick={(e) => isRepeat(e) && e.preventDefault()}
-          >
-            {decide.isPending ? 'Sending…' : sendLabel}
-          </button>
+          <SubmitButton choice={choice} isSending={decide.isPending} isReading={isPending}>
+            {sendLabel}
+          </SubmitButton>
         </div>
       </form>
     </Dialog>

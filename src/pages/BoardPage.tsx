@@ -326,17 +326,19 @@ interface DropShown {
   putBack: () => void;
 }
 
-type Drop = (board: DragBoard, ticket: TicketSummary, overId: string) => void;
+type Approve = (change: TicketChange) => Promise<void>;
 
-/** Asks forge for what a drop on `overId` means, or says why it is refused. */
-function useDrop({ settle, putBack }: DropShown, onOpen: (id: string) => void): Drop {
-  const act = useTicketAction();
-  /** Approves a plan, unless comments would stay unsent: the ticket then opens, to choose there. */
+/** Approves a plan, unless comments would stay unsent: the ticket then opens, to choose there. */
+function approveDrop(
+  send: (change: TicketChange) => void,
+  putBack: () => void,
+  onOpen: (id: string) => void,
+): Approve {
   const approve = async (change: TicketChange): Promise<void> => {
     const { id, key } = change.ticket;
     const unsent: Unsent = await readUnsent(id);
     if (!approveWarning(unsent)) {
-      act.mutate(change);
+      send(change);
       return;
     }
 
@@ -346,6 +348,15 @@ function useDrop({ settle, putBack }: DropShown, onOpen: (id: string) => void): 
     toast(refusal);
   };
 
+  return approve;
+}
+
+type Drop = (board: DragBoard, ticket: TicketSummary, overId: string) => void;
+
+/** Asks forge for what a drop on `overId` means, or says why it is refused. */
+function useDrop({ settle, putBack }: DropShown, onOpen: (id: string) => void): Drop {
+  const act = useTicketAction();
+  const approve: Approve = approveDrop(act.mutate, putBack, onOpen);
   const drop = (board: DragBoard, ticket: TicketSummary, overId: string): void => {
     // NOTE: a merge cannot be undone, so a drop only opens the ticket, with the button for it.
     if (isMergeDrop(board.map, ticket, overId)) {
