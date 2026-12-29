@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode, type SyntheticEvent } from 'react';
 import { useBackdrop } from '../lib/dismiss';
 import { cx } from '../lib/format';
 import { Icon } from './ui';
@@ -89,7 +89,10 @@ export function Dialog({
 
   // NOTE: a browser closes a dialog on a second Escape whatever `cancel` says, so a busy one reopens.
   const held: boolean = busy || !onClose;
-  const close = () => {
+  // NOTE: React also hands these events of a dialog inside this one to this one.
+  const isOwn = (e: SyntheticEvent): boolean => e.target === e.currentTarget;
+  const close = (e: SyntheticEvent) => {
+    if (!isOwn(e)) return;
     if (held) ref.current?.showModal();
     else onClose?.();
   };
@@ -102,7 +105,7 @@ export function Dialog({
       ref={ref}
       aria-labelledby={titleId}
       onClose={close}
-      onCancel={(e) => held && e.preventDefault()}
+      onCancel={(e) => held && isOwn(e) && e.preventDefault()}
       {...backdrop}
       className={cx('w-[min(680px,94vw)]', className)}
     >

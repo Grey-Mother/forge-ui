@@ -25,6 +25,10 @@ it('checks a new artifact against the contract before it is sent', () => {
   expect(toCreateArtifact({ ...form, type: 'video' })).toEqual({
     problems: { type: 'Pick a type.' },
   });
+  // Forge takes images, but nobody writes one by hand.
+  expect(toCreateArtifact({ ...form, type: 'image' })).toEqual({
+    problems: { type: 'Pick a type.' },
+  });
   expect(toCreateArtifact({ ...form, name: ' ' })).toEqual({
     problems: { name: 'Give it a name.' },
   });

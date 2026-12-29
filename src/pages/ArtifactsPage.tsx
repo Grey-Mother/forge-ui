@@ -29,9 +29,10 @@ import type {
   ArtifactType,
   CreateArtifact,
   ListedArtifact,
+  TextArtifactType,
   TicketSummary,
 } from '../api/types';
-import { ARTIFACT_TYPES } from '../api/types';
+import { ARTIFACT_TYPES, TEXT_ARTIFACT_TYPES } from '../api/types';
 import { ArtifactContent, ContentSkeleton } from '../components/ArtifactLink';
 import { Dialog } from '../components/Dialog';
 import { isInvalid, type Invalid } from '../components/Field';
@@ -45,6 +46,7 @@ import {
   isAgent,
   isArtifactType,
   isLink,
+  isTextType,
   linkIn,
   suggestName,
   tableIn,
@@ -84,6 +86,11 @@ const TYPE_LOOK: Record<ArtifactType, { many: string; color: string; icon: strin
     many: 'Links',
     color: 'var(--artifact-link)',
     icon: 'M6.67 8.67a3.33 3.33 0 0 0 5.03.36l2-2a3.33 3.33 0 0 0-4.71-4.71l-1.15 1.14M9.33 7.33a3.33 3.33 0 0 0-5.03-.36l-2 2a3.33 3.33 0 0 0 4.71 4.71l1.14-1.14',
+  },
+  image: {
+    many: 'Images',
+    color: 'var(--color-claude)',
+    icon: 'M2.5 3h11v10h-11zM2.5 11l3-3 2.5 2.5 2-2 3.5 3M10.2 6h.1',
   },
 };
 
@@ -463,21 +470,21 @@ interface Draft {
   name?: string;
   text: string;
   /** Undefined until it is picked: the text tells. */
-  type?: ArtifactType;
+  type?: TextArtifactType;
   /** The dropped file's name, without its extension. */
   file?: string;
 }
 const NO_DRAFT: Draft = { text: '' };
 
 interface Checked {
-  type?: ArtifactType;
+  type?: TextArtifactType;
   name: string;
   body: CreateArtifact | Invalid;
 }
 
 /** The draft as forge would get it: its type and name filled in from its text. */
 function check(draft: Draft): Checked {
-  const type: ArtifactType | undefined = draft.type ?? guessType(draft.text);
+  const type: TextArtifactType | undefined = draft.type ?? guessType(draft.text);
   const name: string = draft.name ?? (suggestName(draft.text) || (draft.file ?? ''));
   // A design may be in words, so it is a link only when it surely is one.
   const link: boolean = type === 'link' || (type === 'design' && isLink(draft.text));
@@ -569,7 +576,7 @@ function Composer({
           className="placeholder:text-soft block h-65 w-full resize-none bg-transparent text-subtitle leading-relaxed outline-none"
         />
         <div className="border-line flex items-center gap-0.5 border-t pt-3">
-          {ARTIFACT_TYPES.map((type) => (
+          {TEXT_ARTIFACT_TYPES.map((type) => (
             <button
               key={type}
               type="button"
@@ -630,7 +637,7 @@ function Reader({
 }: {
   artifact: ArtifactSummary;
   onClose: () => void;
-  /** Left out for someone who cannot change artifacts. */
+  /** Left out for someone who cannot change artifacts, and for an image. */
   onEdit?: (artifact: Artifact) => void;
   /** Left out for someone who cannot delete artifacts. */
   onDelete?: () => void;
@@ -1119,7 +1126,9 @@ export function Component() {
     const text: string | undefined = await textIn(file);
     if (text === undefined) return toast('That could not be read. Drop one text file, no folder.');
     if (text.includes('\0'))
-      return toast('Forge keeps text only. For an image or another file, paste a link to it.');
+      return toast(
+        'Only text can be added here. For an image or another file, paste a link to it.',
+      );
     show({ show: 'new' });
     if (!isBlank(now.current.draft))
       return toast('Your draft already has text, so the file was left out.');
@@ -1276,7 +1285,7 @@ export function Component() {
                 <Reader
                   artifact={read}
                   onClose={close}
-                  onEdit={canWrite ? startEdit : undefined}
+                  onEdit={canWrite && isTextType(read.type) ? startEdit : undefined}
                   onDelete={canDelete ? remove : undefined}
                 >
                   <Tickets

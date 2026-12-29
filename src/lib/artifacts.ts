@@ -1,17 +1,23 @@
 import { DAY_MS } from './format';
 import { invalidIf, type Invalid } from '../components/Field';
 import type { ArtifactSummary, ArtifactType, CreateArtifact } from '../api/types';
-import { ARTIFACT_TYPES } from '../api/types';
+import type { TextArtifactType } from '../api/types';
+import { ARTIFACT_TYPES, TEXT_ARTIFACT_TYPES } from '../api/types';
 
 export const ARTIFACT_LABEL: Record<ArtifactType, string> = {
   plan: 'Plan',
   design: 'Design',
   data: 'Data',
   link: 'Link',
+  image: 'Image',
 };
 
 export const isArtifactType = (v: unknown): v is ArtifactType =>
   (ARTIFACT_TYPES as readonly unknown[]).includes(v);
+
+/** A type whose content a person can write and edit here. */
+export const isTextType = (v: unknown): v is TextArtifactType =>
+  (TEXT_ARTIFACT_TYPES as readonly unknown[]).includes(v);
 
 /** A link a browser can open. `s3://` cannot be. */
 export const openable = (url: string) => /^https?:\/\//.test(url);
@@ -29,7 +35,7 @@ export function toCreateArtifact(form: Record<string, string>): CreateArtifact |
   const type = form.type;
   const link = type === 'link';
   const invalid = invalidIf({
-    ...(!isArtifactType(type) && { type: 'Pick a type.' }),
+    ...(!isTextType(type) && { type: 'Pick a type.' }),
     ...(!name && { name: 'Give it a name.' }),
     ...(name.length > 300 && { name: 'The name can be at most 300 characters.' }),
     ...(!content && { content: link ? 'Paste its link.' : 'Write or paste its content.' }),
@@ -45,8 +51,8 @@ export function toCreateArtifact(form: Record<string, string>): CreateArtifact |
       }),
   });
   if (invalid) return invalid;
-  // NOTE: no problem means isArtifactType held above.
-  return { type: type as ArtifactType, name, content };
+  // NOTE: no problem means isTextType held above.
+  return { type: type as TextArtifactType, name, content };
 }
 
 const LONE_LINK = /^(https?|s3):\/\/\S+$/i;
@@ -102,7 +108,7 @@ function isTable(text: string): boolean {
 }
 
 /** What a new artifact's text looks like: a link, a table, or else a plan. */
-export function guessType(text: string): ArtifactType | undefined {
+export function guessType(text: string): TextArtifactType | undefined {
   if (!text.trim()) return undefined;
   if (isLink(text)) return 'link';
   return isTable(text) ? 'data' : 'plan';

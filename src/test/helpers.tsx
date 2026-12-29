@@ -1,3 +1,4 @@
+import type { ArtifactImage, ArtifactSummary } from '../api/types';
 import type { LinkedTicket, Me, Permission, Role, TicketSummary } from '../api/types';
 import { screen, type BoundFunctions, type queries } from '@testing-library/react';
 import type { QueryClient } from '@tanstack/react-query';
@@ -56,6 +57,21 @@ export const linkedTicket = (over: Partial<LinkedTicket> = {}): LinkedTicket => 
   title: 'Audit log',
   station: 'build',
   status: 'in_progress',
+  ...over,
+});
+
+/** An image of the board at desktop size, as a ticket has it. */
+export const screenshot = (
+  stage: ArtifactImage['stage'],
+  over: Partial<ArtifactSummary> = {},
+): ArtifactSummary => ({
+  id: crypto.randomUUID(),
+  type: 'image',
+  name: `Board, desktop, ${stage}`,
+  image: { stage, screen: 'Board', size: 'desktop' },
+  user_id: '*',
+  created: '2026-12-08T10:15:00.000Z',
+  modified: '2026-12-08T10:15:00.000Z',
   ...over,
 });
 
