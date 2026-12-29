@@ -711,6 +711,30 @@ describe('screenshots', () => {
     expect(made.getAllByRole('listitem')).toHaveLength(1);
   });
 
+  it('are apart by build, on the page and in the code review', async () => {
+    const user = userEvent.setup();
+    const [planRun, first, second] = TICKET.runs as [RunSummary, RunSummary, RunSummary];
+    renderTicket({
+      station: 'review',
+      gate: gate('code_review'),
+      runs: [planRun, first, { ...second, created: '2026-12-08T10:00:00.000Z' }],
+      artifacts: [
+        screenshot('after', { id: 'i1', created: '2026-12-08T09:30:00.000Z' }),
+        screenshot('after', { id: 'i2', created: '2026-12-08T10:15:00.000Z' }),
+      ],
+    });
+    const isByBuild = (place: Within) => {
+      const shots = within(place.getByRole('region', { name: 'Screenshots' }));
+      expect(shots.getByRole('region', { name: 'Build #2' })).toBeInTheDocument();
+      expect(shots.getByText('Earlier builds')).toBeInTheDocument();
+      expect(shots.queryByRole('region', { name: 'Build #1' })).toBeNull();
+    };
+    await screen.findByRole('region', { name: 'Screenshots' });
+    isByBuild(screen);
+    await user.click(screen.getByRole('button', { name: 'Decide' }));
+    isByBuild(within(screen.getByRole('dialog', { name: 'Code review · GM-007' })));
+  });
+
   it('leave no Artifacts panel when there is nothing else in it', async () => {
     renderTicket({ artifacts: pair });
     await screen.findByRole('region', { name: 'Screenshots' });
@@ -726,13 +750,16 @@ describe('screenshots', () => {
     expect(screen.queryByRole('region', { name: 'Screenshots' })).toBeNull();
   });
 
-  it.each(['plan_approval', 'budget'] as const)('are not in a %s decision', async (kind) => {
-    const user = userEvent.setup();
-    renderTicket({ artifacts: pair, gate: gate(kind) });
-    await user.click(await screen.findByRole('button', { name: 'Decide' }));
-    const dialog = within(screen.getByRole('dialog'));
-    expect(dialog.queryByRole('region', { name: 'Screenshots' })).toBeNull();
-  });
+  it.each([{ kind: 'plan_approval' as const }, { kind: 'budget' as const }])(
+    'are not in a $kind decision',
+    async ({ kind }) => {
+      const user = userEvent.setup();
+      renderTicket({ artifacts: pair, gate: gate(kind) });
+      await user.click(await screen.findByRole('button', { name: 'Decide' }));
+      const dialog = within(screen.getByRole('dialog'));
+      expect(dialog.queryByRole('region', { name: 'Screenshots' })).toBeNull();
+    },
+  );
 
   it('enlarge from the code review, which stays open with its comment when one closes', async () => {
     const user = userEvent.setup();

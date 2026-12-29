@@ -406,6 +406,13 @@ describe('drafts', () => {
     expect(screen.getByLabelText('Content')).toHaveValue('# Dropped');
   });
 
+  it('takes no dropped image', async () => {
+    await openDraft();
+    drop(new File(['\u0089PNG\0'], 'board.png'));
+    await toasted('Only text can be added here. For an image or another file, paste a link to it.');
+    expect(screen.getByLabelText('Content')).toHaveValue('');
+  });
+
   it('says so when what was dropped cannot be read', async () => {
     await openDraft();
     const folder = new File([], 'folder');

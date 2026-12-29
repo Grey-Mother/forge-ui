@@ -113,6 +113,7 @@ export function ArtifactContent({ id, modified }: { id: string; modified?: strin
         className="mx-auto max-w-full"
       />
     );
+
   if (link) return <LinkCard link={link} />;
   return table ? <DataTable rows={table} /> : <Markdown>{data.content}</Markdown>;
 }

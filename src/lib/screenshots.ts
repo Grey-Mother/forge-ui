@@ -1,10 +1,9 @@
 import type { ArtifactImage, ArtifactSummary, RunSummary } from '../api/types';
 import { STATION_LABEL } from './pipeline';
+import { SHOWN_IMAGE } from './constants';
 
-/** An artifact that is an image, with what it shows. */
 export type Screenshot = ArtifactSummary & { image: ArtifactImage };
 
-/** A screen in one size, as one build showed it. One of the two can be missing. */
 export interface ScreenshotPair {
   screen: string;
   size: ArtifactImage['size'];
@@ -12,63 +11,65 @@ export interface ScreenshotPair {
   after?: Screenshot;
 }
 
-/** The images of one build, or the ones made before any. */
 export interface ScreenshotSet {
-  /** `Build`, or `Build #2` once the ticket has more than one. */
   label: string;
   pairs: ScreenshotPair[];
 }
 
 export const isScreenshot = (artifact: ArtifactSummary): artifact is Screenshot =>
   artifact.type === 'image' && !!artifact.image;
+const isBuild = ({ station }: RunSummary): boolean => station === 'build';
+const isBeforeAnyBuild = (at: number): boolean => at < 0;
+const hasSeveral = (builds: RunSummary[]): boolean => builds.length > 1;
+const timeOf = ({ created }: { created: string }): number => Date.parse(created);
+const isLater = (shot: Screenshot, kept: Screenshot): boolean => timeOf(shot) >= timeOf(kept);
 
-/** What a pair shows, in words: `Board, desktop`. */
 export const captionOf = ({ screen, size }: Pick<ArtifactImage, 'screen' | 'size'>): string =>
   `${screen}, ${size}`;
-
-/** What an image shows, in words: `Board, desktop, before`. */
 export const altOf = (image: ArtifactImage): string => `${captionOf(image)}, ${image.stage}`;
 
-const IMAGE_CONTENT = /^data:image\/(png|jpeg|webp);base64,/;
-
-/** The address an image can be shown from. Nothing for any other content, so no other host is called. */
+// NOTE: nothing for any other content, so that no other host is ever called.
 export const srcOf = (content: string): string | undefined =>
-  IMAGE_CONTENT.test(content) ? content : undefined;
+  SHOWN_IMAGE.test(content) ? content : undefined;
 
-const timeOf = ({ created }: { created: string }): number => Date.parse(created);
-
-/** Two images of the same screen and size are a pair; of a repeat, the later one is kept. */
+// NOTE: by screen and then size, so that the sizes of a screen stay together.
 function pairsOf(images: Screenshot[]): ScreenshotPair[] {
-  const screens = new Map<string, Map<string, ScreenshotPair>>();
+  const screens: Map<string, Map<string, ScreenshotPair>> = new Map();
   for (const shot of images) {
-    const { screen, size, stage } = shot.image;
-    const sizes = screens.get(screen) ?? new Map<string, ScreenshotPair>();
+    const { screen, size, stage }: ArtifactImage = shot.image;
+    const sizes: Map<string, ScreenshotPair> = screens.get(screen) ?? new Map();
     const pair: ScreenshotPair = sizes.get(size) ?? { screen, size };
     const kept: Screenshot | undefined = pair[stage];
-    const isLater: boolean = !kept || timeOf(shot) >= timeOf(kept);
-    sizes.set(size, isLater ? { ...pair, [stage]: shot } : pair);
+    sizes.set(size, !kept || isLater(shot, kept) ? { ...pair, [stage]: shot } : pair);
     screens.set(screen, sizes);
   }
-  return [...screens.values()].flatMap((sizes) => [...sizes.values()]);
+
+  const pairs: ScreenshotPair[] = [...screens.values()].flatMap((sizes) => [...sizes.values()]);
+
+  return pairs;
 }
 
-/**
- * A ticket's images by the build that made them, the newest build first. Forge does not say which
- * run an image is of: it is of the latest build that was there when the image was made.
- */
+function labelOf(at: number, builds: RunSummary[]): string {
+  if (isBeforeAnyBuild(at)) return 'Before any build';
+  const label: string = hasSeveral(builds)
+    ? `${STATION_LABEL.build} #${at + 1}`
+    : STATION_LABEL.build;
+
+  return label;
+}
+
+// NOTE: forge does not say which run made an image, so it goes to the latest build before it.
 export function screenshotsOf(artifacts: ArtifactSummary[], runs: RunSummary[]): ScreenshotSet[] {
-  const builds: RunSummary[] = runs.filter(({ station }) => station === 'build');
-  const byBuild = new Map<number, Screenshot[]>();
+  const builds: RunSummary[] = runs.filter(isBuild);
+  const byBuild: Map<number, Screenshot[]> = new Map();
   for (const shot of artifacts.filter(isScreenshot)) {
-    // NOTE: -1 for an image from before any build, so that set is the last one.
     const at: number = builds.findLastIndex((run) => timeOf(run) <= timeOf(shot));
     byBuild.set(at, [...(byBuild.get(at) ?? []), shot]);
   }
-  const labelOf = (at: number): string => {
-    if (at < 0) return 'Before any build';
-    return builds.length > 1 ? `${STATION_LABEL.build} #${at + 1}` : STATION_LABEL.build;
-  };
-  return [...byBuild]
+
+  const sets: ScreenshotSet[] = [...byBuild]
     .sort(([a], [b]) => b - a)
-    .map(([at, images]) => ({ label: labelOf(at), pairs: pairsOf(images) }));
+    .map(([at, images]) => ({ label: labelOf(at, builds), pairs: pairsOf(images) }));
+
+  return sets;
 }

@@ -1,6 +1,6 @@
-import type { ArtifactImage, ArtifactSummary } from '../api/types';
 import type { LinkedTicket, Me, Permission, Role, TicketSummary } from '../api/types';
 import { screen, type BoundFunctions, type queries } from '@testing-library/react';
+import type { ArtifactImage, ArtifactSummary } from '../api/types';
 import type { QueryClient } from '@tanstack/react-query';
 import { createQueryClient } from '../api/queries';
 import { useToast } from '../lib/toast';

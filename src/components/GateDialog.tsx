@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useDecideGate } from '../api/queries';
 import { GATE_DECISIONS } from '../api/types';
@@ -79,40 +79,16 @@ type Decided = Pick<
   'id' | 'key' | 'title' | 'gate' | 'pull_requests' | 'station' | 'cost_usd'
 > & {
   artifacts?: ArtifactSummary[];
-  /** Its builds tell which images belong together. */
+  // NOTE: its builds tell which images belong together.
   runs?: RunSummary[];
 };
 
-/** Whether the person has images to look at: only a code review shows them. */
+// NOTE: only a code review shows them, as no other gate decides on a change to the screens.
 const hasScreenshots = ({ artifacts = [], gate }: Decided): boolean =>
   gate?.kind === 'code_review' && artifacts.some(isScreenshot);
 
-/** What the person reads before deciding: the plan, the pull requests and what they change on screen, or the cost. */
-function UnderReview({ ticket, kind }: { ticket: Decided; kind: GateKind }) {
-  const plans = (ticket.artifacts ?? []).filter((a) => a.type === 'plan');
-  if (kind === 'budget')
-    return (
-      <p className="text-body">
-        {money(ticket.cost_usd)}, which reached the ticket’s cap. {STATION_LABEL[ticket.station]}{' '}
-        waits to run.
-      </p>
-    );
-  if (kind === 'code_review')
-    return (
-      <>
-        {ticket.pull_requests?.length ? (
-          <PullList pulls={ticket.pull_requests} />
-        ) : (
-          <span className="text-muted">No pull requests.</span>
-        )}
-        {hasScreenshots(ticket) && (
-          <section aria-label="Screenshots" className="mt-2.5 grid grid-cols-1 gap-1.5">
-            <h3 className="label">Screenshots</h3>
-            <Screenshots artifacts={ticket.artifacts ?? []} runs={ticket.runs ?? []} />
-          </section>
-        )}
-      </>
-    );
+function PlansUnderReview({ ticket }: { ticket: Decided }): ReactNode {
+  const plans: ArtifactSummary[] = (ticket.artifacts ?? []).filter((a) => a.type === 'plan');
   return plans.length ? (
     <ul className="grid gap-1">
       {plans.map((p) => (
@@ -130,6 +106,37 @@ function UnderReview({ ticket, kind }: { ticket: Decided; kind: GateKind }) {
       <Icon name="arrow" size={12} />
     </Link>
   );
+}
+
+function CodeUnderReview({ ticket }: { ticket: Decided }): ReactNode {
+  return (
+    <>
+      {ticket.pull_requests?.length ? (
+        <PullList pulls={ticket.pull_requests} />
+      ) : (
+        <span className="text-muted">No pull requests.</span>
+      )}
+      {hasScreenshots(ticket) && (
+        <section aria-label="Screenshots" className="mt-2.5 grid grid-cols-1 gap-1.5">
+          <h3 className="label">Screenshots</h3>
+          <Screenshots artifacts={ticket.artifacts ?? []} runs={ticket.runs ?? []} />
+        </section>
+      )}
+    </>
+  );
+}
+
+/** What the person reads before deciding: the plan, the pull requests and what they change on screen, or the cost. */
+function UnderReview({ ticket, kind }: { ticket: Decided; kind: GateKind }) {
+  if (kind === 'budget')
+    return (
+      <p className="text-body">
+        {money(ticket.cost_usd)}, which reached the ticket’s cap. {STATION_LABEL[ticket.station]}{' '}
+        waits to run.
+      </p>
+    );
+  if (kind === 'code_review') return <CodeUnderReview ticket={ticket} />;
+  return <PlansUnderReview ticket={ticket} />;
 }
 
 /**

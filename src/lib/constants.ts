@@ -7,3 +7,5 @@ export const FOUND_PLACE: Record<'named' | 'open' | 'over', number> = {
   open: 1,
   over: 2,
 };
+// NOTE: the images forge takes. An SVG is not one, as it can hold scripts.
+export const SHOWN_IMAGE: RegExp = /^data:image\/(png|jpeg|webp);base64,/;

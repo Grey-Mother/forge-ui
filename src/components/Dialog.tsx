@@ -91,7 +91,7 @@ export function Dialog({
   const held: boolean = busy || !onClose;
   // NOTE: React also hands these events of a dialog inside this one to this one.
   const isOwn = (e: SyntheticEvent): boolean => e.target === e.currentTarget;
-  const close = (e: SyntheticEvent) => {
+  const close = (e: SyntheticEvent): void => {
     if (!isOwn(e)) return;
     if (held) ref.current?.showModal();
     else onClose?.();
