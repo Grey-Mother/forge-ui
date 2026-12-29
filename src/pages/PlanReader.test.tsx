@@ -1,11 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ArtifactSummary, OpenGate, PlanComment, Role, Ticket } from '../api/types';
 import { planComment, signedIn, stubPlanComments, ToastProbe } from '../test/helpers';
+import { toastText, writes, type ForgeComments, type Within } from '../test/helpers';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { toastText, writes, type ForgeComments } from '../test/helpers';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { Component as BoardPage } from './BoardPage';
-import userEvent from '@testing-library/user-event';
 import { within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 
@@ -49,8 +49,8 @@ describe('the comments in the plan reader', () => {
 
   const DECIDE: string = '/api/v1/gates/g2';
   const COMMENTS: string = '/api/v1/tickets/GM-002/plan-comments';
-  const rectOfRange = Range.prototype.getBoundingClientRect;
-  const rectsOfRange = Range.prototype.getClientRects;
+  const rectOfRange: Range['getBoundingClientRect'] = Range.prototype.getBoundingClientRect;
+  const rectsOfRange: Range['getClientRects'] = Range.prototype.getClientRects;
   let ticket: Ticket;
   let marks: Map<string, Range[]>;
 
@@ -65,8 +65,16 @@ describe('the comments in the plan reader', () => {
     return ticket;
   };
 
+  interface Opened {
+    forge: ForgeComments;
+    reader: Within;
+    user: UserEvent;
+    poll: () => Promise<void>;
+    unmount: () => void;
+  }
+
   /** Opens the plan of a ticket on which forge has `comments`. */
-  async function openPlan(comments: PlanComment[] = [], role?: Role) {
+  async function openPlan(comments: PlanComment[] = [], role?: Role): Promise<Opened> {
     const forge: ForgeComments = stubPlanComments(...comments);
     const client: QueryClient = signedIn(role);
     client.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
@@ -79,16 +87,15 @@ describe('the comments in the plan reader', () => {
       </QueryClientProvider>,
     );
 
-    const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+    const reader: Within = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
     await reader.findByText('One per wait.', { selector: 'p' });
     await waitFor(() => expect(reader.queryByText('Reading the comments…')).toBeNull());
-    const poll = () => act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
-    const user = userEvent.setup();
+    const poll = (): Promise<void> =>
+      act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
+    const user: UserEvent = userEvent.setup();
 
     return { forge, reader, user, poll, unmount };
   }
-
-  type Opened = Awaited<ReturnType<typeof openPlan>>;
 
   /** Starts a comment on the last line of the plan. */
   async function write({ reader, user }: Opened, text: string): Promise<void> {
@@ -135,7 +142,7 @@ describe('the comments in the plan reader', () => {
   });
 
   it('saves one in forge, where it is still found when the plan opens again', async () => {
-    const opened = await openPlan();
+    const opened: Opened = await openPlan();
     await write(opened, 'Two');
     await press(opened, 'Done');
     await waitFor(() =>
@@ -157,12 +164,12 @@ describe('the comments in the plan reader', () => {
     );
 
     opened.unmount();
-    const again = await openPlan(opened.forge.comments);
+    const again: Opened = await openPlan(opened.forge.comments);
     expect(again.reader.getByRole('button', { name: /maya.*Line 7.*Two/ })).toBeInTheDocument();
   });
 
   it("marks someone else's that a later read finds, which only its author can change", async () => {
-    const opened = await openPlan();
+    const opened: Opened = await openPlan();
     expect(marked()).toEqual([]);
     opened.forge.comments = [
       planComment({ user_id: JONAS, body: 'Why?', start_line: 3, end_line: 3, anchor: undefined }),
@@ -176,7 +183,7 @@ describe('the comments in the plan reader', () => {
   });
 
   describe('opening one', () => {
-    const rectOfElement = Element.prototype.getBoundingClientRect;
+    const rectOfElement: Element['getBoundingClientRect'] = Element.prototype.getBoundingClientRect;
     const LINE_HEIGHT: number = 100;
 
     beforeEach(() => {
@@ -193,7 +200,7 @@ describe('the comments in the plan reader', () => {
     });
 
     it('scrolls to its part when it has only lines', async () => {
-      const { reader, user } = await openPlan([planComment({ anchor: undefined })]);
+      const { reader, user }: Opened = await openPlan([planComment({ anchor: undefined })]);
       await user.click(reader.getByRole('button', { name: /Line 7/ }));
       expect(vi.mocked(Element.prototype.scrollTo).mock.calls).toEqual([
         [expect.objectContaining({ top: 7 * LINE_HEIGHT - 14 })],
@@ -201,7 +208,7 @@ describe('the comments in the plan reader', () => {
     });
 
     it('does not scroll to one on an earlier version', async () => {
-      const { reader, user } = await openPlan([
+      const { reader, user }: Opened = await openPlan([
         planComment({ version: '2026-12-07T10:15:00.000Z' }),
       ]);
 
@@ -212,26 +219,28 @@ describe('the comments in the plan reader', () => {
   });
 
   it('lists one on an earlier version apart, with its quote, and marks no words for it', async () => {
-    const { reader } = await openPlan([planComment({ version: '2026-12-07T10:15:00.000Z' })]);
-    const earlier = within(reader.getByRole('region', { name: 'Earlier versions' }));
+    const { reader }: Opened = await openPlan([
+      planComment({ version: '2026-12-07T10:15:00.000Z' }),
+    ]);
+    const earlier: Within = within(reader.getByRole('region', { name: 'Earlier versions' }));
     expect(earlier.getByText('One per wait.')).toBeInTheDocument();
     expect(earlier.getByText('Earlier version, line 7')).toBeInTheDocument();
     expect(marked()).toEqual([]);
   });
 
   it('shows a viewer the comments, and nothing to change or decide', async () => {
-    const { reader } = await openPlan([planComment({ sent: AT, gate_id: 'g1' })], 'viewer');
+    const { reader }: Opened = await openPlan([planComment({ sent: AT, gate_id: 'g1' })], 'viewer');
     expect(reader.getByText('Line 7 · Sent')).toBeInTheDocument();
     fireEvent.pointerOver(reader.getByText('One per wait.', { selector: 'p' }));
     expect(reader.queryByRole('button', { name: /^(Comment|Approve|Send)/ })).toBeNull();
   });
 
   it('changes and deletes my own', async () => {
-    const mine = planComment({ id: 'c1' });
-    const opened = await openPlan([mine]);
-    const { reader, user } = opened;
+    const mine: PlanComment = planComment({ id: 'c1' });
+    const opened: Opened = await openPlan([mine]);
+    const { reader, user }: Opened = opened;
     await user.click(reader.getByRole('button', { name: /Line 7/ }));
-    const field = reader.getByRole('textbox', { name: 'Your comment on line 7' });
+    const field: HTMLElement = reader.getByRole('textbox', { name: 'Your comment on line 7' });
     await user.type(field, ' at most');
     await press(opened, 'Done');
     await user.click(await reader.findByRole('button', { name: /Two at most/ }));
@@ -244,7 +253,7 @@ describe('the comments in the plan reader', () => {
   });
 
   it('keeps one that could not be deleted, and says why', async () => {
-    const opened = await openPlan([planComment()]);
+    const opened: Opened = await openPlan([planComment()]);
     opened.forge.refuse.DELETE = () => json({ description: 'It is sent' }, 409);
     await opened.user.click(opened.reader.getByRole('button', { name: /Line 7/ }));
     await press(opened, 'Delete');
@@ -253,8 +262,8 @@ describe('the comments in the plan reader', () => {
   });
 
   it('only lets go of an edit once its comment is sent', async () => {
-    const mine = planComment();
-    const opened = await openPlan([mine]);
+    const mine: PlanComment = planComment();
+    const opened: Opened = await openPlan([mine]);
     await opened.user.click(opened.reader.getByRole('button', { name: /Line 7/ }));
     await opened.user.type(opened.reader.getByRole('textbox', { name: /^Your comment/ }), '!');
     opened.forge.comments = [{ ...mine, sent: AT, gate_id: 'g1' }];
@@ -265,7 +274,7 @@ describe('the comments in the plan reader', () => {
   });
 
   it('deletes without a complaint one that is gone already', async () => {
-    const opened = await openPlan([planComment()]);
+    const opened: Opened = await openPlan([planComment()]);
     opened.forge.refuse.DELETE = () => json({ description: 'No such comment' }, 404);
     await opened.user.click(opened.reader.getByRole('button', { name: /Line 7/ }));
     opened.forge.comments = [];
@@ -274,9 +283,9 @@ describe('the comments in the plan reader', () => {
   });
 
   it('keeps the note when they cannot be read, and says so until they can', async () => {
-    const opened = await openPlan();
-    const { reader, user, forge } = opened;
-    const note = reader.getByRole('textbox', { name: 'Comment on the whole plan' });
+    const opened: Opened = await openPlan();
+    const { reader, user, forge }: Opened = opened;
+    const note: HTMLElement = reader.getByRole('textbox', { name: 'Comment on the whole plan' });
     await user.type(note, 'Shorter');
     forge.refuse.GET = () => json({ description: 'Forge is down' }, 400);
     await opened.poll();
@@ -291,7 +300,7 @@ describe('the comments in the plan reader', () => {
   });
 
   it('sends the comments with no note as a decision without a comment', async () => {
-    const opened = await openPlan([planComment({ user_id: JONAS })]);
+    const opened: Opened = await openPlan([planComment({ user_id: JONAS })]);
     await press(opened, 'Send');
     await waitFor(() =>
       expect(writes()).toEqual([
@@ -301,9 +310,9 @@ describe('the comments in the plan reader', () => {
   });
 
   it('saves a new one being typed before it sends, once for two quick presses', async () => {
-    const opened = await openPlan();
+    const opened: Opened = await openPlan();
     await write(opened, 'Two');
-    const send = opened.reader.getByRole('button', { name: 'Send' });
+    const send: HTMLElement = opened.reader.getByRole('button', { name: 'Send' });
     act(() => {
       send.click();
       send.click();
@@ -313,7 +322,7 @@ describe('the comments in the plan reader', () => {
   });
 
   it('saves an edit being typed before it sends', async () => {
-    const opened = await openPlan([planComment({ id: 'c1' })]);
+    const opened: Opened = await openPlan([planComment({ id: 'c1' })]);
     await opened.user.click(opened.reader.getByRole('button', { name: /Line 7/ }));
     await opened.user.type(opened.reader.getByRole('textbox', { name: /^Your comment/ }), '!');
     await press(opened, 'Send');
@@ -332,7 +341,7 @@ describe('the comments in the plan reader', () => {
       said: /may|answer/i,
     },
   ])('does not send the plan back when the save $how', async ({ answer, said }) => {
-    const opened = await openPlan();
+    const opened: Opened = await openPlan();
     await write(opened, 'Two');
     opened.forge.refuse.POST = answer;
     await press(opened, 'Send');
@@ -345,8 +354,8 @@ describe('the comments in the plan reader', () => {
   });
 
   it('does not save a comment again when only the decision was refused', async () => {
-    const opened = await openPlan();
-    const rest = vi.mocked(fetch).getMockImplementation()!;
+    const opened: Opened = await openPlan();
+    const rest: typeof fetch = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation((url, init) =>
       String(url) === DECIDE
         ? Promise.resolve(json({ description: 'Not now' }, 409))
@@ -363,7 +372,7 @@ describe('the comments in the plan reader', () => {
   });
 
   it('sends nothing while an edit has no text', async () => {
-    const opened = await openPlan([planComment()]);
+    const opened: Opened = await openPlan([planComment()]);
     await opened.user.click(opened.reader.getByRole('button', { name: /Line 7/ }));
     await opened.user.clear(opened.reader.getByRole('textbox', { name: /^Your comment/ }));
     await press(opened, 'Send');
@@ -372,9 +381,9 @@ describe('the comments in the plan reader', () => {
   });
 
   it("offers Approve beside Send with someone else's unsent, and asks twice", async () => {
-    const opened = await openPlan([planComment({ user_id: JONAS })]);
-    const { reader } = opened;
-    const approve = reader.getByRole('button', { name: 'Approve' });
+    const opened: Opened = await openPlan([planComment({ user_id: JONAS })]);
+    const { reader }: Opened = opened;
+    const approve: HTMLElement = reader.getByRole('button', { name: 'Approve' });
     expect(reader.getByRole('button', { name: 'Send' })).toBeEnabled();
     fireEvent.click(approve, { detail: 2 });
     expect(approve).toHaveTextContent('Approve');
@@ -391,8 +400,8 @@ describe('the comments in the plan reader', () => {
   });
 
   it('does not count a press on Approve for a comment written after it', async () => {
-    const opened = await openPlan([planComment({ user_id: JONAS })]);
-    const { reader, forge } = opened;
+    const opened: Opened = await openPlan([planComment({ user_id: JONAS })]);
+    const { reader, forge }: Opened = opened;
     await press(opened, 'Approve');
     forge.comments = [];
     await opened.poll();
@@ -405,7 +414,7 @@ describe('the comments in the plan reader', () => {
   });
 
   it('approves in one press, with no Send, when nothing is unsent', async () => {
-    const opened = await openPlan([planComment({ sent: AT })]);
+    const opened: Opened = await openPlan([planComment({ sent: AT })]);
     expect(opened.reader.queryByRole('button', { name: 'Send' })).toBeNull();
     await press(opened, 'Approve');
     await waitFor(() => expect(sent()).toEqual([`PATCH ${DECIDE}`]));
@@ -415,7 +424,7 @@ describe('the comments in the plan reader', () => {
     { what: 'a note', type: (o: Opened) => typeNote(o) },
     { what: 'a comment being typed', type: (o: Opened) => write(o, 'Two') },
   ])('offers both, and asks twice, with only $what', async ({ type }) => {
-    const opened = await openPlan();
+    const opened: Opened = await openPlan();
     await type(opened);
     expect(opened.reader.getByRole('button', { name: 'Send' })).toBeEnabled();
     await press(opened, 'Approve');
@@ -427,9 +436,9 @@ describe('the comments in the plan reader', () => {
     user.type(reader.getByRole('textbox', { name: 'Comment on the whole plan' }), 'Shorter');
 
   it('warns in the open ticket too, and approves there on a second press', async () => {
-    const opened = await openPlan([planComment()]);
+    const opened: Opened = await openPlan([planComment()]);
     await opened.user.click(opened.reader.getByRole('button', { name: 'GM-002' }));
-    const panel = within(await screen.findByRole('complementary', { name: 'Open ticket' }));
+    const panel: Within = within(await screen.findByRole('complementary', { name: 'Open ticket' }));
     expect(panel.getByText('1 not sent')).toBeInTheDocument();
     expect(panel.getByText(/^1 comment on this plan isn’t sent/)).toBeInTheDocument();
     await opened.user.click(panel.getByRole('button', { name: 'Approve' }));
@@ -440,7 +449,7 @@ describe('the comments in the plan reader', () => {
 
   it('takes none on a plan that waits for nobody, and still shows what was said', async () => {
     ticket = { ...TICKET, status: 'in_progress', gate: undefined };
-    const { reader } = await openPlan([planComment({ sent: AT })]);
+    const { reader }: Opened = await openPlan([planComment({ sent: AT })]);
     expect(reader.getByText('Line 7 · Sent')).toBeInTheDocument();
     fireEvent.pointerOver(reader.getByText('One per wait.', { selector: 'p' }));
     expect(reader.queryByRole('button', { name: 'Comment on this part' })).toBeNull();
