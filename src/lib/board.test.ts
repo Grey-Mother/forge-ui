@@ -283,6 +283,7 @@ describe('moving a ticket', () => {
     { station: 'plan', status: 'waiting' },
     { station: 'build', status: 'in_progress' },
     { station: 'build', status: 'waiting' },
+    { station: 'build', status: 'waiting', gate: 'ui_check' },
     { station: 'review', status: 'in_progress' },
     { station: 'review', status: 'waiting' },
     { station: 'review', status: 'waiting', gate: 'plan_approval' },

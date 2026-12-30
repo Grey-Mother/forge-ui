@@ -1,3 +1,5 @@
+import { ToastProbe, meAs, screenshot, signedIn, toastText, writes } from '../test/helpers';
+import type { OpenGate, PullRequest, RunSummary } from '../api/types';
 import { planComment, stubPlanComments } from '../test/helpers';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -6,12 +8,10 @@ import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArtifactSummary, Gate, Role, Ticket, TicketSummary } from '../api/types';
-import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
 import type { CreateTicket, LinkedTicket, Page } from '../api/types';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toCreateTicket } from '../components/NewTicketDialog';
-import type { PullRequest, RunSummary } from '../api/types';
 import { Component as BoardPage } from './BoardPage';
 
 const ticket = (over: Partial<TicketSummary>): TicketSummary => ({
@@ -306,6 +306,87 @@ it('merges only when asked twice, the second time on another button', async () =
   expect(writes()).toEqual([]);
   await user.click(panel.getByRole('button', { name: 'Yes, merge' }));
   await waitFor(() => expect(writes()).toMatchObject([{ body: { status: 'approved' } }]));
+});
+
+describe('a ticket at Check the UI', () => {
+  const gate: OpenGate = { id: 'g3', kind: 'ui_check', created: '2026-12-08T10:15:00.000Z' };
+  const waiting: TicketSummary = { ...TICKETS[2]!, status: 'waiting', gate };
+  const list = { metadata: { ...LIST.metadata, total: 1 }, data: [waiting] };
+
+  const serve = (tickets: typeof list): void => {
+    vi.mocked(fetch).mockImplementation((url) =>
+      Promise.resolve(new Response(JSON.stringify(isList(url) ? tickets : reply))),
+    );
+  };
+
+  const show = (role?: Role): ReturnType<typeof renderBoard> => {
+    serve(list);
+    const client: ReturnType<typeof renderBoard> = renderBoard('/?ticket=GM-003', role);
+
+    return client;
+  };
+
+  it('opens its screenshots from the footer, and approves only there', async () => {
+    const user: User = userEvent.setup();
+    reply = { ...waiting, runs: [], artifacts: [screenshot('after')] };
+    show();
+    const panel: Within = await openTicket();
+    expect(panel.queryByRole('button', { name: 'Approve' })).toBeNull();
+    const check: HTMLElement = panel.getByRole('button', { name: 'Check the UI' });
+    await waitFor(() => expect(check).toBeEnabled());
+    await user.click(check);
+    const dialog: Within = within(screen.getByRole('dialog', { name: 'Check the UI · GM-003' }));
+    expect(dialog.getByRole('textbox', { name: 'Comment on Board, desktop' })).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Approve' }));
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        { url: '/api/v1/gates/g3', method: 'PATCH', body: { status: 'approved' } },
+      ]),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('keeps what is typed on screen when someone else decides meanwhile', async () => {
+    const user: User = userEvent.setup();
+    reply = { ...waiting, runs: [], artifacts: [screenshot('after')] };
+    const client: ReturnType<typeof renderBoard> = show();
+    const panel: Within = await openTicket();
+    const check: HTMLElement = panel.getByRole('button', { name: 'Check the UI' });
+    await waitFor(() => expect(check).toBeEnabled());
+    await user.click(check);
+    const name: string = 'Comment on Board, desktop';
+    await user.type(screen.getByRole('textbox', { name }), 'Too wide');
+
+    const moved: TicketSummary = {
+      ...waiting,
+      station: 'review',
+      status: 'in_progress',
+      gate: undefined,
+    };
+
+    reply = { ...moved, runs: [], artifacts: [] };
+    serve({ ...list, data: [moved] });
+    await act(() =>
+      client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'me' }),
+    );
+    await waitFor(() => expect(check).not.toBeInTheDocument());
+    expect(screen.getByRole('textbox', { name })).toHaveValue('Too wide');
+  });
+
+  it('waits for the ticket of the open gate', async () => {
+    reply = { ...waiting, runs: [], gate: { ...gate, id: 'g2' } };
+    show();
+    const panel: Within = await openTicket();
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(1));
+    expect(panel.getByRole('button', { name: 'Check the UI' })).toBeDisabled();
+  });
+
+  it('has no button for someone who cannot decide', async () => {
+    reply = { ...waiting, runs: [] };
+    show('member');
+    const panel: Within = await openTicket();
+    expect(panel.queryByRole('button', { name: 'Check the UI' })).toBeNull();
+  });
 });
 
 it('decides nothing by the second press of a double-click', async () => {

@@ -1,3 +1,5 @@
+import type { GateDecision } from '../api/types';
+
 // NOTE: forge refuses a longer list.
 export const WAITS_FOR_MAX: number = 20;
 export const FOUND_MAX: number = 8;
@@ -32,3 +34,33 @@ export const LAST_ACTIVITY_TICK_MS: number = 1000;
 export const LOG_END_SLACK_PX: number = 8;
 // NOTE: a log and a raw result are on black, in the light theme too: `dark` gives what is in it the dark tokens.
 export const TERMINAL: string = 'dark bg-(--tk-lane) text-ink';
+
+// NOTE: the heading of what is typed about no single screenshot at Check the UI.
+export const GENERAL: string = 'Anything else';
+// NOTE: also a line typed with backslashes before the marks, so that it reads back as it was typed.
+export const TYPED_HEADING: RegExp = /^(\\*### )/gm;
+export const WRITTEN_HEADING: RegExp = /^\\(\\*### )/gm;
+export const HEADING: RegExp = /^### (.*)$/m;
+
+export const UI_CHECK_EMPTY: string = 'Write at least one comment.';
+export const UI_CHECK_TOO_LONG: string = 'Your comments can be at most 10,000 characters together.';
+export const UI_CHECK_NO_NEW: string =
+  'The last build saved no new screenshots. These are from an earlier build.';
+
+export const UI_CHECK_WARNING: Record<GateDecision, string | undefined> = {
+  approved: 'Your comments are not sent to the build agent when you approve.',
+  changes_requested: undefined,
+  rejected: 'This cancels the ticket and closes its unmerged pull requests.',
+};
+
+export const UI_CHECK_SURE: Record<GateDecision, string | undefined> = {
+  approved: 'Yes, approve',
+  changes_requested: undefined,
+  rejected: 'Yes, reject',
+};
+
+export const UI_CHECK_BUTTONS: { status: GateDecision; look: string }[] = [
+  { status: 'approved', look: 'tk-pri' },
+  { status: 'changes_requested', look: 'tk-line' },
+  { status: 'rejected', look: 'text-bad ml-auto' },
+];

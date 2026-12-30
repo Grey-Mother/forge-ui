@@ -1,5 +1,7 @@
 import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
+import { GATE_LABEL, RISK_MEANS, isUiCheck } from '../lib/pipeline';
 import { Fragment, useState, type ReactNode } from 'react';
+import { CHOICES, GateDialog } from './GateDialog';
 import { isRepeat } from '../lib/shortcut';
 import { Link } from 'react-router';
 import {
@@ -26,11 +28,9 @@ import type {
 import { openable } from '../lib/artifacts';
 import * as Board from '../lib/board';
 import { ago, capital, cx, dateTime, money, shortDay } from '../lib/format';
-import { RISK_MEANS } from '../lib/pipeline';
 import { isAgentPlan, planVersionsOf, type PlanVersion } from '../lib/planVersions';
 import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
-import { CHOICES } from './GateDialog';
 import { Markdown } from './Markdown';
 import { OlderPlans, PlanStatus } from './PlanVersions';
 import { CHECKS, FailedChecks } from './RunDetail';
@@ -354,11 +354,14 @@ function planTip(hasPlan: boolean, unsent: Unsent): string {
   return tip;
 }
 
+const UI_CHECK_TIP: string = 'Look at the screenshots, then approve or ask for changes.';
+
 type ApproveTip = (ticket: PanelTicket, hasPlan: boolean, unsent: Unsent) => string;
 
 /** What happens on an approve, said beside its button. */
 const APPROVE_TIP: Record<GateKind, ApproveTip> = {
   plan_approval: (_, hasPlan, unsent) => planTip(hasPlan, unsent),
+  ui_check: () => UI_CHECK_TIP,
   code_review: mergeTip,
   budget: ({ cost_usd }) =>
     `It spent ${money(cost_usd)}, which is its limit. Approving lets it spend as much as its limit again.`,
@@ -366,6 +369,7 @@ const APPROVE_TIP: Record<GateKind, ApproveTip> = {
 
 const APPROVE: Record<GateKind, string> = {
   plan_approval: 'Approve',
+  ui_check: 'Approve',
   code_review: 'Approve and merge',
   budget: 'Approve more budget',
 };
@@ -424,6 +428,7 @@ function statusOf(armed: Armed | undefined, asking: boolean): GateDecision {
 
 const SURE: Record<GateKind, string> = {
   plan_approval: 'Yes, approve',
+  ui_check: 'Yes, approve',
   code_review: 'Yes, merge',
   budget: 'Yes, approve',
 };
@@ -634,27 +639,68 @@ export function ReadProblem({
 const isPlanUnread = (ticket: TicketSummary, read: TicketRead): boolean =>
   Board.waitsForPlanApproval(ticket) && !isPlanCurrent(ticket, read);
 
-/** What this person can do about the ticket now. */
-function Footer({
+function UiCheckFooter({
   ticket,
   read,
+  onCheck,
+}: {
+  ticket: PanelTicket;
+  read: TicketRead;
+  onCheck: (ticket?: Ticket) => void;
+}): ReactNode {
+  // NOTE: the screenshots come from another read than the gate, and may still be the ones before it.
+  const isRead: boolean = Board.isAtSameGate(ticket, read.ticket);
+
+  return (
+    <div className={cx(FOOTER, 'bg-(--tk-ask-bg)')}>
+      <p className="text-muted text-[12.5px]">{UI_CHECK_TIP}</p>
+      <button
+        type="button"
+        disabled={!isRead}
+        className="tk-btn tk-pri self-start"
+        onClick={() => onCheck(read.ticket)}
+      >
+        {GATE_LABEL.ui_check}
+      </button>
+    </div>
+  );
+}
+
+interface FooterProps extends Deciding {
+  ticket: PanelTicket;
+  read: TicketRead;
+  onCheck: (ticket?: Ticket) => void;
+}
+
+/** What this person can do at the ticket's open gate. */
+function GateFooter({
+  ticket,
+  gate,
+  read,
+  onCheck,
   ...deciding
-}: Deciding & { ticket: PanelTicket; read: TicketRead }) {
+}: FooterProps & { gate: OpenGate }): ReactNode {
   const canDecide: boolean = useCan('gates:decide');
-  const canWrite: boolean = useCan('tickets:write');
-  const { gate } = ticket;
   const isUnread: boolean = isPlanUnread(ticket, read);
+  if (!canDecide) return <p className={cx(FOOTER, 'text-muted')}>Waits for an approver.</p>;
   // NOTE: what was typed stays on screen, and only sending it waits.
-  if (canDecide && isUnread && !deciding.changes)
+  if (isUnread && !deciding.changes)
     return <p className={cx(FOOTER, 'text-muted')}>{PLAN_UNREAD}</p>;
 
-  // NOTE: by gate, so what was armed for one never decides the next.
-  if (gate && canDecide)
-    return <Decision key={gate.id} ticket={ticket} gate={gate} isUnread={isUnread} {...deciding} />;
+  if (isUiCheck(gate.kind)) return <UiCheckFooter ticket={ticket} read={read} onCheck={onCheck} />;
 
-  if (gate) return <p className={cx(FOOTER, 'text-muted')}>Waits for an approver.</p>;
+  // NOTE: by gate, so what was armed for one never decides the next.
+  return <Decision key={gate.id} ticket={ticket} gate={gate} isUnread={isUnread} {...deciding} />;
+}
+
+/** What this person can do about the ticket now. */
+function Footer(props: FooterProps): ReactNode {
+  const { ticket, onDecided }: FooterProps = props;
+  const { gate }: PanelTicket = ticket;
+  const canWrite: boolean = useCan('tickets:write');
+  if (gate) return <GateFooter {...props} gate={gate} />;
   if (ticket.status === 'ready' && canWrite)
-    return <Start ticket={ticket} onStarted={() => deciding.onDecided(false)} />;
+    return <Start ticket={ticket} onStarted={() => onDecided(false)} />;
 
   return null;
 }
@@ -693,6 +739,8 @@ export function TicketPanel({
   onClose: () => void;
 }) {
   const full: Ticket | undefined = read.ticket;
+  // NOTE: kept here as it was when opened, so that a decision by someone else does not take what is typed off the screen.
+  const [checked, setChecked] = useState<Ticket>();
   // NOTE: the board's copy leads, since a change shows there first.
   const ticket: PanelTicket = { ...listed, gates: full?.gates, runs: full?.runs };
   const column = Board.COLUMNS.find((c) => c.id === Board.columnOf(ticket));
@@ -770,10 +818,12 @@ export function TicketPanel({
       <Footer
         ticket={ticket}
         read={read}
+        onCheck={setChecked}
         {...deciding}
         // NOTE: without a plan to open, its changes are asked for right here.
         onPlan={plan && deciding.onPlan}
       />
+      {checked && <GateDialog ticket={checked} onClose={() => setChecked(undefined)} />}
       <span className="sr-only">Modified {dateTime(ticket.modified)}</span>
     </Receipt>
   );

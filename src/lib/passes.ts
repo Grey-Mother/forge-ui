@@ -1,5 +1,6 @@
 import type { GateKind, Station, Ticket, Payer, Gate } from '../api/types';
 import type { FallbackReason, RunSummary, RunUsage } from '../api/types';
+import { asksChanges, isUiCheck, type Step } from './pipeline';
 import { STATIONS } from '../api/types';
 import { tokens, money } from './format';
 import { STATION_LABEL, STEP_LABEL, stationSteps, stepLabel, type StepState } from './pipeline';
@@ -22,9 +23,13 @@ export interface PassNode {
   gates: Gate[];
 }
 
+/** A gate after a station; a budget gate is after none. */
+export type StationGate = Exclude<GateKind, 'budget'>;
+
 /** The gate a person decides after each of these stations. */
-export const GATE_AFTER: Partial<Record<Station, GateKind>> = {
+export const GATE_AFTER: Partial<Record<Station, StationGate>> = {
   plan: 'plan_approval',
+  build: 'ui_check',
   review: 'code_review',
 };
 
@@ -58,6 +63,9 @@ export const isAgentOn = (state: PassState): boolean =>
 
 const STOPPED: Ticket['status'][] = ['cancelled', 'failed', 'rolled_back'];
 
+const isCodeReview = (kind?: GateKind): boolean => kind === 'code_review';
+const isBuild = ({ station }: Pick<PassNode, 'station'>): boolean => station === 'build';
+
 type Walked = Pick<Ticket, 'station' | 'status' | 'runs' | 'gates'>;
 
 /**
@@ -80,15 +88,22 @@ function isHeld({ gates = [] }: Walked): boolean {
 }
 
 /**
- * Whether a person sent a build back that no review ran on: forge opens the review gate itself when
- * the checks still fail, do not finish, or a pull request was closed.
+ * The gate at which a person sent a build back that no review ran on: Check the UI, or the review
+ * gate, which forge opens itself when the checks still fail, do not finish, or a pull request was
+ * closed.
  */
-function isSentBack(gates: Gate[], from: RunSummary, to: RunSummary): boolean {
+function sentBackAt(gates: Gate[], from: RunSummary, to: RunSummary): GateKind | undefined {
   const [start, end] = [Date.parse(from.created), Date.parse(to.created)];
-  return gates.some(({ kind, status, created }) => {
-    const at: number = Date.parse(created);
-    return kind === 'code_review' && status === 'changes_requested' && at >= start && at <= end;
+  const sentBack: Gate | undefined = gates.find((gate) => {
+    const at: number = Date.parse(gate.created);
+    const isBetween: boolean = asksChanges(gate) && at >= start && at <= end;
+
+    return isBetween;
   });
+
+  const kind: GateKind | undefined = sentBack?.kind;
+
+  return kind;
 }
 
 /**
@@ -122,6 +137,41 @@ function placeGates(nodes: PassNode[], gates: Gate[]): void {
   if (last?.gates.at(-1)?.status === 'rejected') last.state = 'rejected';
 }
 
+type AddStop = (station: Station, state: PassState, run?: RunSummary) => void;
+
+function toNode(
+  { runs }: Walked,
+  { station, state, pass, run }: Pick<PassNode, 'station' | 'state' | 'pass' | 'run'>,
+): PassNode {
+  const same: RunSummary[] = runs.filter((r) => r.station === station);
+  const nth: string = run && same.length > 1 ? ` #${same.indexOf(run) + 1}` : '';
+  const key: string = run?.id ?? `${station}-${pass}`;
+  const label: string = STATION_LABEL[station] + nth;
+  const node: PassNode = { key, station, state, pass, run, label, gates: [] };
+
+  return node;
+}
+
+/** Shows on the last stop, or on a review stop without a run, why the ticket went back to `run`. */
+function markSentBack({ gates = [] }: Walked, last: PassNode, run: RunSummary, add: AddStop): void {
+  const isRebuild: boolean = isBuild(last) && isBuild(run);
+  const sentBack: GateKind | undefined = isRebuild ? sentBackAt(gates, last.run!, run) : undefined;
+  if (isCodeReview(sentBack)) add('review', 'changes');
+  else if (isUiCheck(sentBack)) last.state = 'changes';
+  // NOTE: build after build, with no person between them, is a fix of its checks.
+  else if (last.state === 'succeeded' && !isRebuild) last.state = 'changes';
+}
+
+function addAhead({ status }: Walked, steps: Step[], add: AddStop): void {
+  steps.forEach(({ station, state }) => {
+    // NOTE: a stopped ticket goes nowhere, so nothing is ahead of it.
+    if (state === 'pending' && STOPPED.includes(status)) return;
+    // NOTE: merged by hand before this pass's review ran: the older review's result is not this pass's.
+    const skipped: boolean = status === 'done' && station !== 'deploy';
+    add(station, skipped ? 'skipped' : state);
+  });
+}
+
 /**
  * The ticket's way through the stations, in order. Going back to a station, or running one again,
  * starts a new pass. Forge does not say why it went back, but only three things do that: a run that
@@ -132,18 +182,9 @@ export function passNodes(ticket: Walked): PassNode[] {
   const steps = stationSteps(ticket);
   const nodes: PassNode[] = [];
   let pass = 0;
-  const add = (station: Station, state: PassState, run?: RunSummary) => {
-    const runs = ticket.runs.filter((r) => r.station === station);
-    const nth = run && runs.length > 1 ? ` #${runs.indexOf(run) + 1}` : '';
-    nodes.push({
-      key: run?.id ?? `${station}-${pass}`,
-      station,
-      state,
-      pass,
-      run,
-      label: STATION_LABEL[station] + nth,
-      gates: [],
-    });
+  const add: AddStop = (station, state, run) => {
+    const node: PassNode = toNode(ticket, { station, state, pass, run });
+    nodes.push(node);
   };
 
   add('intake', steps[0]!.state);
@@ -151,11 +192,7 @@ export function passNodes(ticket: Walked): PassNode[] {
   ticket.runs.forEach((run, i) => {
     const to = STATIONS.indexOf(run.station);
     if (to <= at) {
-      const last = nodes.at(-1)!;
-      const isRebuild: boolean = last.station === 'build' && run.station === 'build';
-      if (isRebuild && isSentBack(ticket.gates ?? [], last.run!, run)) add('review', 'changes');
-      // NOTE: build after build, with no person between them, is a fix of its checks.
-      else if (last.state === 'succeeded' && !isRebuild) last.state = 'changes';
+      markSentBack(ticket, nodes.at(-1)!, run, add);
       pass++;
     } else {
       STATIONS.slice(at + 1, to).forEach((s) => add(s, 'skipped'));
@@ -167,14 +204,7 @@ export function passNodes(ticket: Walked): PassNode[] {
     at = to;
   });
 
-  steps.slice(at + 1).forEach(({ station, state }) => {
-    // NOTE: a stopped ticket goes nowhere, so nothing is ahead of it.
-    if (state === 'pending' && STOPPED.includes(ticket.status)) return;
-    // NOTE: merged by hand before this pass's review ran: the older review's result is not this pass's.
-    const skipped: boolean = ticket.status === 'done' && station !== 'deploy';
-    add(station, skipped ? 'skipped' : state);
-  });
-
+  addAhead(ticket, steps.slice(at + 1), add);
   placeGates(nodes, ticket.gates ?? []);
   return nodes;
 }

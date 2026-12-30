@@ -82,7 +82,9 @@ function Shot({ shot }: { shot: Screenshot }): ReactNode {
   );
 }
 
-function Pair({ pair }: { pair: ScreenshotPair }): ReactNode {
+type Below = (pair: ScreenshotPair) => ReactNode;
+
+function Pair({ pair, below }: { pair: ScreenshotPair; below?: Below }): ReactNode {
   const shots: Screenshot[] = [pair.before, pair.after].filter((shot) => !!shot);
 
   return (
@@ -96,16 +98,17 @@ function Pair({ pair }: { pair: ScreenshotPair }): ReactNode {
           </div>
         ))}
       </div>
+      {below?.(pair)}
     </figure>
   );
 }
 
-function Shots({ set: { label, pairs } }: { set: ScreenshotSet }): ReactNode {
+function Shots({ set: { label, pairs }, below }: { set: ScreenshotSet; below?: Below }): ReactNode {
   return (
     <section aria-label={label} className="grid grid-cols-1 gap-3">
       <h3 className="label">{label}</h3>
       {pairs.map((pair) => (
-        <Pair key={captionOf(pair)} pair={pair} />
+        <Pair key={captionOf(pair)} pair={pair} below={below} />
       ))}
     </section>
   );
@@ -114,9 +117,12 @@ function Shots({ set: { label, pairs } }: { set: ScreenshotSet }): ReactNode {
 export function Screenshots({
   artifacts,
   runs,
+  below,
 }: {
   artifacts: ArtifactSummary[];
   runs: RunSummary[];
+  /** Drawn under each pair of the newest build. */
+  below?: Below;
 }): ReactNode {
   const [isOpen, setIsOpen]: Toggle = useState(false);
   const [newest, ...earlier]: ScreenshotSet[] = screenshotsOf(artifacts, runs);
@@ -124,7 +130,7 @@ export function Screenshots({
 
   return (
     <div className="grid grid-cols-1 gap-4">
-      <Shots set={newest} />
+      <Shots set={newest} below={below} />
       {hasAny(earlier) && (
         <details onToggle={(e) => setIsOpen(e.currentTarget.open)}>
           <summary className="label hover:text-ink cursor-pointer select-none">

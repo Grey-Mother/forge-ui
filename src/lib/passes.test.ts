@@ -59,6 +59,26 @@ describe('passNodes', () => {
     expect(loopReason(nodes[2]!, nodes[3]!)).toBe('Checks did not pass, back to Build');
   });
 
+  it('shows a build sent back at Check the UI as changes requested, not as failed checks', () => {
+    const nodes = walk(
+      'build',
+      'waiting',
+      runs(['plan', 'succeeded'], ['build', 'succeeded'], ['build', 'succeeded']),
+      [
+        { id: 'g1', kind: 'ui_check', status: 'changes_requested', created: minute(15) },
+        { id: 'g2', kind: 'ui_check', status: 'open', created: minute(25) },
+      ],
+    );
+    expect(read(nodes).slice(2)).toEqual([
+      '1 Build #1: changes',
+      '2 Build #2: waiting',
+      '2 Review: pending',
+      '2 Deploy: pending',
+    ]);
+    expect(loopReason(nodes[2]!, nodes[3]!)).toBe('Changes requested, back to Build');
+    expect(nodes.map((n) => n.gates.map((gate) => gate.id)).slice(2, 4)).toEqual([['g1'], ['g2']]);
+  });
+
   it('starts a pass when a failed run is tried again, and says why it failed', () => {
     const nodes = walk(
       'build',

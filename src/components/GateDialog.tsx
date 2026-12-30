@@ -2,18 +2,19 @@ import type { ArtifactSummary, Gate, GateDecision, GateKind, TicketSummary } fro
 import type { DecideGate, PullRequest, PullRequestKey, RunSummary, Ticket } from '../api/types';
 import { hasOlder, isAgentPlan, isPlan, planVersionsOf } from '../lib/planVersions';
 import { moveOutcome, partialOutcome, plainReason, pullName } from '../lib/board';
+import { GATE_LABEL, GATE_NAME, STATION_LABEL, isUiCheck } from '../lib/pipeline';
 import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
 import { ArtifactList, PullList, type PullChoice } from './RunDetail';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useDecideGate, useUnsent } from '../api/queries';
 import { Field, invalidIf, useProblems } from './Field';
 import type { PlanVersion } from '../lib/planVersions';
+import { UiCheckDialog } from './UiCheckDialog';
 import { isRepeat } from '../lib/shortcut';
 import { Link } from 'react-router';
 import { GATE_DECISIONS } from '../api/types';
 import { ago, cx, money } from '../lib/format';
 import { nudge } from '../lib/nudge';
-import { GATE_LABEL, STATION_LABEL } from '../lib/pipeline';
 import { isScreenshot } from '../lib/screenshots';
 import { PlanVersions } from './PlanVersions';
 import { toast } from '../lib/toast';
@@ -40,6 +41,23 @@ export const CHOICES: Record<GateKind, Partial<Record<GateDecision, Choice>>> = 
       done: 'changes requested on the plan',
     },
     rejected: { label: 'Reject', does: 'The ticket is cancelled.', done: 'rejected and cancelled' },
+  },
+  ui_check: {
+    approved: {
+      label: 'Approve',
+      does: 'The review starts.',
+      done: 'UI approved, review starts',
+    },
+    changes_requested: {
+      label: 'Request changes',
+      does: 'The build agent fixes the same pull requests, with your comments in its task.',
+      done: 'changes requested on the UI',
+    },
+    rejected: {
+      label: 'Reject',
+      does: 'The ticket is cancelled and its unmerged pull requests are closed.',
+      done: 'rejected, its pull requests closed',
+    },
   },
   code_review: {
     approved: {
@@ -74,11 +92,12 @@ export const CHOICES: Record<GateKind, Partial<Record<GateDecision, Choice>>> = 
 
 const REVIEWED: Record<GateKind, string> = {
   plan_approval: 'The plan',
+  ui_check: 'Screenshots',
   code_review: 'Pull requests',
   budget: 'Spent so far',
 };
 
-type Decided = Pick<
+export type Decided = Pick<
   TicketSummary,
   'id' | 'key' | 'title' | 'gate' | 'pull_requests' | 'station' | 'cost_usd'
 > & {
@@ -280,8 +299,8 @@ export function NeedsPerson({ kind, onDecide }: { kind: GateKind; onDecide: () =
   return (
     <button
       type="button"
-      aria-label={`Needs a person: decide the ${GATE_LABEL[kind].toLowerCase()}`}
-      title={`Decide the ${GATE_LABEL[kind].toLowerCase()}`}
+      aria-label={`Needs a person: decide the ${GATE_NAME[kind]}`}
+      title={`Decide the ${GATE_NAME[kind]}`}
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => e.stopPropagation()}
       onClick={(e) => {
@@ -357,7 +376,21 @@ function problemsOf(comment: string, needsComment: boolean): ReturnType<typeof i
 }
 
 /** A person's decision at the ticket's open gate: approve, reject, or ask for changes where it can. */
-export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () => void }) {
+export function GateDialog({
+  ticket,
+  onClose,
+}: {
+  ticket: Decided;
+  onClose: () => void;
+}): ReactNode {
+  const { gate }: Decided = ticket;
+  if (gate && isUiCheck(gate.kind))
+    return <UiCheckDialog ticket={ticket} gate={gate} onClose={onClose} />;
+
+  return <DecisionDialog ticket={ticket} onClose={onClose} />;
+}
+
+function DecisionDialog({ ticket, onClose }: { ticket: Decided; onClose: () => void }): ReactNode {
   const decide = useDecideGate();
   const { problems, setProblems, onInput } = useProblems();
   const [choice, setChoice] = useState<GateDecision>('approved');
