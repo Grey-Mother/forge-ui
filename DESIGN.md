@@ -105,6 +105,16 @@ Look here before you make a new one. Icons and shared parts are in `src/componen
 
 The older `btn` classes are for screens that already use them. In one screen, do not mix the two.
 
+## The office
+
+- `/office` is the one page with a picture in it. The rules above hold for all that lies over the picture: labels, bars and panels.
+- The colours keep their meaning there: an orange folder waits for you, everything else in an agent's hands is blue. Rooms and clothes have colours of their own, as they only say which department: everyone in one wears the same.
+- Nobody is made up: no person works or walks unless forge says so. Who has no ticket is shown as free. Four things are only for show: the slap (who gets one sulks and types faster for a while, and the panel says that the real agent does not), how people react to you (they look up, wave, flinch after a slap, and stare back when you read along behind them), the coffee, and the party when a ticket ships, where people cheer, the truck drives off and the one at the dock sweeps up the confetti. The party starts only when forge says that a ticket shipped.
+- Trouble shows from afar, and only when it is real: the test machine smokes and flashes red while checks have failed, and a ticket that takes more than twice as long as usual puts a red folder on its department's pile and its agent on their feet (`trouble.ts`).
+- A replay shows only what forge recorded. Nothing can be decided in it, and it says what time it shows.
+- Sound never tells anything that the picture does not. It starts after the first click or key, and `M` mutes it for good.
+- By day and by night is the theme. With reduced motion people do not walk, and nothing moves by itself.
+
 ## Messages
 
 See [the picture](design/messages.png). Pick by what happened, not by how important it feels.

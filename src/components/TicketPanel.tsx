@@ -82,7 +82,7 @@ export const isPlanCurrent = (listed: TicketSummary, { ticket, isFresh }: Ticket
 
 export const PLAN_UNREAD: string = 'The newest plan has to be read before a decision.';
 
-function Cut({ title, children }: { title: string; children: ReactNode }) {
+export function Cut({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="tk-cut">
       <h3 className="mb-1.5 font-semibold">{title}</h3>
@@ -729,6 +729,7 @@ export function TicketPanel({
   ticket: listed,
   read,
   onClose,
+  children,
   ...deciding
 }: Deciding & {
   /** The ticket as the board's list has it. */
@@ -737,6 +738,8 @@ export function TicketPanel({
   read: TicketRead;
   onPlan: () => void;
   onClose: () => void;
+  /** What a page adds, on top. */
+  children?: ReactNode;
 }) {
   const full: Ticket | undefined = read.ticket;
   // NOTE: kept here as it was when opened, so that a decision by someone else does not take what is typed off the screen.
@@ -786,6 +789,7 @@ export function TicketPanel({
       </header>
       <div className="mx-5 min-h-0 flex-auto overflow-x-hidden overflow-y-auto border-t border-dashed border-(--tk-faint) pb-3">
         <ReadProblem {...read} />
+        {children}
         <Cut title="Ticket">
           <Markdown className="text-body leading-[1.5] text-(--tk-text)">
             {ticket.description}

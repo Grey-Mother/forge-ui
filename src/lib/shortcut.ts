@@ -28,10 +28,14 @@ export function useEscape(run: (e: KeyboardEvent) => void) {
 export const isTyping = (): boolean =>
   /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '');
 
+/** By its letter, or by its place on a keyboard that has no Latin letters. */
+const isKey = (e: KeyboardEvent, key: string): boolean =>
+  e.key.toLowerCase() === key || (e.key > '~' && e.code === `Key${key.toUpperCase()}`);
+
 /** Runs `run` when `key` is pressed on its own: not while you type, nor with a dialog open. */
 export function useShortcut(key: string, run: (e: KeyboardEvent) => void) {
   useKeyDown((e) => {
-    if (e.key.toLowerCase() !== key || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!isKey(e, key) || e.metaKey || e.ctrlKey || e.altKey) return;
     if (hasOpenDialog()) return;
     if (isTyping()) return;
     e.preventDefault();

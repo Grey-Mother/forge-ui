@@ -282,14 +282,17 @@ export function RunLog({
   run,
   asToday,
   onEnlarge,
+  startsOpen,
 }: {
   ticketId: string;
   run: RunSummary;
   asToday: ReactNode;
   /** The log was opened over the page. */
   onEnlarge?: () => void;
+  /** Open from the start. */
+  startsOpen?: boolean;
 }): ReactNode {
-  const [open, setOpen]: [boolean, Dispatch<SetStateAction<boolean>>] = useState(false);
+  const [open, setOpen]: [boolean, Dispatch<SetStateAction<boolean>>] = useState(!!startsOpen);
   const { log, missing, error }: RunLogRead = useRunLog(ticketId, run, open);
   const [isBig, setIsBig]: [boolean, Dispatch<SetStateAction<boolean>>] = useState(false);
   const enlarge = (): void => {
