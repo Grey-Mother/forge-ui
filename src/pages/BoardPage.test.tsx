@@ -7,10 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArtifactSummary, Role, Ticket, TicketSummary } from '../api/types';
 import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
-import type { PullRequest, RunSummary } from '../api/types';
 import type { CreateTicket, LinkedTicket, Page } from '../api/types';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toCreateTicket } from '../components/NewTicketDialog';
+import type { PullRequest, RunSummary } from '../api/types';
 import { Component as BoardPage } from './BoardPage';
 
 const ticket = (over: Partial<TicketSummary>): TicketSummary => ({
