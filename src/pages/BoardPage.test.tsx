@@ -1679,6 +1679,7 @@ describe('while forge has yet to answer', () => {
       const labels = made
         .getAllByRole('button', { hidden: true })
         .map(({ textContent }) => textContent);
+
       expect(labels).toEqual(['Plan v3needs a person', 'Plan v2', 'Plan v1', 'Look']);
     });
 
