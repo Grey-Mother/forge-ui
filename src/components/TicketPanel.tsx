@@ -26,11 +26,11 @@ import type {
 import { openable } from '../lib/artifacts';
 import * as Board from '../lib/board';
 import { ago, capital, cx, dateTime, money, shortDay } from '../lib/format';
-import { RISK_MEANS } from '../lib/pipeline';
+import { GATE_LABEL, RISK_MEANS } from '../lib/pipeline';
 import { isAgentPlan, planVersionsOf, type PlanVersion } from '../lib/planVersions';
 import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
-import { CHOICES } from './GateDialog';
+import { CHOICES, GateDialog } from './GateDialog';
 import { Markdown } from './Markdown';
 import { OlderPlans, PlanStatus } from './PlanVersions';
 import { CHECKS, FailedChecks } from './RunDetail';
@@ -354,11 +354,14 @@ function planTip(hasPlan: boolean, unsent: Unsent): string {
   return tip;
 }
 
+const UI_CHECK_TIP: string = 'Look at the screenshots, then approve or ask for changes.';
+
 type ApproveTip = (ticket: PanelTicket, hasPlan: boolean, unsent: Unsent) => string;
 
 /** What happens on an approve, said beside its button. */
 const APPROVE_TIP: Record<GateKind, ApproveTip> = {
   plan_approval: (_, hasPlan, unsent) => planTip(hasPlan, unsent),
+  ui_check: () => UI_CHECK_TIP,
   code_review: mergeTip,
   budget: ({ cost_usd }) =>
     `It spent ${money(cost_usd)}, which is its limit. Approving lets it spend as much as its limit again.`,
@@ -366,6 +369,7 @@ const APPROVE_TIP: Record<GateKind, ApproveTip> = {
 
 const APPROVE: Record<GateKind, string> = {
   plan_approval: 'Approve',
+  ui_check: 'Approve',
   code_review: 'Approve and merge',
   budget: 'Approve more budget',
 };
@@ -424,6 +428,7 @@ function statusOf(armed: Armed | undefined, asking: boolean): GateDecision {
 
 const SURE: Record<GateKind, string> = {
   plan_approval: 'Yes, approve',
+  ui_check: 'Yes, approve',
   code_review: 'Yes, merge',
   budget: 'Yes, approve',
 };
@@ -634,12 +639,46 @@ export function ReadProblem({
 const isPlanUnread = (ticket: TicketSummary, read: TicketRead): boolean =>
   Board.waitsForPlanApproval(ticket) && !isPlanCurrent(ticket, read);
 
+const isUiCheck = (gate?: OpenGate): boolean => gate?.kind === 'ui_check';
+
+function UiCheckFooter({
+  ticket,
+  read,
+  onCheck,
+}: {
+  ticket: PanelTicket;
+  read: TicketRead;
+  onCheck: (ticket?: Ticket) => void;
+}): ReactNode {
+  // NOTE: the screenshots come from another read than the gate, and may still be the ones before it.
+  const isRead: boolean = Board.isAtSameGate(ticket, read.ticket);
+
+  return (
+    <div className={cx(FOOTER, 'bg-(--tk-ask-bg)')}>
+      <p className="text-muted text-[12.5px]">{UI_CHECK_TIP}</p>
+      <button
+        type="button"
+        disabled={!isRead}
+        className="tk-btn tk-pri self-start"
+        onClick={() => onCheck(read.ticket)}
+      >
+        {GATE_LABEL.ui_check}
+      </button>
+    </div>
+  );
+}
+
 /** What this person can do about the ticket now. */
 function Footer({
   ticket,
   read,
+  onCheck,
   ...deciding
-}: Deciding & { ticket: PanelTicket; read: TicketRead }) {
+}: Deciding & {
+  ticket: PanelTicket;
+  read: TicketRead;
+  onCheck: (ticket?: Ticket) => void;
+}) {
   const canDecide: boolean = useCan('gates:decide');
   const canWrite: boolean = useCan('tickets:write');
   const { gate } = ticket;
@@ -647,6 +686,9 @@ function Footer({
   // NOTE: what was typed stays on screen, and only sending it waits.
   if (canDecide && isUnread && !deciding.changes)
     return <p className={cx(FOOTER, 'text-muted')}>{PLAN_UNREAD}</p>;
+
+  if (canDecide && isUiCheck(gate))
+    return <UiCheckFooter ticket={ticket} read={read} onCheck={onCheck} />;
 
   // NOTE: by gate, so what was armed for one never decides the next.
   if (gate && canDecide)
@@ -693,6 +735,8 @@ export function TicketPanel({
   onClose: () => void;
 }) {
   const full: Ticket | undefined = read.ticket;
+  // NOTE: kept here as it was when opened, so that a decision by someone else does not take what is typed off the screen.
+  const [checked, setChecked] = useState<Ticket>();
   // NOTE: the board's copy leads, since a change shows there first.
   const ticket: PanelTicket = { ...listed, gates: full?.gates, runs: full?.runs };
   const column = Board.COLUMNS.find((c) => c.id === Board.columnOf(ticket));
@@ -770,10 +814,12 @@ export function TicketPanel({
       <Footer
         ticket={ticket}
         read={read}
+        onCheck={setChecked}
         {...deciding}
         // NOTE: without a plan to open, its changes are asked for right here.
         onPlan={plan && deciding.onPlan}
       />
+      {checked && <GateDialog ticket={checked} onClose={() => setChecked(undefined)} />}
       <span className="sr-only">Modified {dateTime(ticket.modified)}</span>
     </Receipt>
   );

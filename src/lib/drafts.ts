@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { NO_DRAFT, type EditDraft, type PlanDraft } from './planComments';
 import { BLANK_DRAFT, type TicketDraft } from './ticketDraft';
+import { NO_SCREENS_DRAFT, type ScreensDraft } from './uiCheck';
 
 /** Half-written words, by what they belong to. */
 interface Drafts {
@@ -9,6 +10,8 @@ interface Drafts {
   plans: Partial<Record<string, PlanDraft>>;
   /** The changes asked for at a gate, by the gate. */
   changes: Partial<Record<string, string>>;
+  /** The comments typed at Check the UI, by the gate. */
+  screens: Partial<Record<string, ScreensDraft>>;
   /** Unsaved edits of artifacts, by the artifact. */
   artifacts: Partial<Record<string, ArtifactEdit>>;
 }
@@ -20,7 +23,7 @@ export interface ArtifactEdit {
   modified: string;
 }
 
-const NONE: Drafts = { ticket: BLANK_DRAFT, plans: {}, changes: {}, artifacts: {} };
+const NONE: Drafts = { ticket: BLANK_DRAFT, plans: {}, changes: {}, screens: {}, artifacts: {} };
 const listeners: Set<() => void> = new Set();
 // NOTE: outside the pages, so leaving the board keeps them. In memory only: signing out loads the
 // app anew, and the next person finds none.
@@ -48,6 +51,17 @@ export const editPlanDraft =
 
 export const writeChanges = (gateId: string, text: string): void =>
   change({ changes: { ...drafts.changes, [gateId]: text } });
+
+export const editScreensDraft = (
+  gateId: string,
+  edit: (draft: ScreensDraft) => ScreensDraft,
+): void => {
+  const edited: ScreensDraft = edit(drafts.screens[gateId] ?? NO_SCREENS_DRAFT);
+  change({ screens: { ...drafts.screens, [gateId]: edited } });
+};
+
+export const dropScreensDraft = (gateId: string): void =>
+  change({ screens: { ...drafts.screens, [gateId]: undefined } });
 
 /** Keeps an artifact's edit, or with none lets it go. */
 export const editArtifact = (id: string, edit?: ArtifactEdit): void =>
