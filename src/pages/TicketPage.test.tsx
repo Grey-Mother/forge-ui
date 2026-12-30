@@ -98,7 +98,8 @@ function renderTicket(
     refuse = {},
   }: {
     refusal?: { status: number; description: string };
-    after?: Partial<Ticket>;
+    /** Or the status that reading the ticket then fails with. */
+    after?: Partial<Ticket> | number;
     /**
      * What forge has on a run, by its id, or the status it fails with. Any other run is a 404, as
      * from a forge up to 1.3.0.
@@ -162,9 +163,15 @@ function renderTicket(
             status: refusal.status,
           }),
         );
+      if (written && !init?.method && typeof after === 'number')
+        return Promise.resolve(
+          new Response(JSON.stringify({ description: 'Forge is down' }), { status: after }),
+        );
       written ||= !!init?.method;
       return Promise.resolve(
-        new Response(JSON.stringify(written ? { ...ticket, ...after } : ticket)),
+        new Response(
+          JSON.stringify(written ? { ...ticket, ...(typeof after === 'object' && after) } : ticket),
+        ),
       );
     }),
   );
@@ -750,6 +757,276 @@ it('shows who decided a gate, when, why and what came of it, on a click', async 
   expect(review).toHaveTextContent('jonas asked for changes');
   expect(within(review).getByText('test').tagName).toBe('STRONG');
   expect(review).toHaveTextContent('Went back to Build.');
+});
+
+describe('approving only some pull requests', () => {
+  const gate = { id: 'g1', kind: 'code_review', created: TICKET.created } as const;
+  const web: PullRequest = {
+    repository: 'example/web',
+    number: 9,
+    url: 'https://github.com/example/web/pull/9',
+  };
+  const merged = '2026-12-08T10:20:00.000Z';
+
+  async function openDialog(
+    pull_requests: PullRequest[],
+    answers: Parameters<typeof renderTicket>[1] = {},
+  ) {
+    const user = userEvent.setup();
+    renderTicket({ station: 'review', gate, pull_requests }, answers);
+    await user.click(await screen.findByRole('button', { name: 'Decide' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Code review · GM-007' }));
+
+    return { user, dialog };
+  }
+
+  it('offers all of them at first, and then names none to forge', async () => {
+    const { user, dialog } = await openDialog([PULL, web]);
+    expect(dialog.getByRole('checkbox', { name: 'Merge example/api#7' })).toBeChecked();
+    expect(dialog.getByRole('checkbox', { name: 'Merge example/web#9' })).toBeChecked();
+    expect(dialog.getByRole('link', { name: 'example/web#9' })).toHaveAttribute('href', web.url);
+    expect(dialog.getByRole('status')).toHaveTextContent('Forge merges all 2 open pull requests.');
+
+    await user.click(dialog.getByRole('button', { name: 'Approve and merge all 2' }));
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        { url: '/api/v1/gates/g1', method: 'PATCH', body: { status: 'approved' } },
+      ]),
+    );
+  });
+
+  it('sends only the chosen one, by keyboard alone, and says the ticket waits for the rest', async () => {
+    const { user, dialog } = await openDialog([PULL, web], {
+      after: { gate: { ...gate, id: 'g2' }, pull_requests: [{ ...PULL, merged }, web] },
+    });
+    const box = dialog.getByRole('checkbox', { name: 'Merge example/web#9' });
+    for (let i = 0; i < 20 && document.activeElement !== box; i += 1) await user.tab();
+    expect(box).toHaveFocus();
+    await user.keyboard(' ');
+    expect(box).not.toBeChecked();
+    expect(dialog.getByRole('status')).toHaveTextContent(
+      'Forge merges 1 of 2 open pull requests. The ticket keeps waiting for a decision on the rest.',
+    );
+
+    const approve = dialog.getByRole('button', { name: 'Approve and merge 1 of 2' });
+    for (let i = 0; i < 20 && document.activeElement !== approve; i += 1) await user.tab();
+    expect(approve).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        {
+          url: '/api/v1/gates/g1',
+          method: 'PATCH',
+          body: {
+            status: 'approved',
+            pull_requests: [{ repository: 'example/api', number: 7 }],
+          },
+        },
+      ]),
+    );
+    await waitFor(() =>
+      expect(toastText()).toBe('GM-007: 1 of 2 merged. It waits for a decision on the rest.'),
+    );
+  });
+
+  it('says that forge merges what was chosen when the ticket cannot be read after', async () => {
+    const { user, dialog } = await openDialog([PULL, web], { after: 500 });
+    await user.click(dialog.getByRole('checkbox', { name: 'Merge example/web#9' }));
+    await user.click(dialog.getByRole('button', { name: 'Approve and merge 1 of 2' }));
+    await waitFor(() =>
+      expect(toastText()).toBe('GM-007: approved, forge is merging what you chose.'),
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(writes()).toHaveLength(1);
+  });
+
+  it.each([
+    {
+      name: 'says nothing of an old merge error once what was chosen merged',
+      pulls: [
+        { ...PULL, merged },
+        { ...web, merge_error: 'old' },
+      ],
+      said: 'The code is waiting for your review.',
+    },
+    {
+      name: 'says why the merge of what was chosen failed, not the old error of the other',
+      pulls: [
+        { ...web, merge_error: 'old' },
+        { ...PULL, merge_error: 'CI failed' },
+      ],
+      said: 'The merge failed: CI failed. Fix it on GitHub, then approve again.',
+    },
+  ])('$name', async ({ pulls, said }) => {
+    renderTicket({
+      station: 'review',
+      status: 'waiting',
+      gate: { ...gate, id: 'g2', created: merged },
+      gates: [
+        {
+          ...gate,
+          status: 'approved',
+          decided: '2026-12-08T10:19:00.000Z',
+          pull_requests: [{ repository: 'example/api', number: 7 }],
+        },
+        { ...gate, id: 'g2', status: 'open', created: merged },
+      ],
+      pull_requests: pulls,
+    });
+
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    expect(screen.getByText(/\bold\b/)).toBeInTheDocument();
+  });
+
+  it('sends nothing while none is chosen, not on Enter either', async () => {
+    const { user, dialog } = await openDialog([PULL, web]);
+    const box = dialog.getByRole('checkbox', { name: 'Merge example/api#7' });
+    await user.click(dialog.getByRole('checkbox', { name: 'Merge example/web#9' }));
+    await user.click(box);
+    expect(dialog.getByRole('button', { name: 'Approve and merge 0 of 2' })).toBeDisabled();
+    expect(dialog.getByRole('status')).toHaveTextContent(
+      'Choose at least one pull request to merge.',
+    );
+
+    await user.type(box, '{Enter}', { skipClick: true });
+    fireEvent.submit(box.closest('form')!);
+    expect(writes()).toEqual([]);
+  });
+
+  it.each([
+    { name: 'one', pulls: [PULL] },
+    { name: 'one left and one merged', pulls: [{ ...PULL, merged }, web] },
+  ])('has no checkbox with $name', async ({ pulls }) => {
+    const { user, dialog } = await openDialog(pulls);
+    expect(dialog.queryAllByRole('checkbox')).toEqual([]);
+    expect(dialog.queryByRole('status')).toBeNull();
+    expect(dialog.queryAllByText('merged')).toHaveLength(pulls.length - 1);
+    await user.click(dialog.getByRole('button', { name: 'Approve and merge' }));
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        { url: '/api/v1/gates/g1', method: 'PATCH', body: { status: 'approved' } },
+      ]),
+    );
+  });
+
+  it('has a checkbox only for those that are not merged', async () => {
+    const docs: PullRequest = { repository: 'example/docs', number: 2, url: '', merged };
+    const { dialog } = await openDialog([docs, PULL, web]);
+    expect(dialog.getAllByRole('checkbox')).toHaveLength(2);
+    expect(dialog.getByRole('button', { name: 'Approve and merge all 2' })).toBeEnabled();
+  });
+
+  it.each([
+    { choice: 'Request changes', status: 'changes_requested' },
+    { choice: 'Reject', status: 'rejected' },
+  ])('is no part of "$choice", and is kept for an approval', async ({ choice, status }) => {
+    const { user, dialog } = await openDialog([PULL, web]);
+    await user.click(dialog.getByRole('checkbox', { name: 'Merge example/web#9' }));
+    await user.click(dialog.getByRole('radio', { name: new RegExp(`^${choice}`) }));
+    expect(dialog.queryAllByRole('checkbox')).toEqual([]);
+
+    await user.click(dialog.getByRole('radio', { name: /^Approve and merge/ }));
+    expect(dialog.getByRole('checkbox', { name: 'Merge example/web#9' })).not.toBeChecked();
+
+    await user.click(dialog.getByRole('radio', { name: new RegExp(`^${choice}`) }));
+    await user.type(dialog.getByRole('textbox'), 'Why');
+    await user.click(dialog.getByRole('button', { name: choice }));
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        { url: '/api/v1/gates/g1', method: 'PATCH', body: { status, comment: 'Why' } },
+      ]),
+    );
+  });
+
+  it.each([
+    {
+      name: 'an older forge',
+      refusal: {
+        status: 400,
+        description: `["body should NOT have additional properties 'pull_requests'"]`,
+      },
+      says: 'This forge cannot approve only some pull requests yet, so nothing was merged. Update forge, or approve all of them.',
+    },
+    {
+      name: 'a gate decided meanwhile',
+      refusal: { status: 409, description: "Gate 'g1' was already decided" },
+      says: "Gate 'g1' was already decided",
+    },
+  ])('stays open with why forge refused, and asks once: $name', async ({ refusal, says }) => {
+    const { user, dialog } = await openDialog([PULL, web], { refusal });
+    await user.click(dialog.getByRole('checkbox', { name: 'Merge example/web#9' }));
+    await user.click(dialog.getByRole('button', { name: 'Approve and merge 1 of 2' }));
+    expect(await dialog.findByText(says)).toBeInTheDocument();
+    expect(writes()).toHaveLength(1);
+    expect(dialog.getByRole('checkbox', { name: 'Merge example/web#9' })).not.toBeChecked();
+  });
+
+  describe('in the history of the gate', () => {
+    const key = ({ repository, number }: PullRequest) => ({ repository, number });
+    const partial: Gate = {
+      ...gate,
+      status: 'approved',
+      decided: '2026-12-08T10:19:00.000Z',
+      decided_by: 'dana',
+      pull_requests: [key(PULL)],
+    };
+    const next: Gate = {
+      ...gate,
+      id: 'g2',
+      created: '2026-12-08T10:21:00.000Z',
+      status: 'open',
+    };
+
+    it.each<{ name: string; first: Gate; pulls: PullRequest[]; says: string; names: boolean }>([
+      {
+        name: 'what it merged, and that the ticket waited for the rest',
+        first: partial,
+        pulls: [{ ...PULL, merged }, web],
+        says: 'Forge merged them, and the ticket waited for a decision on the rest.',
+        names: true,
+      },
+      {
+        name: 'that the merge failed when one was not merged',
+        first: { ...partial, pull_requests: [key(PULL), key(web)] },
+        pulls: [{ ...PULL, merged }, web],
+        says: 'The merge failed, so the gate opened again.',
+        names: true,
+      },
+      {
+        name: 'that the merge failed when it was merged only after the next gate',
+        first: partial,
+        pulls: [{ ...PULL, merged: '2026-12-08T11:00:00.000Z' }, web],
+        says: 'The merge failed, so the gate opened again.',
+        names: true,
+      },
+      {
+        name: 'what it said before, of a gate that names none',
+        first: { ...partial, pull_requests: undefined },
+        pulls: [{ ...PULL, merged }, web],
+        says: 'The merge failed, so the gate opened again.',
+        names: false,
+      },
+    ])('says $name', async ({ first, pulls, says, names }) => {
+      const user = userEvent.setup();
+      const run = { status: 'succeeded', attempt: 1, created: '2026-12-08T09:00:00.000Z' } as const;
+      renderTicket({
+        station: 'review',
+        gate: { id: 'g2', kind: 'code_review', created: next.created },
+        gates: [first, next],
+        pull_requests: pulls,
+        runs: [
+          { id: 'p', station: 'plan', ...run },
+          { id: 'b', station: 'build', ...run },
+          { id: 'r', station: 'review', ...run },
+        ],
+      });
+      await user.click(await screen.findByRole('button', { name: /^Code review: / }));
+      const review = within(screen.getByRole('region', { name: 'Code review' }));
+
+      expect(review.getByText(says)).toBeInTheDocument();
+      expect(review.queryAllByRole('link', { name: 'example/api#7' })).toHaveLength(names ? 1 : 0);
+    });
+  });
 });
 
 it('decides a budget gate: what was spent, and only approve or reject', async () => {

@@ -33,12 +33,17 @@ export interface OpenGate {
 export const GATE_DECISIONS = ['approved', 'changes_requested', 'rejected'] as const;
 export type GateDecision = (typeof GATE_DECISIONS)[number];
 
+/** What names a pull request; the repository is owner/name. */
+export type PullRequestKey = Pick<PullRequest, 'repository' | 'number'>;
+
 /** A gate the ticket came to. What a person decided is left out while it is open. */
 export interface Gate extends OpenGate {
   status: 'open' | GateDecision;
   decided_by?: string;
   decided?: string;
   comment?: string;
+  /** What an approved code review was for. Left out on any other gate, and by a forge up to 1.12.0. */
+  pull_requests?: PullRequestKey[];
 }
 
 /** The body of PATCH /v1/gates/{id}. */
@@ -46,6 +51,8 @@ export interface DecideGate {
   status: GateDecision;
   /** Why. With changes requested, the task of the next plan or build run carries it. */
   comment?: string;
+  /** Only with an approved code review: what to merge. Left out, forge merges them all. */
+  pull_requests?: PullRequestKey[];
 }
 
 /** Where picked words are in the plan as this UI draws it: its parts, and the characters in their text. */
