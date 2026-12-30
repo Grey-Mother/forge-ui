@@ -477,30 +477,43 @@ describe('moving a ticket', () => {
     { ...web, merge_error: 'failed' },
   ];
 
+  const open: Gate = { id: 'g3', kind: 'code_review', status: 'open', created: merged };
+
   it.each<{ name: string; now: Partial<Ticket>; error?: string }>([
-    { name: 'none that counts when the chosen one merged', now: { gates: [approved] } },
+    { name: 'none that counts when the chosen one merged', now: { gates: [approved, open] } },
     {
-      name: 'none that counts while a later gate is open',
-      now: { gates: [approved, { ...approved, id: 'g2', status: 'open', decided: undefined }] },
+      name: 'none that counts when a budget was approved since',
+      now: {
+        gates: [
+          approved,
+          { ...approved, id: 'g2', kind: 'budget', pull_requests: undefined },
+          open,
+        ],
+      },
     },
     {
       name: 'the error after an approval of all',
-      now: { gates: [{ ...approved, pull_requests: undefined }] },
+      now: { gates: [{ ...approved, pull_requests: undefined }, open] },
       error: 'failed',
     },
     {
       name: 'the error after changes were requested since',
-      now: { gates: [approved, { ...approved, id: 'g2', status: 'changes_requested' }] },
+      now: { gates: [approved, { ...approved, id: 'g2', status: 'changes_requested' }, open] },
       error: 'failed',
     },
     {
       name: 'the error after a newer run, whose merge takes all',
-      now: { gates: [approved], runs: [later] },
+      now: { gates: [approved, open], runs: [later] },
       error: 'failed',
     },
     { name: 'the error while the gates are not read yet', now: {}, error: 'failed' },
+    {
+      name: 'the error while the gates were read before the open one',
+      now: { gates: [approved, { ...open, id: 'g2' }] },
+      error: 'failed',
+    },
   ])('finds $name', ({ now, error }) => {
-    expect(Board.lastMergeErrorOf({ pull_requests: failedPulls, ...now })).toBe(error);
+    expect(Board.lastMergeErrorOf({ gate: open, pull_requests: failedPulls, ...now })).toBe(error);
   });
 
   it('says where a ticket is when another move did not land', () => {

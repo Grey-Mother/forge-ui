@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArtifactSummary, Role, Ticket, TicketSummary } from '../api/types';
 import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
+import type { PullRequest, RunSummary } from '../api/types';
 import type { CreateTicket, LinkedTicket, Page } from '../api/types';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toCreateTicket } from '../components/NewTicketDialog';
@@ -1154,52 +1155,73 @@ describe('while forge has yet to answer', () => {
     expect(address()).toBe('?ticket=GM-004');
   });
 
-  it.each([
+  /** GM-004 as the list has it: example/web kept an old merge error. */
+  const toListed = (pull: Partial<PullRequest>): TicketSummary => ({
+    ...TICKETS[3]!,
+    pull_requests: [
+      {
+        repository: 'example/web',
+        number: 9,
+        url: 'https://github.com/example/web/pull/9',
+        merge_error: 'old',
+      },
+      {
+        repository: 'example/api',
+        number: 7,
+        url: 'https://github.com/example/api/pull/7',
+        ...pull,
+      },
+    ],
+  });
+
+  /** The same one read on its own: its last approval was for example/api alone. */
+  const toRead = (listed: TicketSummary, runs: RunSummary[]): typeof reply => ({
+    ...listed,
+    runs,
+    gates: [
+      {
+        id: 'g3',
+        kind: 'code_review',
+        status: 'approved',
+        created: '2026-12-08T10:00:00.000Z',
+        decided: '2026-12-08T10:13:00.000Z',
+        pull_requests: [{ repository: 'example/api', number: 7 }],
+      },
+      { ...listed.gate!, status: 'open' },
+    ],
+  });
+
+  const MERGED: Partial<PullRequest> = { merged: '2026-12-08T10:14:00.000Z' };
+  const LATER: RunSummary = {
+    id: 'r2',
+    station: 'review',
+    status: 'succeeded',
+    attempt: 1,
+    created: '2026-12-08T10:14:00.000Z',
+  };
+
+  it.each<{ name: string; pull: Partial<PullRequest>; runs: RunSummary[]; said: string }>([
     {
       name: 'warns of no failed merge once what was approved merged',
-      api: { merged: '2026-12-08T10:14:00.000Z' },
+      pull: MERGED,
+      runs: [],
       said: 'A merge can’t be undone.',
     },
     {
       name: 'says why the merge of what was approved failed',
-      api: { merge_error: 'CI failed' },
+      pull: { merge_error: 'CI failed' },
+      runs: [],
       said: 'The merge failed: CI failed. Fix it on GitHub, then approve again.',
     },
-  ])('$name, whatever old error another has', async ({ api, said }) => {
-    const listed: TicketSummary = {
-      ...TICKETS[3]!,
-      pull_requests: [
-        {
-          repository: 'example/web',
-          number: 9,
-          url: 'https://github.com/example/web/pull/9',
-          merge_error: 'old',
-        },
-        {
-          repository: 'example/api',
-          number: 7,
-          url: 'https://github.com/example/api/pull/7',
-          ...api,
-        },
-      ],
-    };
-
-    reply = {
-      ...listed,
-      runs: [],
-      gates: [
-        {
-          id: 'g3',
-          kind: 'code_review',
-          status: 'approved',
-          created: '2026-12-08T10:00:00.000Z',
-          decided: '2026-12-08T10:13:00.000Z',
-          pull_requests: [{ repository: 'example/api', number: 7 }],
-        },
-        { ...listed.gate!, status: 'open' },
-      ],
-    };
-
+    {
+      name: 'counts every error again after a newer run',
+      pull: MERGED,
+      runs: [LATER],
+      said: 'The merge failed: old. Fix it on GitHub, then approve again.',
+    },
+  ])('$name, with an old error on another', async ({ pull, runs, said }) => {
+    const listed: TicketSummary = toListed(pull);
+    reply = toRead(listed, runs);
     answering((url) => (isList(url) ? listOf(listed) : undefined));
     renderBoard('/?ticket=GM-004');
     const panel = await openTicket();

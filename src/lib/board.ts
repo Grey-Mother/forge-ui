@@ -312,7 +312,8 @@ export const isSamePull = (a: PullRequestKey, b: PullRequestKey): boolean =>
 export const pullName = ({ repository, number }: PullRequestKey): string =>
   `${repository}#${number}`;
 
-type Reviewed = Pick<TicketSummary, 'pull_requests'> & Pick<Partial<Ticket>, 'gates' | 'runs'>;
+type Reviewed = Pick<TicketSummary, 'gate' | 'pull_requests'> &
+  Pick<Partial<Ticket>, 'gates' | 'runs'>;
 
 const isDecidedReview = ({ kind, status }: Gate): boolean =>
   kind === 'code_review' && status !== 'open';
@@ -321,11 +322,13 @@ const isApproved = ({ status }: Gate): boolean => status === 'approved';
 
 /**
  * The pull requests the last merge was for; undefined for all of them. As in forge, a merge after
- * a newer run does not come from that approval, and takes them all.
+ * a newer run does not come from that approval, and takes them all. On the board the gates may be
+ * read before the open gate was, and then do not tell what the last merge was for.
  */
-function lastChosen({ gates = [], runs = [] }: Reviewed): PullRequestKey[] | undefined {
+function lastChosen({ gate, gates = [], runs = [] }: Reviewed): PullRequestKey[] | undefined {
+  const isCurrent: boolean = gates.some(({ id }) => id === gate?.id);
   const last: Gate | undefined = gates.findLast(isDecidedReview);
-  if (!last?.decided || !isApproved(last)) return undefined;
+  if (!isCurrent || !last?.decided || !isApproved(last)) return undefined;
   const decided: number = Date.parse(last.decided);
   const hasRunSince: boolean = runs.some(({ created }) => Date.parse(created) >= decided);
   const chosen: PullRequestKey[] | undefined = hasRunSince ? undefined : last.pull_requests;
