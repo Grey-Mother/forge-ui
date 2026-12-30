@@ -650,7 +650,8 @@ export function Component() {
           <span className="label" title={`Created ${dateTime(ticket.created)}`}>
             changed <time dateTime={ticket.modified}>{ago(ticket.modified)}</time>
           </span>
-          <Actions ticket={ticket} />
+          {/* NOTE: another ticket has its own menu, so what was asked about this one goes. */}
+          <Actions key={ticket.id} ticket={ticket} />
         </div>
       </header>
 

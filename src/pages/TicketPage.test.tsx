@@ -1244,6 +1244,26 @@ describe('the ••• menu', () => {
     expect(writes()).toEqual([]);
   });
 
+  it('drops the question when the page goes to another ticket', async () => {
+    const user = userEvent.setup();
+    const next: LinkedTicket = linkedTicket({ title: 'Audit log' });
+    const waiting: Partial<Ticket> = { station: 'plan', gate: GATE, waits_for: [next] };
+    renderTicket(waiting, { comments: [planComment()] });
+    const rest: typeof fetch | undefined = vi.mocked(fetch).getMockImplementation();
+    vi.mocked(fetch).mockImplementation(async (url, init) =>
+      String(url).endsWith(`/tickets/${next.id}`)
+        ? Response.json({ ...TICKET, ...waiting, id: next.id, title: next.title, waits_for: [] })
+        : rest!(url, init),
+    );
+    await openMenu(user);
+    await user.click(screen.getByRole('button', { name: 'Move to Build' }));
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('link', { name: /Audit log/ }));
+    expect(await screen.findByRole('heading', { name: /Audit log/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Yes, approve' })).toBeNull();
+    expect(writes()).toEqual([]);
+  });
+
   it('still asks when the menu was closed while the comments were read', async () => {
     const user = userEvent.setup();
     let answer: (response: Response) => void = () => undefined;
