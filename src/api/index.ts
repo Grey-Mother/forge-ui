@@ -280,6 +280,54 @@ export const decideGate = (id: string, body: Types.DecideGate) =>
     timeoutMs: GITHUB_WRITE_TIMEOUT_MS,
   });
 
+const planCommentsPath = (ticketId: string): string =>
+  `/v1/tickets/${encodeURIComponent(ticketId)}/plan-comments`;
+
+const planCommentPath = (ticketId: string, id: string): string =>
+  `${planCommentsPath(ticketId)}/${encodeURIComponent(id)}`;
+
+/** The comments on a ticket's plans, the oldest first; with `sent`, only those that were or were not. */
+export async function listPlanComments(
+  ticketId: string,
+  { sent }: { sent?: boolean } = {},
+): Promise<Types.PlanComment[]> {
+  const query: string = sent === undefined ? '' : `?sent=${sent}`;
+  const path: string = `${planCommentsPath(ticketId)}${query}`;
+  const { data }: Types.PlanCommentList = await request(path);
+
+  return data;
+}
+
+export const createPlanComment = (
+  ticketId: string,
+  body: Types.CreatePlanComment,
+): Promise<Types.PlanComment> => {
+  const path: string = planCommentsPath(ticketId);
+  const init: SendInit = { method: 'POST', body: JSON.stringify(body) };
+  const created: Promise<Types.PlanComment> = request(path, init);
+
+  return created;
+};
+
+export const updatePlanComment = (
+  ticketId: string,
+  id: string,
+  body: Types.UpdatePlanComment,
+): Promise<Types.PlanComment> => {
+  const path: string = planCommentPath(ticketId, id);
+  const init: SendInit = { method: 'PATCH', body: JSON.stringify(body) };
+  const updated: Promise<Types.PlanComment> = request(path, init);
+
+  return updated;
+};
+
+export const deletePlanComment = (ticketId: string, id: string): Promise<void> => {
+  const path: string = planCommentPath(ticketId, id);
+  const deleted: Promise<void> = request(path, { method: 'DELETE' });
+
+  return deleted;
+};
+
 export const deleteTicket = (id: string) =>
   request<void>(`/v1/tickets/${encodeURIComponent(id)}`, { method: 'DELETE' });
 

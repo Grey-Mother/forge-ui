@@ -7,6 +7,7 @@ import {
   useIsMutating,
   useMutationState,
   type UseQueryResult,
+  type QueryKey,
   MutationCache,
   QueryClient,
   QueryCache,
@@ -14,11 +15,12 @@ import {
   useQueries,
   useQuery,
 } from '@tanstack/react-query';
+import { moveOutcome, plainReason, startedAnyway, waitsForPlanApproval } from '../lib/board';
+import { planDraftOf, settleArtifact, useDrafts, type ArtifactEdit } from '../lib/drafts';
+import { NO_DRAFT, toUnsent, type PlanDraft, type Unsent } from '../lib/planComments';
 import { withSettings, type ModelChange } from '../lib/agentSettings';
-import { moveOutcome, plainReason, startedAnyway } from '../lib/board';
 import { useCallback, useMemo, useState } from 'react';
 import type { ColumnId, TicketAction } from '../lib/board';
-import { settleArtifact, type ArtifactEdit } from '../lib/drafts';
 import { RUN_LOG_SETTLE_MS } from '../lib/constants';
 import { namesByEmail } from '../lib/people';
 import { leaveEverywhere } from '../lib/signIn';
@@ -43,6 +45,8 @@ import type {
   ModelList,
   Permission,
   Pipeline,
+  CreatePlanComment,
+  PlanComment,
   Run,
   RunEvent,
   RunEventList,
@@ -392,6 +396,170 @@ export function useTicketQuietly(id?: string): TicketRead {
     trying: isFetching,
     retry: () => void refetch(),
   };
+}
+
+// NOTE: under the ticket's own key, so whatever reads the ticket again reads its comments again too.
+const planCommentsKey = (ticketId?: string): QueryKey => [...LIST_KEY, ticketId, 'plan-comments'];
+
+/** The comments on a ticket's plans as last read. */
+export interface PlanCommentsRead {
+  comments: PlanComment[];
+  /** Asked for, and forge has yet to answer. */
+  isPending: boolean;
+  /** Why the newest read failed. */
+  error?: Error;
+  trying: boolean;
+  retry: () => void;
+}
+
+/** The comments on a ticket's plans, followed while the page is open; none are read without an id. */
+export function usePlanComments(ticketId?: string): PlanCommentsRead {
+  const refetching: Refetching = useRefetching();
+  const { data, error, isFetching, refetch } = useQuery({
+    queryKey: planCommentsKey(ticketId),
+    queryFn: ticketId ? () => api.listPlanComments(ticketId) : skipToken,
+    ...refetching,
+  });
+
+  const lastError: Error | undefined = useLastError(ticketId, error, !!data);
+  const failure: Error | undefined = error ?? lastError;
+  const read: PlanCommentsRead = {
+    comments: data ?? [],
+    isPending: !!ticketId && !data && !failure,
+    error: failure,
+    trying: isFetching,
+    retry: () => void refetch(),
+  };
+
+  return read;
+}
+
+/** What approving the plan of a ticket that waits for it would leave unsent. */
+export function useUnsent({ id, gate }: Pick<TicketSummary, 'id' | 'gate'>): Unsent {
+  const waits: boolean = waitsForPlanApproval({ gate });
+  const read: PlanCommentsRead = usePlanComments(waits ? id : undefined);
+  const { plans } = useDrafts();
+  const draft: PlanDraft = (waits && plans[id]) || NO_DRAFT;
+  const unsent: Unsent = toUnsent(read, draft);
+
+  return unsent;
+}
+
+/** The same, asked for once and just now, for an approve that shows no comments. */
+export async function readUnsent(ticketId: string): Promise<Unsent> {
+  const draft: PlanDraft = planDraftOf(ticketId);
+  try {
+    const comments: PlanComment[] = await api.listPlanComments(ticketId, { sent: false });
+    const unsent: Unsent = toUnsent({ comments }, draft);
+
+    return unsent;
+  } catch (failure) {
+    // NOTE: not swallowed: who asked says that they could not be read, and does not approve.
+    const error: Error = failure instanceof Error ? failure : new Error(String(failure));
+    const unread: Unsent = toUnsent({ comments: [], error }, draft);
+
+    return unread;
+  }
+}
+
+type CommentsUpdate = (comments: PlanComment[]) => PlanComment[];
+
+/** Shows a change forge took. */
+async function showComments(
+  qc: QueryClient,
+  ticketId: string,
+  update: CommentsUpdate,
+): Promise<void> {
+  const queryKey: QueryKey = planCommentsKey(ticketId);
+  // NOTE: a poll already on its way may be from before the change.
+  await qc.cancelQueries({ queryKey });
+  qc.setQueryData<PlanComment[]>(queryKey, (comments) => comments && update(comments));
+}
+
+// NOTE: after a failure too: forge may have saved it and only the answer got lost.
+// NOTE: not returned: the decision that follows a save must not wait for this read.
+const refreshComments = (qc: QueryClient, ticketId: string): void =>
+  void qc.invalidateQueries({ queryKey: planCommentsKey(ticketId) });
+
+const planCommentMutation = (ticketId: string): string[] => ['plan-comments', ticketId];
+
+/** Whether a comment on the ticket's plan is on its way, also one sent before the plan was closed. */
+export const useIsSavingComment = (ticketId: string): boolean => {
+  const count: number = useIsMutating({ mutationKey: planCommentMutation(ticketId) });
+  const isSaving: boolean = isAny(count);
+
+  return isSaving;
+};
+
+/** The same, asked for at a press: a render says it only after the press that follows at once. */
+export function useIsSavingNow(ticketId: string): () => boolean {
+  const qc: QueryClient = useQueryClient();
+  const isSavingNow = (): boolean => {
+    const count: number = qc.isMutating({ mutationKey: planCommentMutation(ticketId) });
+    const isSaving: boolean = isAny(count);
+
+    return isSaving;
+  };
+
+  return isSavingNow;
+}
+
+/** Adds a comment. The card shows forge's refusal itself, so there is no toast. */
+export function useAddPlanComment(
+  ticketId: string,
+): UseMutationResult<PlanComment, Error, CreatePlanComment> {
+  const qc: QueryClient = useQueryClient();
+  const add: UseMutationResult<PlanComment, Error, CreatePlanComment> = useMutation({
+    mutationKey: planCommentMutation(ticketId),
+    mutationFn: (body: CreatePlanComment) => api.createPlanComment(ticketId, body),
+    onSuccess: (added) => showComments(qc, ticketId, (all) => [...all, added]),
+    onSettled: () => refreshComments(qc, ticketId),
+  });
+
+  return add;
+}
+
+interface PlanCommentEdit {
+  id: string;
+  body: string;
+}
+
+/** Changes what a comment says. The card shows forge's refusal itself, so there is no toast. */
+export function useEditPlanComment(
+  ticketId: string,
+): UseMutationResult<PlanComment, Error, PlanCommentEdit> {
+  const qc: QueryClient = useQueryClient();
+  const edit: UseMutationResult<PlanComment, Error, PlanCommentEdit> = useMutation({
+    mutationKey: planCommentMutation(ticketId),
+    mutationFn: ({ id, body }: PlanCommentEdit) => api.updatePlanComment(ticketId, id, { body }),
+    onSuccess: (edited) =>
+      showComments(qc, ticketId, (all) => all.map((c) => (c.id === edited.id ? edited : c))),
+    onSettled: () => refreshComments(qc, ticketId),
+  });
+
+  return edit;
+}
+
+async function removePlanComment(ticketId: string, id: string): Promise<void> {
+  try {
+    await api.deletePlanComment(ticketId, id);
+  } catch (error) {
+    // NOTE: already deleted, in another tab perhaps, which is what was asked for.
+    if (!api.isNotFound(error)) throw error;
+  }
+}
+
+/** Deletes a comment. The card shows forge's refusal itself, so there is no toast. */
+export function useDeletePlanComment(ticketId: string): UseMutationResult<void, Error, string> {
+  const qc: QueryClient = useQueryClient();
+  const remove: UseMutationResult<void, Error, string> = useMutation({
+    mutationKey: planCommentMutation(ticketId),
+    mutationFn: (id: string) => removePlanComment(ticketId, id),
+    onSuccess: (_, id) => showComments(qc, ticketId, (all) => all.filter((c) => c.id !== id)),
+    onSettled: () => refreshComments(qc, ticketId),
+  });
+
+  return remove;
 }
 
 /** What forge has on one run. `missing` when it serves no such run, as a forge up to 1.3.0. */

@@ -24,13 +24,20 @@ export function useEscape(run: (e: KeyboardEvent) => void) {
   });
 }
 
+/** Whether the keys now go into a field. */
+export const isTyping = (): boolean =>
+  /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '');
+
 /** Runs `run` when `key` is pressed on its own: not while you type, nor with a dialog open. */
 export function useShortcut(key: string, run: (e: KeyboardEvent) => void) {
   useKeyDown((e) => {
     if (e.key.toLowerCase() !== key || e.metaKey || e.ctrlKey || e.altKey) return;
     if (hasOpenDialog()) return;
-    if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '')) return;
+    if (isTyping()) return;
     e.preventDefault();
     run(e);
   });
 }
+
+/** The second press of a double-click, which may have begun on what was there before. */
+export const isRepeat = ({ detail }: Pick<MouseEvent, 'detail'>): boolean => detail > 1;

@@ -1,6 +1,8 @@
+import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
 import { useState, type FormEvent, type ReactNode } from 'react';
+import { useDecideGate, useUnsent } from '../api/queries';
+import { isRepeat } from '../lib/shortcut';
 import { Link } from 'react-router';
-import { useDecideGate } from '../api/queries';
 import { GATE_DECISIONS } from '../api/types';
 import type { ArtifactSummary, Gate, GateDecision, GateKind, TicketSummary } from '../api/types';
 import type { RunSummary } from '../api/types';
@@ -191,23 +193,88 @@ export function NeedsPerson({ kind, onDecide }: { kind: GateKind; onDecide: () =
   );
 }
 
+const isApproval = (choice: GateDecision): boolean => choice === 'approved';
+const asksChanges = (choice: GateDecision): boolean => choice === 'changes_requested';
+
+interface UnsentAt {
+  warning?: string;
+  isSure: boolean;
+  setSure: (isSure: boolean) => void;
+  isPending: boolean;
+  needsComment: boolean;
+}
+
+/** What the choice needs because of the comments on the plan that forge has and nobody sent. */
+function useUnsentAt(ticket: Decided, choice: GateDecision): UnsentAt {
+  const unsent: Unsent = useUnsent(ticket);
+  const [isSure, setSure] = useState<boolean>(false);
+  const warning: string | undefined = isApproval(choice) ? approveWarning(unsent) : undefined;
+  // NOTE: a press counts for what the warning said then, not for a comment that came after it all.
+  if (isSure && !warning) setSure(false);
+  const isPending: boolean = isApproval(choice) && unsent.isPending;
+  // NOTE: the comments on its lines go along, and can say it all.
+  const needsComment: boolean = asksChanges(choice) && !unsent.saved;
+
+  return { warning, isSure, setSure, isPending, needsComment };
+}
+
+const isRejection = (choice: GateDecision): boolean => choice === 'rejected';
+
+function SubmitButton({
+  choice,
+  isSending,
+  isReading,
+  children,
+}: {
+  choice: GateDecision;
+  isSending: boolean;
+  isReading: boolean;
+  children: ReactNode;
+}): ReactNode {
+  return (
+    <button
+      type="submit"
+      className={cx('btn', isRejection(choice) ? 'btn-danger' : 'btn-pri')}
+      disabled={isSending || isReading}
+      onClick={(e) => isRepeat(e) && e.preventDefault()}
+    >
+      {isSending ? 'Sending…' : children}
+    </button>
+  );
+}
+
+function problemsOf(comment: string, needsComment: boolean): ReturnType<typeof invalidIf> {
+  const problems: ReturnType<typeof invalidIf> = invalidIf({
+    ...(needsComment && !comment && { comment: 'Say what to change.' }),
+    ...(comment.length > MAX_COMMENT && {
+      comment: 'A comment can be at most 10,000 characters.',
+    }),
+  });
+
+  return problems;
+}
+
 /** A person's decision at the ticket's open gate: approve, reject, or ask for changes where it can. */
 export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () => void }) {
   const decide = useDecideGate();
   const { problems, setProblems, onInput } = useProblems();
   const [choice, setChoice] = useState<GateDecision>('approved');
+  const { warning, isSure, setSure, isPending, needsComment } = useUnsentAt(ticket, choice);
   const gate = ticket.gate;
   if (!gate) return null;
   const choices = CHOICES[gate.kind];
+  const sendLabel: string | undefined = isSure ? 'Yes, approve' : choices[choice]?.label;
   const offered: GateDecision[] = GATE_DECISIONS.filter((d) => choices[d]);
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (warning && !isSure) {
+      setSure(true);
+      return;
+    }
+
     const comment = String(new FormData(e.currentTarget).get('comment') ?? '').trim();
-    const invalid = invalidIf({
-      ...(choice === 'changes_requested' && !comment && { comment: 'Say what to change.' }),
-      ...(comment.length > 10000 && { comment: 'A comment can be at most 10,000 characters.' }),
-    });
+    const invalid: ReturnType<typeof invalidIf> = problemsOf(comment, needsComment);
     if (invalid) {
       setProblems(invalid.problems);
       nudge(e.currentTarget, invalid.problems);
@@ -286,7 +353,7 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
           </fieldset>
           <Field
             name="comment"
-            label={choice === 'changes_requested' ? 'What to change' : 'Comment (optional)'}
+            label={needsComment ? 'What to change' : 'Comment (optional)'}
             problems={problems}
           >
             {(props) => (
@@ -294,7 +361,7 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
                 {...props}
                 rows={3}
                 maxLength={10000}
-                required={choice === 'changes_requested'}
+                required={needsComment}
                 className="field w-full resize-y"
               />
             )}
@@ -302,18 +369,14 @@ export function GateDialog({ ticket, onClose }: { ticket: Decided; onClose: () =
         </div>
         <div className="border-line flex items-center gap-2 border-t px-4 py-3">
           <p role="alert" className="text-bad text-body mr-auto">
-            {problems.form}
+            {problems.form ?? warning}
           </p>
           <button type="button" className="btn" onClick={onClose} disabled={decide.isPending}>
             Not now
           </button>
-          <button
-            type="submit"
-            className={cx('btn', choice === 'rejected' ? 'btn-danger' : 'btn-pri')}
-            disabled={decide.isPending}
-          >
-            {decide.isPending ? 'Sending…' : choices[choice]?.label}
-          </button>
+          <SubmitButton choice={choice} isSending={decide.isPending} isReading={isPending}>
+            {sendLabel}
+          </SubmitButton>
         </div>
       </form>
     </Dialog>
