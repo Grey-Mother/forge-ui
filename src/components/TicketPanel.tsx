@@ -25,10 +25,12 @@ import * as Board from '../lib/board';
 import { ago, capital, cx, dateTime, money, shortDay } from '../lib/format';
 import { RISK_MEANS } from '../lib/pipeline';
 import { MAX_COMMENT } from '../lib/planComments';
+import { isAgentPlan, planVersionsOf, type PlanVersion } from '../lib/planVersions';
 import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
 import { CHOICES } from './GateDialog';
 import { Markdown } from './Markdown';
+import { OlderPlans, PlanStatus } from './PlanVersions';
 import { CHECKS, FailedChecks } from './RunDetail';
 import { Avatar, ColumnIcon, Icon } from './ui';
 import { TryAgain } from './TryAgain';
@@ -87,35 +89,65 @@ function Cut({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Artifacts({
-  artifacts,
-  plan,
-  unsent,
-  onPlan,
-}: {
-  artifacts: ArtifactSummary[];
+interface Reading {
+  /** The plan that opens in the reader. */
   plan?: ArtifactSummary;
   unsent: number;
   onPlan: () => void;
-}) {
+}
+
+/** One thing the ticket made. The plan to decide on opens in the reader, the others in a dialog. */
+function ArtifactRow({
+  artifact,
+  label = artifact.name,
+  status,
+  plan,
+  unsent,
+  onPlan,
+}: Reading & Partial<Omit<PlanVersion, 'plan'>> & { artifact: ArtifactSummary }) {
+  if (artifact.id !== plan?.id)
+    return (
+      <div className="tk-row font-medium">
+        <Icon name="artifact" size={17} strokeWidth="1.35" className="text-muted" />
+        <ArtifactLink artifact={artifact} title={artifact.name}>
+          {label}
+        </ArtifactLink>
+        <PlanStatus status={status} />
+      </div>
+    );
+
+  return (
+    <button type="button" title={artifact.name} className="tk-row" onClick={onPlan}>
+      <Icon name="plan" size={17} strokeWidth="1.35" className="text-plan" />
+      <span className="min-w-0 flex-1 truncate font-medium">{label}</span>
+      {unsent > 0 && (
+        <span className="flex-none text-[12.5px] text-(--tk-ask)">{unsent} not sent</span>
+      )}
+      <PlanStatus status={status} />
+    </button>
+  );
+}
+
+function Artifacts({
+  artifacts,
+  versions,
+  ...reading
+}: Reading & { artifacts: ArtifactSummary[]; versions: PlanVersion[] }) {
+  const [newest, ...older]: PlanVersion[] = versions;
+  const others: ArtifactSummary[] = artifacts.filter((a) => !isAgentPlan(a));
+  const rowOf = ({ plan, label, status }: PlanVersion) => (
+    <ArtifactRow key={plan.id} {...reading} artifact={plan} label={label} status={status} />
+  );
+
   return (
     <Cut title="Artifacts">
-      {artifacts.map((a) =>
-        a.id === plan?.id ? (
-          <button key={a.id} type="button" className="tk-row" onClick={onPlan}>
-            <Icon name="plan" size={17} strokeWidth="1.35" className="text-plan" />
-            <span className="min-w-0 flex-1 truncate font-medium">{a.name}</span>
-            {unsent > 0 && (
-              <span className="flex-none text-[12.5px] text-(--tk-ask)">{unsent} not sent</span>
-            )}
-          </button>
-        ) : (
-          <div key={a.id} className="tk-row font-medium">
-            <Icon name="artifact" size={17} strokeWidth="1.35" className="text-muted" />
-            <ArtifactLink artifact={a} />
-          </div>
-        ),
-      )}
+      {newest && rowOf(newest)}
+      <OlderPlans key={newest?.plan.id} count={older.length}>
+        {older.map(rowOf)}
+      </OlderPlans>
+      {others.map((a) => (
+        <ArtifactRow key={a.id} {...reading} artifact={a} />
+      ))}
     </Cut>
   );
 }
@@ -609,6 +641,8 @@ export function TicketPanel({
   const column = Board.COLUMNS.find((c) => c.id === Board.columnOf(ticket));
   const plan: ArtifactSummary | undefined = latestPlan(full);
   const artifacts: ArtifactSummary[] = full?.artifacts ?? [];
+  // NOTE: not the board's copy, so that the plans and their gates come from the same read.
+  const versions: PlanVersion[] = full ? planVersionsOf(full) : [];
   const commented: Gate[] = full?.gates?.filter(({ comment }) => comment) ?? [];
 
   return (
@@ -656,6 +690,7 @@ export function TicketPanel({
         {artifacts.length > 0 && (
           <Artifacts
             artifacts={artifacts}
+            versions={versions}
             plan={plan}
             unsent={deciding.unsent}
             onPlan={deciding.onPlan}

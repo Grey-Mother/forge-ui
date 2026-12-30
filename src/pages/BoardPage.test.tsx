@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ArtifactSummary, Role, Ticket, TicketSummary } from '../api/types';
+import type { ArtifactSummary, Gate, Role, Ticket, TicketSummary } from '../api/types';
 import { ToastProbe, meAs, signedIn, toastText, writes } from '../test/helpers';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
 import type { CreateTicket, LinkedTicket, Page } from '../api/types';
@@ -1588,6 +1588,87 @@ describe('while forge has yet to answer', () => {
     await user.click(await (await openTicket()).findByRole('button', { name: 'The older plan' }));
     expect(await screen.findByRole('region', { name: 'Plan for GM-002' })).toBeInTheDocument();
     expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toContain('/api/v1/artifacts/plan-0');
+  });
+
+  describe('with several plans of an agent', () => {
+    const day = (d: number): string => `2026-12-0${d}T10:15:00.000Z`;
+    const planOf = (d: number): ArtifactSummary => ({
+      ...PLAN,
+      id: `agent-${d}`,
+      name: `Retry webhooks, written on day ${d}`,
+      user_id: '*',
+      created: day(d),
+    });
+
+    const PLANS: ArtifactSummary[] = [planOf(1), planOf(2), planOf(3)];
+    const GATES: Gate[] = [
+      { ...GATE, id: 'g0', status: 'changes_requested', created: day(1) },
+      { ...GATE, id: 'g1', status: 'rejected', created: day(2) },
+      { ...GATE, status: 'open' },
+    ];
+
+    const openWith = async (artifacts: ArtifactSummary[]) => {
+      answering((url) => {
+        if (isList(url)) return listOf(PLANNED);
+
+        return isTicket(url, 'GM-002')
+          ? json({ ...READ_PLANNED, artifacts, gates: GATES })
+          : undefined;
+      });
+
+      renderBoard('/?ticket=GM-002');
+      const panel = await openTicket();
+
+      return within(await panel.findByRole('region', { name: 'Artifacts' }));
+    };
+
+    const readIds = (): string[] =>
+      vi
+        .mocked(fetch)
+        .mock.calls.map(([url]) => String(url))
+        .filter((url) => url.includes('/v1/artifacts/'));
+
+    it('shows the newest, which opens in the reader, and counts the comments on it', async () => {
+      const user = userEvent.setup();
+      const made = await openWith(PLANS);
+      expect(made.getByText('2 older plans')).toBeVisible();
+      expect(made.getByText('Plan v1')).not.toBeVisible();
+      const newest = made.getByRole('button', { name: /^Plan v3/ });
+      expect(newest).toHaveTextContent('needs a person');
+      expect(newest).toHaveAttribute('title', PLANS[2]!.name);
+      await user.click(newest);
+      const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+      expect(readIds()).toEqual(['/api/v1/artifacts/agent-3']);
+      await user.type(
+        await reader.findByRole('textbox', { name: 'Comment on the whole plan' }),
+        'Shorter',
+      );
+
+      expect(made.getByText('1 not sent').closest('button')).toBe(newest);
+    });
+
+    it('opens an older one from the fold in a dialog, with its own content', async () => {
+      const user = userEvent.setup();
+      const made = await openWith(PLANS);
+      await user.click(made.getByText('2 older plans'));
+      expect(made.getByText('changes requested')).toBeVisible();
+      expect(made.getByText('rejected')).toBeVisible();
+      const labels = made.getAllByRole('button').map(({ textContent }) => textContent);
+      expect(labels).toEqual(['Plan v3needs a person', 'Plan v2', 'Plan v1']);
+      await user.click(made.getByRole('button', { name: 'Plan v1' }));
+      expect(await screen.findByRole('dialog', { name: PLANS[0]!.name })).toBeInTheDocument();
+      expect(readIds()).toEqual(['/api/v1/artifacts/agent-1']);
+    });
+
+    it('keeps the name of one a person attached last, which opens in the reader', async () => {
+      const user = userEvent.setup();
+      const made = await openWith([...PLANS.slice(0, 1), PLAN]);
+      expect(made.queryByText(/older plan/)).toBeNull();
+      expect(made.getByRole('button', { name: PLANS[0]!.name })).toBeVisible();
+      await user.click(made.getByRole('button', { name: 'The plan' }));
+      expect(await screen.findByRole('region', { name: 'Plan for GM-002' })).toBeInTheDocument();
+      expect(readIds()).toEqual(['/api/v1/artifacts/plan-1']);
+    });
   });
 
   it('offers no decision on a plan that was read before its gate opened', async () => {
