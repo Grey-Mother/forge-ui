@@ -133,16 +133,19 @@ export function ArtifactLink({
   artifact,
   className = 'min-w-0 truncate text-left underline-offset-2 hover:underline',
   children = artifact.name,
+  title,
 }: {
   artifact: Pick<ArtifactSummary, 'id' | 'name'>;
   className?: string;
   /** What to click, when that is not its name. */
   children?: ReactNode;
+  /** Its tooltip. */
+  title?: string;
 }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className={className}>
+      <button type="button" title={title} onClick={() => setOpen(true)} className={className}>
         {children}
       </button>
       {open && (
