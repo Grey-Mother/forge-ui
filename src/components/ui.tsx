@@ -39,6 +39,8 @@ type IconName =
   | 'narrow'
   | 'rows'
   | 'lanes'
+  | 'expand'
+  | 'shrink'
   | 'no';
 
 const PATHS: Record<IconName, ReactNode> = {
@@ -49,6 +51,8 @@ const PATHS: Record<IconName, ReactNode> = {
     />
   ),
   plus: <path d="M8 3v10M3 8h10" />,
+  expand: <path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" />,
+  shrink: <path d="M13.5 6.5h-4v-4M9.5 6.5l4-4M2.5 9.5h4v4M6.5 9.5l-4 4" />,
   alert: <path d="M8 14.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM8 4.8v3.6M8 11h.01" />,
   close: <path d="m4 4 8 8M12 4l-8 8" />,
   spark: <path d="M8 1.5v13M1.5 8h13M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2" strokeWidth="2" />,

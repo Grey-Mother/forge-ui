@@ -14,12 +14,13 @@ import { openable } from '../lib/artifacts';
 import { ago, cx, dateTime, duration } from '../lib/format';
 import { TOKEN_FIELDS, isRunning, passLabel, paymentOf } from '../lib/passes';
 import type { PassState, PassNode, Payment } from '../lib/passes';
-import { channelName, type StepState } from '../lib/pipeline';
+import { channelName, STATION_LABEL, type StepState } from '../lib/pipeline';
 import { isAgentOn, isOnPlan, spentOn } from '../lib/passes';
 import { isSamePull, pullName } from '../lib/board';
 import { ArtifactLink } from './ArtifactLink';
 import { FoldedMarkdown, Markdown } from './Markdown';
 import { RunLog } from './RunLog';
+import { Json } from './Json';
 import { Icon } from './ui';
 
 const STEP_COLOR: Record<StepState, string> = {
@@ -130,13 +131,22 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Disclosure({ title, children }: { title: string; children: ReactNode }) {
+function Disclosure({
+  title,
+  flush = false,
+  children,
+}: {
+  title: string;
+  /** The content reaches the edges, as one with its own background does. */
+  flush?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <details className="border-line rounded-lg border">
-      <summary className="label hover:text-ink cursor-pointer px-3 py-2 select-none">
+    <details className="border-line overflow-hidden rounded-lg border">
+      <summary className="label hover:text-ink cursor-pointer px-3 py-2 select-none rounded-lg -outline-offset-2">
         {title}
       </summary>
-      <div className="border-line border-t px-3 py-2.5">{children}</div>
+      <div className={cx('border-line border-t', !flush && 'px-3 py-2.5')}>{children}</div>
     </details>
   );
 }
@@ -299,7 +309,17 @@ function Usage({ run }: { run: Run }) {
 }
 
 /** Everything forge has on the run, the parts people read first. */
-function RunBody({ run, ticket, isLatest }: { run: Run; ticket: Ticket; isLatest: boolean }) {
+function RunBody({
+  run,
+  ticket,
+  isLatest,
+  onEnlarge,
+}: {
+  run: Run;
+  ticket: Ticket;
+  isLatest: boolean;
+  onEnlarge?: () => void;
+}) {
   const { result } = run;
   const plan = textOf(result?.plan_md);
   // The ticket knows which of them merged since, and their checks: an agent's own are not forge's.
@@ -348,10 +368,12 @@ function RunBody({ run, ticket, isLatest }: { run: Run; ticket: Ticket; isLatest
         )}
         <Usage run={run} />
         {result && (
-          <Disclosure title="raw result">
-            <pre className="max-h-96 overflow-auto font-mono text-caption whitespace-pre-wrap">
-              {JSON.stringify(result, null, 2)}
-            </pre>
+          <Disclosure title="raw result" flush>
+            <Json
+              value={result}
+              onEnlarge={onEnlarge}
+              title={`Raw result · ${STATION_LABEL[run.station]}, attempt ${run.attempt}`}
+            />
           </Disclosure>
         )}
       </div>
@@ -514,12 +536,14 @@ function AgentRun({
   ticket,
   read,
   isLatest,
+  onEnlarge,
 }: {
   record: RunSummary;
   state: PassState;
   ticket: Ticket;
   read?: RunRead;
   isLatest: boolean;
+  onEnlarge?: () => void;
 }): ReactNode {
   const run: Run | undefined = read?.run;
   const going: boolean = isRunning(record.status);
@@ -530,7 +554,7 @@ function AgentRun({
       {/* NOTE: by the stop's state: a run a merge overtook stays requested and reads as skipped. */}
       {isQueued(state) && <AtWork state={state} />}
       {run ? (
-        <RunBody run={run} ticket={ticket} isLatest={isLatest} />
+        <RunBody run={run} ticket={ticket} isLatest={isLatest} onEnlarge={onEnlarge} />
       ) : (
         <Unread ticket={ticket} read={read} />
       )}
@@ -539,6 +563,7 @@ function AgentRun({
         <RunLog
           ticketId={ticket.id}
           run={record}
+          onEnlarge={onEnlarge}
           asToday={going && <AtWork state={record.status} />}
         />
       )}
@@ -552,12 +577,15 @@ export function StopDetail({
   node,
   read,
   isLatest,
+  onEnlarge,
 }: {
   ticket: Ticket;
   node: PassNode;
   read?: RunRead;
   /** No later run of this station: the ticket's pull requests are this one's. */
   isLatest: boolean;
+  /** The run's log or result was opened over the page. */
+  onEnlarge?: () => void;
 }) {
   return (
     <Detail
@@ -575,6 +603,7 @@ export function StopDetail({
           ticket={ticket}
           read={read}
           isLatest={isLatest}
+          onEnlarge={onEnlarge}
         />
       ) : (
         <NoRun node={node} ticket={ticket} />

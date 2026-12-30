@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import { act, fireEvent, render, screen, type RenderResult } from '@testing-library/react';
+import { act, fireEvent, render, screen, within, type RenderResult } from '@testing-library/react';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import type { RunEvent, RunStatus, RunSummary } from '../api/types';
@@ -77,6 +77,9 @@ describe('the log of a run', () => {
     screen.getAllByRole('listitem').map((li) => li.textContent);
 
   const summary = (): Promise<HTMLElement> => screen.findByText('log · attempt 3');
+  const openLog = async (): Promise<void> => {
+    fireEvent.click(await summary());
+  };
 
   it('shows steps and errors with counts, then every call, and remembers the choice', async () => {
     forge = {
@@ -89,36 +92,43 @@ describe('the log of a run', () => {
     };
 
     show(runAs('running'));
+    await openLog();
     await screen.findByText('1 file read');
     expect(lines()[2]).toContain('! Error: shell pnpm test (exit code 1)');
-    expect(screen.queryByText('read a.ts')).not.toBeInTheDocument();
+    expect(lines().join()).not.toContain('read a.ts');
     expect(screen.getByRole('region', { name: 'Log lines' })).toHaveAttribute('tabindex', '0');
 
     const user: UserEvent = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     screen.getByRole('radio', { name: 'Short' }).focus();
     await user.keyboard('{ArrowRight}');
     expect(screen.getByRole('radio', { name: 'All' })).toBeChecked();
-    expect(screen.getByText('read a.ts')).toBeInTheDocument();
+    expect(lines()[1]).toContain('read a.ts');
     expect(localStorage.getItem('forge-ui:log')).toBe('all');
   });
 
   it('adds what is new without reading the rest again, and says how long it is quiet', async () => {
     forge = { has_events: true, events: [event(1, 'step', 'First')] };
     show(runAs('running'));
+    await openLog();
     await screen.findByText('First');
     expect(screen.getByText('Last activity 20s ago')).toBeInTheDocument();
 
     forge.events.push(event(2, 'step', 'Second'));
-    await pass(5000);
+    await pass(1000);
     expect(await screen.findByText('Second')).toBeInTheDocument();
     expect(lines()).toHaveLength(2);
-    expect(asked.at(-1)).toBe('/api/v1/tickets/t1/runs/r1/events?after=1');
+    expect(asked[1]).toBe('/api/v1/tickets/t1/runs/r1/events?after=1');
+    expect(screen.getByText('Live')).toBeInTheDocument();
+
+    await pass(4000);
+    expect(asked.at(-1)).toBe('/api/v1/tickets/t1/runs/r1/events?after=2');
     expect(screen.getByText('Last activity 25s ago')).toBeInTheDocument();
   });
 
   it('keeps asking for 30 seconds after the run ended, then stops', async () => {
     forge = { has_events: true, events: [event(1, 'step', 'First')] };
     const rerender: (next: RunSummary) => void = show(runAs('running'));
+    await openLog();
     await screen.findByText('First');
     rerender(runAs('failed', new Date(NOW).toISOString()));
     expect(screen.queryByText(/Last activity/)).not.toBeInTheDocument();
@@ -133,17 +143,29 @@ describe('the log of a run', () => {
     expect(asked).toHaveLength(count);
   });
 
-  it.each([
-    { status: 'failed', open: true },
-    { status: 'incomplete', open: true },
-    { status: 'succeeded', open: false },
-  ] as const)('opens the log of a $status run: $open', async ({ status, open }) => {
+  it.each(['running', 'failed', 'succeeded'] as const)(
+    'keeps the log of a %s run closed until it is clicked',
+    async (status) => {
+      forge = { has_events: true, events: [event(1, 'step', 'First')] };
+      show(runAs(status));
+      await summary();
+      expect(screen.queryByText('First')).not.toBeInTheDocument();
+      await openLog();
+      expect(screen.getByText('First')).toBeInTheDocument();
+      await openLog();
+      expect(screen.queryByText('First')).not.toBeInTheDocument();
+    },
+  );
+
+  it('asks less often while the log is closed', async () => {
     forge = { has_events: true, events: [event(1, 'step', 'First')] };
-    show(runAs(status, '2026-12-28T14:00:00.000Z'));
-    const title: HTMLElement = await summary();
-    expect(!!screen.queryByText('First')).toBe(open);
-    fireEvent.click(title);
-    expect(!!screen.queryByText('First')).toBe(!open);
+    show(runAs('running'));
+    await summary();
+    await pass(3000);
+    expect(asked).toHaveLength(1);
+    await openLog();
+    await pass(3000);
+    expect(asked.length).toBeGreaterThan(2);
   });
 
   it.each([
@@ -157,6 +179,7 @@ describe('the log of a run', () => {
   ] as const)('says "$text"', async ({ status, has_events, text }) => {
     forge = { events: [], has_events };
     show(runAs(status));
+    await openLog();
     expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
@@ -164,6 +187,7 @@ describe('the log of a run', () => {
     forge = { events: [], has_events: false, status: 503 };
     show(runAs('running'));
     await pass(2000);
+    await openLog();
     expect(
       await screen.findByText('Could not read the log: Database too slow'),
     ).toBeInTheDocument();
@@ -183,6 +207,7 @@ describe('the log of a run', () => {
     forge = { events: [], has_events: false, status: 503 };
     show(runAs('failed', '2026-12-28T14:00:00.000Z'));
     await pass(2000);
+    await openLog();
     expect(await screen.findByText(/Could not read/)).toBeInTheDocument();
 
     forge = { has_events: true, events: [event(1, 'step', 'Back')] };
@@ -203,6 +228,7 @@ describe('the log of a run', () => {
     const text: string = '<img src=x onerror=alert(1)> [docs](http://example.com) **now**';
     forge = { has_events: true, events: [event(1, 'step', text)] };
     show(runAs('running'));
+    await openLog();
     expect(await screen.findByText(text)).toBeInTheDocument();
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
@@ -217,6 +243,7 @@ describe('the log of a run', () => {
     vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(300);
     forge = { has_events: true, events: [event(1, 'step', 'First')] };
     show(runAs('running'));
+    await openLog();
     const box: HTMLElement = await screen.findByRole('region', { name: 'Log lines' });
     expect(box.scrollTop).toBe(1000);
 
@@ -238,6 +265,37 @@ describe('the log of a run', () => {
     expect(box).toHaveFocus();
     expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
     vi.restoreAllMocks();
+  });
+
+  it('opens over the page, finds words in every call, and stays open when the run succeeds', async () => {
+    forge = {
+      has_events: true,
+      events: [
+        event(1, 'step', 'First'),
+        event(2, 'tool', 'read a.ts'),
+        event(3, 'error', 'shell pnpm test (exit code 1)'),
+      ],
+    };
+
+    const rerender: (next: RunSummary) => void = show(runAs('running'));
+    await openLog();
+    fireEvent.click(await screen.findByRole('button', { name: 'Open the log on the whole page' }));
+    const big: HTMLElement = screen.getByRole('dialog', { name: 'Log · Build, attempt 3' });
+    const bigLines = (): (string | null)[] =>
+      within(big)
+        .queryAllByRole('listitem')
+        .map((li) => li.textContent);
+
+    fireEvent.change(within(big).getByLabelText('Find in the log'), { target: { value: 'A.TS' } });
+    expect(bigLines()).toEqual([expect.stringContaining('read a.ts')]);
+
+    fireEvent.change(within(big).getByLabelText('Find in the log'), { target: { value: '' } });
+    fireEvent.click(within(big).getByRole('radio', { name: 'Errors' }));
+    expect(bigLines()).toEqual([expect.stringContaining('exit code 1')]);
+
+    rerender(runAs('succeeded', new Date(NOW).toISOString()));
+    expect(big).toBeInTheDocument();
+    expect(within(big).queryByText('Live')).not.toBeInTheDocument();
   });
 
   // NOTE: a browser resets the scroll of a node that moves, which jsdom does not.

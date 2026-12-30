@@ -10,7 +10,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import {
   useArtifact,
   useArtifacts,
@@ -33,8 +33,7 @@ import type {
   TicketSummary,
 } from '../api/types';
 import { ARTIFACT_TYPES, TEXT_ARTIFACT_TYPES } from '../api/types';
-import { ArtifactContent, ContentSkeleton } from '../components/ArtifactLink';
-import { Dialog } from '../components/Dialog';
+import { ArtifactContent, ArtifactDialog, ContentSkeleton } from '../components/ArtifactLink';
 import { isInvalid, type Invalid } from '../components/Field';
 import { Avatar, ColumnIcon, Icon } from '../components/ui';
 import {
@@ -349,12 +348,10 @@ function Tickets({
   artifact,
   canChange,
   onHover,
-  onShow,
 }: {
   artifact: ListedArtifact;
   canChange: boolean;
   onHover: (ticketId?: string) => void;
-  onShow: (ticket: ArtifactTicket) => void;
 }) {
   const tickets: TicketSummary[] = useTicketsQuietly();
   const link = useLinkArtifact();
@@ -431,17 +428,13 @@ function Tickets({
             onPointerLeave={() => hover()}
             className="group hover:bg-panel2/60 ml-6 flex h-8 items-center rounded-md transition-colors"
           >
-            <button
-              type="button"
-              onClick={() => {
-                hover();
-                onShow(ticket);
-              }}
-              title={`Show everything on ${ticket.key}`}
-              className="flex h-8 min-w-0 flex-1 items-center gap-2 pr-1 pl-1.5 text-left"
+            <Link
+              to={`/tickets/${ticket.id}`}
+              title={`Open ${ticket.key}`}
+              className="flex h-8 min-w-0 flex-1 items-center gap-2 pr-1 pl-1.5"
             >
               <TicketLine ticket={ticket} />
-            </button>
+            </Link>
             {canChange && (
               <button
                 type="button"
@@ -719,15 +712,11 @@ function Reader({
         </div>
       )}
       {open && (
-        <Dialog
-          title={artifact.name}
+        <ArtifactDialog
+          artifact={artifact}
           onClose={() => setOpen(false)}
           className="orbit-sheet art-sheet"
-        >
-          <div className="min-h-0 flex-1 overflow-y-auto px-5.5 pt-5.5 pb-7">
-            <ArtifactContent id={artifact.id} />
-          </div>
-        </Dialog>
+        />
       )}
       <div className="border-line mx-5 shrink-0 border-t pt-2.5 pb-3">
         {loading ? <TicketsSkeleton /> : children}
@@ -1293,10 +1282,6 @@ export function Component() {
                     artifact={read}
                     canChange={canWrite}
                     onHover={setHotTicket}
-                    onShow={({ key }) => {
-                      pickType();
-                      find(key);
-                    }}
                   />
                 </Reader>
               ) : (

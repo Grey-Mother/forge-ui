@@ -42,7 +42,7 @@ export interface Gate extends OpenGate {
   decided_by?: string;
   decided?: string;
   comment?: string;
-  /** What an approved code review was for. Left out on any other gate, and by a forge up to 1.11.0. */
+  /** What an approved code review was for. Left out on any other gate, and by a forge up to 1.12.0. */
   pull_requests?: PullRequestKey[];
 }
 

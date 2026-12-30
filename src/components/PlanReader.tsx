@@ -1,5 +1,4 @@
 import {
-  memo,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -17,20 +16,12 @@ import { waitsForPlanApproval } from '../lib/board';
 import { isLink } from '../lib/artifacts';
 import { isStill, useMedia } from '../lib/media';
 import * as Plan from '../lib/planComments';
+import { foldedAt, goToPart } from '../lib/planSections';
 import { rem } from '../lib/scale';
 import { useEscape } from '../lib/shortcut';
 import { ArtifactContent, OpenInArtifacts } from './ArtifactLink';
-import { Markdown } from './Markdown';
+import { PlanContents, PlanText } from './PlanText';
 import { Icon } from './ui';
-
-// NOTE: kept out of every keystroke in a comment, so the words picked in it stay picked.
-const PlanText = memo(function PlanText({ children }: { children: string }) {
-  return (
-    <Markdown numbered className="text-[14.5px] leading-[1.6] text-(--tk-text)">
-      {children}
-    </Markdown>
-  );
-});
 
 const HIGHLIGHT: string = 'plan-comment';
 const HIGHLIGHT_OPEN: string = 'plan-comment-open';
@@ -87,7 +78,7 @@ function roomFor(commentsEnd: number, plan: HTMLElement, rail: HTMLElement): num
  */
 function placeCard(
   card: HTMLElement,
-  words: Range | undefined,
+  words: Range | Element | undefined,
   box: HTMLElement,
   least: number,
 ): number {
@@ -104,7 +95,7 @@ function placeCard(
 /** Places a card beside its words, or lets it flow, and answers where the next one may go. */
 function place(
   card: HTMLElement | null,
-  words: Range | undefined,
+  words: Range | Element | undefined,
   box: HTMLElement,
   next: number,
   beside: boolean,
@@ -131,7 +122,9 @@ function placeAll(
   const end: number = comments.reduce((next, comment) => {
     const card: HTMLElement | null = list.querySelector(`[data-comment="${comment.id}"]`);
     const words: Range | undefined = Plan.rangeOf(box, comment);
-    const after: number = place(card, words, box, next, beside);
+    // NOTE: folded words still have a place, over the section below, so the title stands in for them.
+    const shown: Range | Element | undefined = (words && foldedAt(words)) ?? words;
+    const after: number = place(card, shown, box, next, beside);
 
     return after;
   }, RAIL_TOP);
@@ -160,6 +153,14 @@ function useLevel(
 
   // NOTE: no dependencies, since a comment grows as it is typed.
   useLayoutEffect(level);
+
+  // NOTE: a section that opens or folds moves the words. Its event does not bubble, so it is caught.
+  useEffect(() => {
+    const box: HTMLElement | null = plan.current;
+    box?.addEventListener('toggle', level, true);
+
+    return () => box?.removeEventListener('toggle', level, true);
+  });
 
   return level;
 }
@@ -257,10 +258,7 @@ function besideOf(e: ReactPointerEvent<HTMLElement>): PartBeside | undefined {
   return { part, top };
 }
 
-/** The room left above a line the plan scrolls to. */
-const LINE_ROOM: number = 14;
-
-/** Scrolls to where a comment is, unless it is on another version of the plan. */
+/** Scrolls to where a comment is, opening its section, unless it is on another version of the plan. */
 function scrollToLines(
   box: HTMLElement | null,
   comment: Plan.Marked,
@@ -268,11 +266,7 @@ function scrollToLines(
 ): void {
   if (!box || !Plan.isOn(comment, plan)) return;
   const [part] = Plan.partsOn(box, comment.start_line, comment.end_line);
-  if (!part) return;
-  const top: number =
-    part.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - LINE_ROOM;
-
-  box.scrollTo({ top, behavior: isStill() ? 'auto' : 'smooth' });
+  if (part) goToPart(box, part);
 }
 
 /** Scrolls the plan until the open comment is above the form under the rail. */
@@ -287,6 +281,8 @@ function showComment(plan: HTMLElement | null, rail: HTMLElement | null, id?: st
 interface Point {
   x: number;
   y: number;
+  /** What is drawn there: folded words have a place too, over the section below them. */
+  on: Node;
 }
 
 const isIn = ({ left, right, top, bottom }: DOMRect, { x, y }: Point): boolean =>
@@ -298,9 +294,12 @@ const commentAt = (
   comments: Plan.Marked[],
   point: Point,
 ): Plan.Marked | undefined =>
-  comments.find((c) =>
-    [...(Plan.rangeOf(box, c)?.getClientRects() ?? [])].some((rect) => isIn(rect, point)),
-  );
+  comments.find((c) => {
+    const words: Range | undefined = Plan.rangeOf(box, c);
+    if (!words?.intersectsNode(point.on)) return false;
+
+    return [...words.getClientRects()].some((rect) => isIn(rect, point));
+  });
 
 /** Marks the comments in the plan and keeps them beside it, with the open one in view. */
 function useCommentsBeside(
@@ -397,8 +396,12 @@ function PlanPane({
       data-version={version.modified}
       className="relative min-h-0 min-w-0 flex-1 overflow-y-auto px-6 pt-[22px] pb-20"
       onScroll={onScroll}
-      onPointerOver={(e) => setBeside((before) => besideOf(e) ?? before)}
-      onClick={(e) => onPress({ x: e.clientX, y: e.clientY })}
+      onPointerOver={(e) => {
+        // NOTE: read now: React may run an updater after the event has lost its currentTarget.
+        const over: PartBeside | undefined = besideOf(e);
+        if (over) setBeside(over);
+      }}
+      onClick={(e) => onPress({ x: e.clientX, y: e.clientY, on: e.target as Node })}
     >
       <div className="mx-auto max-w-[680px] pr-9">{children}</div>
       {canComment && beside && <PartButton top={beside.top} onComment={onPart} />}
@@ -518,6 +521,7 @@ function Reading({
 
   return (
     <div className="flex min-h-0 flex-1 max-[899px]:flex-col">
+      {content !== undefined && <PlanContents content={content} box={plan} />}
       <PlanPane {...pane}>
         {content === undefined ? children : <PlanText>{content}</PlanText>}
       </PlanPane>
