@@ -1,9 +1,9 @@
 import type { Gate, GateDecision, PullRequest, PullRequestKey, Ticket } from '../api/types';
 import { GATE_AFTER, type PassNode } from '../lib/passes';
 import { ago, dateTime, duration } from '../lib/format';
+import { GATE_LABEL, isUiCheck } from '../lib/pipeline';
 import { isSamePull, pullName } from '../lib/board';
 import { Detail, OutLink } from './RunDetail';
-import { GATE_LABEL } from '../lib/pipeline';
 import { useNameOf } from '../api/queries';
 import { Markdown } from './Markdown';
 import { Fragment } from 'react';
@@ -40,8 +40,6 @@ function isMergedBy(ticket: Ticket, { pull_requests }: Gate, next: Gate): boolea
 const findPull = (ticket: Ticket, key: PullRequestKey): PullRequest | undefined =>
   ticket.pull_requests?.find((pull) => isSamePull(pull, key));
 
-const isUiCheck = ({ kind }: Gate): boolean => kind === 'ui_check';
-
 /** What forge did on the decision. `next`: the gate that followed on the same work. */
 function outcome(ticket: Ticket, gate: Gate, next?: Gate): string {
   const { kind, status }: Gate = gate;
@@ -52,7 +50,7 @@ function outcome(ticket: Ticket, gate: Gate, next?: Gate): string {
       ? 'The ticket was cancelled.'
       : 'The ticket was cancelled and its unmerged pull requests were closed.';
   if (isPlan) return 'The build agent was asked to start.';
-  if (isUiCheck(gate)) return 'Review was asked to start.';
+  if (isUiCheck(kind)) return 'Review was asked to start.';
   if (next && isMergedBy(ticket, gate, next))
     return 'Forge merged them, and the ticket waited for a decision on the rest.';
   if (next) return 'The merge failed, so the gate opened again.';

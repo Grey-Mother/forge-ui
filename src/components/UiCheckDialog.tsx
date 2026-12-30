@@ -1,36 +1,24 @@
+import { hasNewShots, joinComments, lastAsked, splitComment } from '../lib/uiCheck';
 import { captionOf, screenshotsOf, type ScreenshotPair } from '../lib/screenshots';
 import { useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
-import { hasNewShots, joinComments, lastAsked, splitComment } from '../lib/uiCheck';
 import { dropScreensDraft, editScreensDraft, useDrafts } from '../lib/drafts';
 import type { DecideGate, Gate, GateDecision, OpenGate } from '../api/types';
 import { NO_SCREENS_DRAFT, type ScreensDraft } from '../lib/uiCheck';
+import type { ScreenshotSet } from '../lib/screenshots';
 import { CHOICES, type Decided } from './GateDialog';
 import { MAX_COMMENT } from '../lib/planComments';
 import { useDecideGate } from '../api/queries';
+import * as Constants from '../lib/constants';
 import { GATE_LABEL } from '../lib/pipeline';
+import { Screenshots } from './Screenshots';
 import { plainReason } from '../lib/board';
 import { isRepeat } from '../lib/shortcut';
-import { Screenshots } from './Screenshots';
 import { ago, cx } from '../lib/format';
 import { PullList } from './RunDetail';
 import { Markdown } from './Markdown';
 import { toast } from '../lib/toast';
 import { nudge } from '../lib/nudge';
 import { Dialog } from './Dialog';
-
-const EMPTY: string = 'Write at least one comment.';
-const TOO_LONG: string = 'Your comments can be at most 10,000 characters together.';
-const NO_NEW: string = 'The last build saved no new screenshots. These are from an earlier build.';
-
-const WARNING: Partial<Record<GateDecision, string>> = {
-  approved: 'Your comments are not sent to the build agent when you approve.',
-  rejected: 'This cancels the ticket and closes its unmerged pull requests.',
-};
-
-const SURE: Partial<Record<GateDecision, string>> = {
-  approved: 'Yes, approve',
-  rejected: 'Yes, reject',
-};
 
 const isApproval = (status: GateDecision): boolean => status === 'approved';
 const isRejection = (status: GateDecision): boolean => status === 'rejected';
@@ -42,17 +30,17 @@ const asksTwice = (status: GateDecision, comment: string): boolean =>
   isRejection(status) || (isApproval(status) && !!comment);
 
 function problemOf(status: GateDecision, comment: string): string | undefined {
-  if (asksChanges(status) && !comment) return EMPTY;
-  if (isTooLong(comment)) return TOO_LONG;
+  if (asksChanges(status) && !comment) return Constants.UI_CHECK_EMPTY;
+  if (isTooLong(comment)) return Constants.UI_CHECK_TOO_LONG;
 
   return undefined;
 }
 
-function pairsOf({ artifacts = [], runs = [] }: Decided): ScreenshotPair[] {
-  const [newest] = screenshotsOf(artifacts, runs);
-  const pairs: ScreenshotPair[] = newest?.pairs ?? [];
+function captionsOf({ artifacts = [], runs = [] }: Decided): string[] {
+  const [newest]: ScreenshotSet[] = screenshotsOf(artifacts, runs);
+  const captions: string[] = newest?.pairs.map(captionOf) ?? [];
 
-  return pairs;
+  return captions;
 }
 
 interface Deciding {
@@ -95,7 +83,7 @@ function useSending(
 
 function useDeciding(props: DialogProps, captions: string[]): Deciding {
   const { id }: OpenGate = props.gate;
-  const { screens } = useDrafts();
+  const { screens }: ReturnType<typeof useDrafts> = useDrafts();
   const [armed, setArmed] = useState<GateDecision>();
   const [problem, setProblem] = useState<string>();
   const { send, isSending }: Sending = useSending(props, setProblem);
@@ -203,7 +191,7 @@ function About({
         <p className="text-muted text-caption">Opened {ago(gate.created)}, waiting for a person.</p>
       </div>
       {hasAny(pulls) && <PullList pulls={pulls} />}
-      {isOld && <p className="text-body">{NO_NEW}</p>}
+      {isOld && <p className="text-body">{Constants.UI_CHECK_NO_NEW}</p>}
     </div>
   );
 }
@@ -242,12 +230,6 @@ function Screens({
   );
 }
 
-const DECISIONS: { status: GateDecision; look: string }[] = [
-  { status: 'approved', look: 'tk-pri' },
-  { status: 'changes_requested', look: 'tk-line' },
-  { status: 'rejected', look: 'text-bad ml-auto' },
-];
-
 function DecisionButton({
   status,
   look,
@@ -263,20 +245,20 @@ function DecisionButton({
     // NOTE: the second press of a double-click must not answer the question the first one asked.
     if (isRepeat(e)) return;
     const wrong: string | undefined = decide(status);
-    const [first] = form?.querySelectorAll('textarea') ?? [];
+    const first: HTMLTextAreaElement | null | undefined = form?.querySelector('textarea');
     if (wrong && form && first) nudge(form, { [first.name]: wrong });
   };
 
   return (
     <button type="button" disabled={isSending} className={cx('tk-btn', look)} onClick={press}>
-      {isArmed ? SURE[status] : CHOICES.ui_check[status]?.label}
+      {isArmed ? Constants.UI_CHECK_SURE[status] : CHOICES.ui_check[status]?.label}
     </button>
   );
 }
 
 function Buttons({ deciding }: { deciding: Deciding }): ReactNode {
   const { armed, problem }: Deciding = deciding;
-  const warning: string | undefined = armed && WARNING[armed];
+  const warning: string | undefined = armed && Constants.UI_CHECK_WARNING[armed];
 
   return (
     <div className="border-line grid gap-2.5 border-t px-4 py-3">
@@ -284,7 +266,7 @@ function Buttons({ deciding }: { deciding: Deciding }): ReactNode {
         {problem ?? warning}
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
-        {DECISIONS.map(({ status, look }) => (
+        {Constants.UI_CHECK_BUTTONS.map(({ status, look }) => (
           <DecisionButton key={status} status={status} look={look} deciding={deciding} />
         ))}
       </div>
@@ -305,8 +287,10 @@ function Checked({
   deciding,
 }: Omit<DialogProps, 'onClose'> & { captions: string[]; deciding: Deciding }): ReactNode {
   const { draft, edit, isSending }: Deciding = deciding;
-  const before: Gate | undefined = lastAsked(ticket.gates ?? [], gate);
-  const asked: ScreensDraft = splitComment(before?.comment ?? '');
+  const { gates = [] }: Decided = ticket;
+  const before: Gate | undefined = lastAsked(gates, gate);
+  const comment: string = before?.comment ?? '';
+  const asked: ScreensDraft = splitComment(comment);
 
   return (
     <div className="grid grid-cols-1 gap-6 overflow-y-auto p-4">
@@ -325,7 +309,7 @@ function Checked({
 }
 
 export function UiCheckDialog({ ticket, gate, onClose }: DialogProps): ReactNode {
-  const captions: string[] = pairsOf(ticket).map(captionOf);
+  const captions: string[] = captionsOf(ticket);
   const deciding: Deciding = useDeciding({ ticket, gate, onClose }, captions);
   const title: string = `${GATE_LABEL[gate.kind]} · ${ticket.key}`;
   const ignore = (e: FormEvent): void => e.preventDefault();

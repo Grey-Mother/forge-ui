@@ -1,7 +1,7 @@
 import { planComment, stubPlanComments, type ForgeComments } from '../test/helpers';
+import type { OpenGate, PlanComment, Station } from '../api/types';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { OpenGate, PlanComment, Station } from '../api/types';
 import userEvent from '@testing-library/user-event';
 import { UNSENT_UNREAD } from '../lib/planComments';
 import { Suspense } from 'react';
@@ -320,6 +320,7 @@ describe('the pipeline', () => {
       { ...TICKET.runs[0]!, created: '2026-12-08T09:00:00.000Z' },
       { ...TICKET.runs[1]!, status: 'succeeded', created: '2026-12-08T09:30:00.000Z' },
     ];
+
     const OPEN: OpenGate = { id: 'g1', kind: 'ui_check', created: '2026-12-08T10:00:00.000Z' };
     const WAITING: Partial<Ticket> = {
       runs: BUILT,
@@ -360,6 +361,40 @@ describe('the pipeline', () => {
       const pipeline: Within = await pipelineOf();
       await user.click(pipeline.getByRole('button', { name: /^Check the UI: .* by/ }));
       expect(pipeline.getByRole('region', { name: 'Check the UI' })).toHaveTextContent(says);
+    });
+
+    it('is still ahead of the build that follows a code review sent back', async () => {
+      const user = userEvent.setup();
+      const [approved, reviewed, sentBack, again]: string[] = [
+        '2026-12-08T10:30:00.000Z',
+        '2026-12-08T10:31:00.000Z',
+        '2026-12-08T11:00:00.000Z',
+        '2026-12-08T11:30:00.000Z',
+      ];
+
+      const gates: Gate[] = [
+        { ...OPEN, status: 'approved', decided: approved },
+        {
+          id: 'g2',
+          kind: 'code_review',
+          status: 'changes_requested',
+          created: sentBack!,
+          decided: sentBack,
+        },
+      ];
+
+      const runs: RunSummary[] = [
+        ...BUILT,
+        { ...BUILT[1]!, id: 'review', station: 'review', created: reviewed! },
+        { ...BUILT[1]!, id: 'again', created: again! },
+      ];
+
+      renderTicket({ station: 'build', status: 'in_progress', risk: { level: 'R2' }, runs, gates });
+      const pipeline: Within = await pipelineOf();
+      await user.click(pipeline.getByRole('button', { name: 'Check the UI: still ahead' }));
+      expect(pipeline.getByRole('region', { name: 'Check the UI' })).toHaveTextContent(
+        'so a person approves here before forge starts the review, if the build saved new screenshots.',
+      );
     });
 
     it('is no step of a ticket without the gate', async () => {

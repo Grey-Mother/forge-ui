@@ -1,5 +1,7 @@
 import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
+import { GATE_LABEL, RISK_MEANS, isUiCheck } from '../lib/pipeline';
 import { Fragment, useState, type ReactNode } from 'react';
+import { CHOICES, GateDialog } from './GateDialog';
 import { isRepeat } from '../lib/shortcut';
 import { Link } from 'react-router';
 import {
@@ -26,11 +28,9 @@ import type {
 import { openable } from '../lib/artifacts';
 import * as Board from '../lib/board';
 import { ago, capital, cx, dateTime, money, shortDay } from '../lib/format';
-import { GATE_LABEL, RISK_MEANS } from '../lib/pipeline';
 import { isAgentPlan, planVersionsOf, type PlanVersion } from '../lib/planVersions';
 import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
-import { CHOICES, GateDialog } from './GateDialog';
 import { Markdown } from './Markdown';
 import { OlderPlans, PlanStatus } from './PlanVersions';
 import { CHECKS, FailedChecks } from './RunDetail';
@@ -639,8 +639,6 @@ export function ReadProblem({
 const isPlanUnread = (ticket: TicketSummary, read: TicketRead): boolean =>
   Board.waitsForPlanApproval(ticket) && !isPlanCurrent(ticket, read);
 
-const isUiCheck = (gate?: OpenGate): boolean => gate?.kind === 'ui_check';
-
 function UiCheckFooter({
   ticket,
   read,
@@ -668,35 +666,41 @@ function UiCheckFooter({
   );
 }
 
-/** What this person can do about the ticket now. */
-function Footer({
-  ticket,
-  read,
-  onCheck,
-  ...deciding
-}: Deciding & {
+interface FooterProps extends Deciding {
   ticket: PanelTicket;
   read: TicketRead;
   onCheck: (ticket?: Ticket) => void;
-}) {
+}
+
+/** What this person can do at the ticket's open gate. */
+function GateFooter({
+  ticket,
+  gate,
+  read,
+  onCheck,
+  ...deciding
+}: FooterProps & { gate: OpenGate }): ReactNode {
   const canDecide: boolean = useCan('gates:decide');
-  const canWrite: boolean = useCan('tickets:write');
-  const { gate } = ticket;
   const isUnread: boolean = isPlanUnread(ticket, read);
+  if (!canDecide) return <p className={cx(FOOTER, 'text-muted')}>Waits for an approver.</p>;
   // NOTE: what was typed stays on screen, and only sending it waits.
-  if (canDecide && isUnread && !deciding.changes)
+  if (isUnread && !deciding.changes)
     return <p className={cx(FOOTER, 'text-muted')}>{PLAN_UNREAD}</p>;
 
-  if (canDecide && isUiCheck(gate))
-    return <UiCheckFooter ticket={ticket} read={read} onCheck={onCheck} />;
+  if (isUiCheck(gate.kind)) return <UiCheckFooter ticket={ticket} read={read} onCheck={onCheck} />;
 
   // NOTE: by gate, so what was armed for one never decides the next.
-  if (gate && canDecide)
-    return <Decision key={gate.id} ticket={ticket} gate={gate} isUnread={isUnread} {...deciding} />;
+  return <Decision key={gate.id} ticket={ticket} gate={gate} isUnread={isUnread} {...deciding} />;
+}
 
-  if (gate) return <p className={cx(FOOTER, 'text-muted')}>Waits for an approver.</p>;
+/** What this person can do about the ticket now. */
+function Footer(props: FooterProps): ReactNode {
+  const { ticket, onDecided }: FooterProps = props;
+  const { gate }: PanelTicket = ticket;
+  const canWrite: boolean = useCan('tickets:write');
+  if (gate) return <GateFooter {...props} gate={gate} />;
   if (ticket.status === 'ready' && canWrite)
-    return <Start ticket={ticket} onStarted={() => deciding.onDecided(false)} />;
+    return <Start ticket={ticket} onStarted={() => onDecided(false)} />;
 
   return null;
 }

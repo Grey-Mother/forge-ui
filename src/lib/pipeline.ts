@@ -11,6 +11,8 @@ import type {
 import { STATIONS } from '../api/types';
 import { isWaitingForChecks } from './board';
 
+export const isUiCheck = (kind?: GateKind): boolean => kind === 'ui_check';
+
 export type StepState = 'pending' | 'skipped' | 'waiting' | 'cancelled' | RunStatus;
 
 export interface Step {

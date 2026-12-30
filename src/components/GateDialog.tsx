@@ -1,8 +1,8 @@
 import type { ArtifactSummary, Gate, GateDecision, GateKind, TicketSummary } from '../api/types';
 import type { DecideGate, PullRequest, PullRequestKey, RunSummary, Ticket } from '../api/types';
-import type { OpenGate } from '../api/types';
 import { hasOlder, isAgentPlan, isPlan, planVersionsOf } from '../lib/planVersions';
 import { moveOutcome, partialOutcome, plainReason, pullName } from '../lib/board';
+import { GATE_LABEL, GATE_NAME, STATION_LABEL, isUiCheck } from '../lib/pipeline';
 import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
 import { ArtifactList, PullList, type PullChoice } from './RunDetail';
 import { useState, type FormEvent, type ReactNode } from 'react';
@@ -15,7 +15,6 @@ import { Link } from 'react-router';
 import { GATE_DECISIONS } from '../api/types';
 import { ago, cx, money } from '../lib/format';
 import { nudge } from '../lib/nudge';
-import { GATE_LABEL, GATE_NAME, STATION_LABEL } from '../lib/pipeline';
 import { isScreenshot } from '../lib/screenshots';
 import { PlanVersions } from './PlanVersions';
 import { toast } from '../lib/toast';
@@ -376,8 +375,6 @@ function problemsOf(comment: string, needsComment: boolean): ReturnType<typeof i
   return problems;
 }
 
-const isUiCheck = ({ kind }: OpenGate): boolean => kind === 'ui_check';
-
 /** A person's decision at the ticket's open gate: approve, reject, or ask for changes where it can. */
 export function GateDialog({
   ticket,
@@ -387,13 +384,13 @@ export function GateDialog({
   onClose: () => void;
 }): ReactNode {
   const { gate }: Decided = ticket;
-  if (gate && isUiCheck(gate))
+  if (gate && isUiCheck(gate.kind))
     return <UiCheckDialog ticket={ticket} gate={gate} onClose={onClose} />;
 
   return <DecisionDialog ticket={ticket} onClose={onClose} />;
 }
 
-function DecisionDialog({ ticket, onClose }: { ticket: Decided; onClose: () => void }) {
+function DecisionDialog({ ticket, onClose }: { ticket: Decided; onClose: () => void }): ReactNode {
   const decide = useDecideGate();
   const { problems, setProblems, onInput } = useProblems();
   const [choice, setChoice] = useState<GateDecision>('approved');

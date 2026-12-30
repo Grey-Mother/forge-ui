@@ -1,5 +1,7 @@
+import { GENERAL, HEADING, TYPED_HEADING, WRITTEN_HEADING } from './constants';
 import type { ArtifactSummary, Gate, OpenGate } from '../api/types';
 import { isScreenshot, timeOf } from './screenshots';
+import { isUiCheck } from './pipeline';
 
 // NOTE: `pairs` by the caption of the pair, as in "Board, desktop".
 export interface ScreensDraft {
@@ -9,14 +11,7 @@ export interface ScreensDraft {
 
 export const NO_SCREENS_DRAFT: ScreensDraft = { pairs: {}, general: '' };
 
-const GENERAL: string = 'Anything else';
-// NOTE: also a line typed with backslashes before the marks, so that it reads back as it was typed.
-const TYPED_HEADING: RegExp = /^(\\*### )/gm;
-const WRITTEN_HEADING: RegExp = /^\\(\\*### )/gm;
-const HEADING: RegExp = /^### (.*)$/m;
-
 const isGeneral = (heading: string): boolean => heading === GENERAL;
-const isUiCheck = ({ kind }: OpenGate): boolean => kind === 'ui_check';
 const asksChanges = ({ status }: Gate): boolean => status === 'changes_requested';
 const joinTexts = (...texts: string[]): string => texts.filter(Boolean).join('\n\n');
 
@@ -29,7 +24,8 @@ function blockOf(heading: string, typed: string = ''): string {
 
 export function joinComments(captions: string[], { pairs, general }: ScreensDraft): string {
   const blocks: string[] = captions.map((caption) => blockOf(caption, pairs[caption]));
-  const comment: string = joinTexts(...blocks, blockOf(GENERAL, general));
+  const rest: string = blockOf(GENERAL, general);
+  const comment: string = joinTexts(...blocks, rest);
 
   return comment;
 }
@@ -42,10 +38,13 @@ export function splitComment(comment: string): ScreensDraft {
   const pairs: Map<string, string> = new Map();
   let general: string = textOf(before);
   for (let i: number = 0; i < parts.length; i += 2) {
-    const heading: string = (parts[i] ?? '').trim();
-    const text: string = textOf(parts[i + 1] ?? '');
-    if (isGeneral(heading)) general = joinTexts(general, text);
-    else pairs.set(heading, joinTexts(pairs.get(heading) ?? '', text));
+    const [heading = '', written = '']: string[] = parts.slice(i, i + 2);
+    const caption: string = heading.trim();
+    const text: string = textOf(written);
+    const earlier: string = pairs.get(caption) ?? '';
+    const joined: string = joinTexts(earlier, text);
+    if (isGeneral(caption)) general = joinTexts(general, text);
+    else pairs.set(caption, joined);
   }
 
   return { pairs: Object.fromEntries(pairs), general };
@@ -53,14 +52,17 @@ export function splitComment(comment: string): ScreensDraft {
 
 export function lastAsked(gates: Gate[], open: OpenGate): Gate | undefined {
   const isEarlier = (gate: Gate): boolean => gate.id !== open.id && timeOf(gate) <= timeOf(open);
-  const before: Gate | undefined = gates.findLast((gate) => isUiCheck(gate) && isEarlier(gate));
+  const before: Gate | undefined = gates.findLast(
+    (gate) => isUiCheck(gate.kind) && isEarlier(gate),
+  );
   const asked: Gate | undefined = before && asksChanges(before) ? before : undefined;
 
   return asked;
 }
 
 export function hasNewShots(artifacts: ArtifactSummary[], { decided, created }: Gate): boolean {
-  const since: number = Date.parse(decided ?? created);
+  const last: string = decided ?? created;
+  const since: number = Date.parse(last);
   const hasNew: boolean = artifacts.some((shot) => isScreenshot(shot) && timeOf(shot) > since);
 
   return hasNew;

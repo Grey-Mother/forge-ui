@@ -2,8 +2,8 @@ import { ToastProbe, listedTicket, screenshot, signedIn, toastText, writes } fro
 import { render, screen, waitFor, within, type RenderResult } from '@testing-library/react';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ArtifactSummary, Gate, RunSummary } from '../api/types';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
+import type { ArtifactSummary, Gate, RunSummary } from '../api/types';
 import { GateDialog, type Decided } from './GateDialog';
 
 describe('Check the UI', () => {
@@ -23,6 +23,7 @@ describe('Check the UI', () => {
     attempt: 1,
     created,
   });
+
   const mobile = (created: string): ArtifactSummary =>
     screenshot('after', { image: { stage: 'after', screen: 'Board', size: 'mobile' }, created });
 
@@ -164,6 +165,22 @@ describe('Check the UI', () => {
       expect(writes()).toEqual([]);
     },
   );
+
+  it('sends exactly 10,000 characters, and not one more', async () => {
+    const heading: string = '### Anything else\n';
+    const longest: string = 'a'.repeat(10_000 - heading.length);
+    show();
+    await user.click(general());
+    await user.paste(`${longest}a`);
+    await press('Request changes');
+    expect(writes()).toEqual([]);
+    await user.clear(general());
+    await user.paste(longest);
+    await press('Request changes');
+    await waitFor(() =>
+      expect(writes()).toMatchObject([{ body: { comment: `${heading}${longest}` } }]),
+    );
+  });
 
   it('asks twice before it approves with comments typed, and saves them', async () => {
     show();

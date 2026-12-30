@@ -1,4 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { STATION_LABEL, STATUS_LABEL, WAITING_FOR_CHECKS } from '../lib/pipeline';
+import { GATE_LABEL, GATE_NAME, isUiCheck } from '../lib/pipeline';
 import { useNameOf, useRuns } from '../api/queries';
 import type { Gate, GateKind, RunUsage, Ticket } from '../api/types';
 import { STATIONS } from '../api/types';
@@ -15,10 +17,9 @@ import {
   spentOn,
   type PassNode,
   type PassState,
+  type StationGate,
   GATE_AFTER,
 } from '../lib/passes';
-import { STATION_LABEL, STATUS_LABEL, WAITING_FOR_CHECKS } from '../lib/pipeline';
-import { GATE_LABEL, GATE_NAME } from '../lib/pipeline';
 import { rem } from '../lib/scale';
 import { CostSummary, StationCosts } from './Costs';
 import { GATE_STATUS, GateDetail } from './GateDetail';
@@ -49,30 +50,59 @@ type GateState = Gate['status'] | 'untold' | 'skipped' | 'ahead';
 const needsPerson = (kind: GateKind, { risk }: Ticket): boolean =>
   risk?.level !== 'R0' && (kind !== 'plan_approval' || risk?.level !== 'R1');
 
-const isUiCheck = (kind: GateKind): boolean => kind === 'ui_check';
 const hasGateOf = ({ gates = [] }: Ticket, kind: GateKind): boolean =>
   gates.some((gate) => gate.kind === kind);
 
+const isPending = ({ state }: PassNode): boolean => state === 'pending';
+const isPlanApproval = (kind: GateKind): boolean => kind === 'plan_approval';
+const isNeedless = (kind: GateKind, ticket: Ticket): boolean =>
+  isPlanApproval(kind) && !needsPerson(kind, ticket);
+
+// NOTE: it opens only for a build with screenshots, which nobody can tell before.
+const isUnopenedUiCheck = (kind: GateKind, ticket: Ticket): boolean =>
+  isUiCheck(kind) && !hasGateOf(ticket, kind);
+
+const isMerging = (kind: GateKind, { status }: Ticket, { state }: PassNode): boolean =>
+  !isUiCheck(kind) && status === 'in_progress' && state === 'succeeded';
+
+function passedState({ gates }: Ticket, { state }: PassNode): GateState {
+  const passed: GateState = gates || state === 'skipped' ? 'skipped' : 'untold';
+
+  return passed;
+}
+
+/** How a gate without a decision looks while the stop after it is still to come. */
+function pendingState(ticket: Ticket, kind: GateKind, from: PassNode): GateState | undefined {
+  const { gate, status }: Ticket = ticket;
+  // NOTE: an older forge tells the open gate only here.
+  if (gate?.kind === kind) return 'open';
+  if (isNeedless(kind, ticket)) return 'skipped';
+  // NOTE: a person is needed for a run that went wrong, and no gate opens after that one.
+  if (status === 'waiting' && !gate) return undefined;
+  if (!isMerging(kind, ticket, from)) return 'ahead';
+  const passed: GateState = passedState(ticket, from);
+
+  return passed;
+}
+
 /** How the gate after a stop looks; undefined where there is none to show. */
 function gateState(ticket: Ticket, from: PassNode, to?: PassNode): GateState | undefined {
-  const kind: GateKind | undefined = GATE_AFTER[from.station];
+  const kind: StationGate | undefined = GATE_AFTER[from.station];
+  const latest: Gate | undefined = from.gates.at(-1);
   if (!kind) return undefined;
-  const latest = from.gates.at(-1);
   if (latest) return latest.status;
-  if (!to) return undefined;
-  // NOTE: it opens only for a build with screenshots, which nobody can tell before.
-  if (isUiCheck(kind) && !hasGateOf(ticket, kind)) return undefined;
-  // NOTE: an older forge tells the open gate only here.
-  if (to.state === 'pending' && ticket.gate?.kind === kind) return 'open';
-  if (kind === 'plan_approval' && !needsPerson(kind, ticket)) return 'skipped';
-  if (to.state === 'pending') {
-    // NOTE: a person is needed for a run that went wrong, and no gate opens after that one.
-    if (ticket.status === 'waiting' && !ticket.gate) return undefined;
-    const merging: boolean =
-      !isUiCheck(kind) && ticket.status === 'in_progress' && from.state === 'succeeded';
-    if (!merging) return 'ahead';
-  }
-  return ticket.gates || from.state === 'skipped' ? 'skipped' : 'untold';
+  if (!to || isUnopenedUiCheck(kind, ticket)) return undefined;
+  const undecided: GateState | undefined = isPending(to)
+    ? pendingState(ticket, kind, from)
+    : passedOver(ticket, kind, from);
+
+  return undecided;
+}
+
+function passedOver(ticket: Ticket, kind: GateKind, from: PassNode): GateState {
+  const state: GateState = isNeedless(kind, ticket) ? 'skipped' : passedState(ticket, from);
+
+  return state;
 }
 
 const GATE_LOOK: Record<GateState, { color: string; says: string; mark?: ReactNode }> = {
@@ -99,7 +129,7 @@ interface GateWords {
   unasked: string;
 }
 
-const GATE_WORDS: Record<GateKind, GateWords> = {
+const GATE_WORDS: Record<StationGate, GateWords> = {
   plan_approval: {
     does: 'starts the build',
     after: 'Forge starts the build by itself once Plan succeeds',
@@ -118,13 +148,11 @@ const GATE_WORDS: Record<GateKind, GateWords> = {
     unasked:
       'Forge opened no code review here. That happens when someone merges the pull requests on GitHub.',
   },
-  // NOTE: no station has it after it, so nothing shows these.
-  budget: { does: 'starts the waiting run', after: '', unasked: '' },
 };
 
 /** Why a gate has no decision to show: forge passed it by itself, or it is still to come. */
 function whyUndecided(ticket: Ticket, node: PassNode, state: GateState): string {
-  const kind: GateKind = GATE_AFTER[node.station]!;
+  const kind: StationGate = GATE_AFTER[node.station]!;
   const { does, after, unasked }: GateWords = GATE_WORDS[kind];
   const level = ticket.risk?.level;
   const needed: boolean = needsPerson(kind, ticket);

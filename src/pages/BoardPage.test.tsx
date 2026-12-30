@@ -1,3 +1,5 @@
+import { ToastProbe, meAs, screenshot, signedIn, toastText, writes } from '../test/helpers';
+import type { OpenGate, PullRequest, RunSummary } from '../api/types';
 import { planComment, stubPlanComments } from '../test/helpers';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -6,12 +8,10 @@ import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArtifactSummary, Gate, Role, Ticket, TicketSummary } from '../api/types';
-import { ToastProbe, meAs, screenshot, signedIn, toastText, writes } from '../test/helpers';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
 import type { CreateTicket, LinkedTicket, Page } from '../api/types';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toCreateTicket } from '../components/NewTicketDialog';
-import type { OpenGate, PullRequest, RunSummary } from '../api/types';
 import { Component as BoardPage } from './BoardPage';
 
 const ticket = (over: Partial<TicketSummary>): TicketSummary => ({
@@ -313,11 +313,17 @@ describe('a ticket at Check the UI', () => {
   const waiting: TicketSummary = { ...TICKETS[2]!, status: 'waiting', gate };
   const list = { metadata: { ...LIST.metadata, total: 1 }, data: [waiting] };
 
-  const show = (role?: Role): void => {
+  const serve = (tickets: typeof list): void => {
     vi.mocked(fetch).mockImplementation((url) =>
-      Promise.resolve(new Response(JSON.stringify(isList(url) ? list : reply))),
+      Promise.resolve(new Response(JSON.stringify(isList(url) ? tickets : reply))),
     );
-    renderBoard('/?ticket=GM-003', role);
+  };
+
+  const show = (role?: Role): ReturnType<typeof renderBoard> => {
+    serve(list);
+    const client: ReturnType<typeof renderBoard> = renderBoard('/?ticket=GM-003', role);
+
+    return client;
   };
 
   it('opens its screenshots from the footer, and approves only there', async () => {
@@ -338,6 +344,33 @@ describe('a ticket at Check the UI', () => {
       ]),
     );
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('keeps what is typed on screen when someone else decides meanwhile', async () => {
+    const user: User = userEvent.setup();
+    reply = { ...waiting, runs: [], artifacts: [screenshot('after')] };
+    const client: ReturnType<typeof renderBoard> = show();
+    const panel: Within = await openTicket();
+    const check: HTMLElement = panel.getByRole('button', { name: 'Check the UI' });
+    await waitFor(() => expect(check).toBeEnabled());
+    await user.click(check);
+    const name: string = 'Comment on Board, desktop';
+    await user.type(screen.getByRole('textbox', { name }), 'Too wide');
+
+    const moved: TicketSummary = {
+      ...waiting,
+      station: 'review',
+      status: 'in_progress',
+      gate: undefined,
+    };
+
+    reply = { ...moved, runs: [], artifacts: [] };
+    serve({ ...list, data: [moved] });
+    await act(() =>
+      client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'me' }),
+    );
+    await waitFor(() => expect(check).not.toBeInTheDocument());
+    expect(screen.getByRole('textbox', { name })).toHaveValue('Too wide');
   });
 
   it('waits for the ticket of the open gate', async () => {

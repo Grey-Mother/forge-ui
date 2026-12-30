@@ -1,7 +1,7 @@
+import { NO_SCREENS_DRAFT, type ScreensDraft } from './uiCheck';
 import { useSyncExternalStore } from 'react';
 import { NO_DRAFT, type EditDraft, type PlanDraft } from './planComments';
 import { BLANK_DRAFT, type TicketDraft } from './ticketDraft';
-import { NO_SCREENS_DRAFT, type ScreensDraft } from './uiCheck';
 
 /** Half-written words, by what they belong to. */
 interface Drafts {
