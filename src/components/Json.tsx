@@ -44,7 +44,16 @@ function Coloured({ text, className }: { text: string; className: string }): Rea
 }
 
 /** A value as JSON on the log's black, which opens over the page as the log does. */
-export function Json({ value, title }: { value: unknown; title: string }): ReactNode {
+export function Json({
+  value,
+  title,
+  onEnlarge,
+}: {
+  value: unknown;
+  title: string;
+  /** It was opened over the page. */
+  onEnlarge?: () => void;
+}): ReactNode {
   const [isBig, setIsBig]: [boolean, Dispatch<SetStateAction<boolean>>] = useState(false);
   const text: string = JSON.stringify(value, null, 2);
 
@@ -56,7 +65,10 @@ export function Json({ value, title }: { value: unknown; title: string }): React
         className="tk-icon absolute top-1.5 right-3"
         aria-label="Open the result on the whole page"
         title="Open the result on the whole page"
-        onClick={() => setIsBig(true)}
+        onClick={() => {
+          setIsBig(true);
+          onEnlarge?.();
+        }}
       >
         <Icon name="expand" />
       </button>

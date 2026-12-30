@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Json } from './Json';
 
 describe('a value as JSON', () => {
@@ -13,9 +13,11 @@ describe('a value as JSON', () => {
     expect(screen.getByText('null')).toHaveClass('text-warn');
   });
 
-  it('opens over the page', () => {
-    render(<Json value={{ level: 'R2' }} title="Raw result" />);
+  it('opens over the page, and says so', () => {
+    const onEnlarge = vi.fn();
+    render(<Json value={{ level: 'R2' }} title="Raw result" onEnlarge={onEnlarge} />);
     fireEvent.click(screen.getByRole('button', { name: 'Open the result on the whole page' }));
+    expect(onEnlarge).toHaveBeenCalledOnce();
     const big: HTMLElement = screen.getByRole('dialog', { name: 'Raw result' });
     expect(within(big).getByText('"R2"')).toBeInTheDocument();
     expect(within(big).getByRole('button', { name: 'Copy JSON' })).toBeInTheDocument();

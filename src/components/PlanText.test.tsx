@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { wordsIn } from '../lib/planComments';
 import { foldedAt } from '../lib/planSections';
 import { PlanContents, PlanText } from './PlanText';
 
@@ -63,4 +64,18 @@ it('says which title stands in for folded words', () => {
   expect(at('No limit.')).toBe('Current state');
   expect(at('Current state')).toBeUndefined();
   expect(at('Fewer calls.')).toBeUndefined();
+});
+
+it('leaves out of a quote what a folded section hides', () => {
+  const { container } = render(<Reading />);
+  const quote = (): string | undefined => {
+    const range: Range = document.createRange();
+    range.setStart(screen.getByText('Fewer calls.').firstChild!, 0);
+    range.setEnd(screen.getByText('None.').firstChild!, 5);
+    return wordsIn(container, range)?.quote;
+  };
+
+  expect(quote()).toMatch(/^Fewer calls\.\s*Current state\s*Risks and open questions\s*None\.$/);
+  screen.getByText('No limit.').closest('details')!.open = true;
+  expect(quote()).toContain('No limit.');
 });

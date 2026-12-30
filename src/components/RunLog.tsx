@@ -2,7 +2,7 @@ import type { Dispatch, ReactNode, RefObject, SetStateAction, UIEvent } from 're
 import type { RunEvent, RunEventList, RunSummary } from '../api/types';
 import { linesOf, logText, type LogDetail, type LogLine } from '../lib/runLog';
 import { LAST_ACTIVITY_TICK_MS, LOG_END_SLACK_PX, TERMINAL } from '../lib/constants';
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cx, dateTime, duration, plural, stamp } from '../lib/format';
 import { useRunLog, type RunLogRead } from '../api/queries';
 import { STATION_LABEL } from '../lib/pipeline';
@@ -84,6 +84,16 @@ function useFollowNewest(lines: LogLine[]): Following {
   useLayoutEffect(() => {
     if (follows && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [lines, follows]);
+
+  // NOTE: a box in a dialog has no height until the dialog is shown, which is after the effect above.
+  useEffect(() => {
+    const el: HTMLDivElement | null = box.current;
+    if (!el || !follows || !globalThis.ResizeObserver) return;
+    const sizes = new ResizeObserver(() => (el.scrollTop = el.scrollHeight));
+    sizes.observe(el);
+
+    return () => sizes.disconnect();
+  }, [follows]);
 
   const onScroll = ({ currentTarget }: UIEvent<HTMLDivElement>): void => {
     const { scrollHeight, scrollTop, clientHeight } = currentTarget;
@@ -299,7 +309,7 @@ export function RunLog({
     <details open={open} className="border-line overflow-hidden rounded-lg border">
       {/* NOTE: not onToggle, which also fires for the state the log opens in. */}
       <summary
-        className="label hover:text-ink cursor-pointer px-3 py-2 select-none"
+        className="label hover:text-ink cursor-pointer px-3 py-2 select-none rounded-lg -outline-offset-2"
         onClick={(e) => {
           e.preventDefault();
           setOpen(!open);

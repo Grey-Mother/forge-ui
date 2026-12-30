@@ -142,7 +142,7 @@ function Disclosure({
 }) {
   return (
     <details className="border-line overflow-hidden rounded-lg border">
-      <summary className="label hover:text-ink cursor-pointer px-3 py-2 select-none">
+      <summary className="label hover:text-ink cursor-pointer px-3 py-2 select-none rounded-lg -outline-offset-2">
         {title}
       </summary>
       <div className={cx('border-line border-t', !flush && 'px-3 py-2.5')}>{children}</div>
@@ -289,7 +289,17 @@ function Usage({ run }: { run: Run }) {
 }
 
 /** Everything forge has on the run, the parts people read first. */
-function RunBody({ run, ticket, isLatest }: { run: Run; ticket: Ticket; isLatest: boolean }) {
+function RunBody({
+  run,
+  ticket,
+  isLatest,
+  onEnlarge,
+}: {
+  run: Run;
+  ticket: Ticket;
+  isLatest: boolean;
+  onEnlarge?: () => void;
+}) {
   const { result } = run;
   const plan = textOf(result?.plan_md);
   // The ticket knows which of them merged since, and their checks: an agent's own are not forge's.
@@ -338,6 +348,7 @@ function RunBody({ run, ticket, isLatest }: { run: Run; ticket: Ticket; isLatest
           <Disclosure title="raw result" flush>
             <Json
               value={result}
+              onEnlarge={onEnlarge}
               title={`Raw result · ${STATION_LABEL[run.station]}, attempt ${run.attempt}`}
             />
           </Disclosure>
@@ -520,7 +531,7 @@ function AgentRun({
       {/* NOTE: by the stop's state: a run a merge overtook stays requested and reads as skipped. */}
       {isQueued(state) && <AtWork state={state} />}
       {run ? (
-        <RunBody run={run} ticket={ticket} isLatest={isLatest} />
+        <RunBody run={run} ticket={ticket} isLatest={isLatest} onEnlarge={onEnlarge} />
       ) : (
         <Unread ticket={ticket} read={read} />
       )}
@@ -550,7 +561,7 @@ export function StopDetail({
   read?: RunRead;
   /** No later run of this station: the ticket's pull requests are this one's. */
   isLatest: boolean;
-  /** The run's log was opened over the page. */
+  /** The run's log or result was opened over the page. */
   onEnlarge?: () => void;
 }) {
   return (
