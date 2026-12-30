@@ -1,7 +1,6 @@
 import { readUnsent, useCan, useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
-import { ConfirmApproveDialog } from '../components/ConfirmApproveDialog';
 import { approveWarning, type Unsent } from '../lib/planComments';
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import type { ArtifactSummary } from '../api/types';
 import type { GateKind, LinkedTicket, OpenGate, Station, Ticket } from '../api/types';
@@ -22,6 +21,7 @@ import { Who } from '../components/Who';
 import * as Board from '../lib/board';
 import { ago, cx, dateTime } from '../lib/format';
 import { STATION_LABEL } from '../lib/pipeline';
+import { isRepeat } from '../lib/shortcut';
 import { isScreenshot } from '../lib/screenshots';
 import { toast } from '../lib/toast';
 
@@ -64,7 +64,6 @@ function Description({ text }: { text: string }) {
 const isEdit = (dialog?: TicketDialog): boolean => dialog === 'edit';
 const isCancel = (dialog?: TicketDialog): boolean => dialog === 'cancel';
 const isMerge = (dialog?: TicketDialog): boolean => dialog === 'merge';
-const isApprove = (dialog?: TicketDialog): boolean => dialog === 'approve';
 
 const ITEM =
   'hover:bg-panel2 flex h-9 items-center rounded-md px-2.5 text-left text-body whitespace-nowrap';
@@ -137,7 +136,7 @@ function CancelDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void
   );
 }
 
-type TicketDialog = 'edit' | 'cancel' | 'merge' | 'approve';
+type TicketDialog = 'edit' | 'cancel' | 'merge';
 
 function MenuItem({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
@@ -170,26 +169,51 @@ function MoveItem({
   );
 }
 
+/** Asked in the menu, where Move to Build was pressed, when that would leave comments unsent. */
+function ApproveQuestion({ warning, onNo, onYes }: Pick<PlanQuestion, 'warning'> & Answers) {
+  return (
+    <div className="grid w-64 gap-2 p-2.5">
+      <p role="alert" className="text-bad text-body text-pretty">
+        {warning}
+      </p>
+      <div className="flex justify-end gap-2">
+        <button type="button" autoFocus className="btn btn-sm" onClick={onNo}>
+          Not yet
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-pri"
+          onClick={(e) => !isRepeat(e) && onYes()}
+        >
+          Yes, approve
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** The menu's own items: what a person can do to the ticket in forge. Delete is added by Actions. */
 function TicketMenuItems({
   ticket,
   move,
   busy,
+  plan,
   onPick,
   onMove,
-}: {
+}: Pick<TicketMenu, 'busy' | 'plan' | 'onMove'> & {
   ticket: Ticket;
   move?: Board.Move;
-  busy: boolean;
-  onPick: (dialog: TicketDialog) => void;
-  onMove: (move: Board.Move) => void;
+  onPick: TicketMenu['pick'];
 }) {
   // NOTE: forge takes no edit and no cancel on a done or cancelled ticket.
   const open: boolean = !Board.isSettled(ticket);
   return (
     <>
       {open && <MenuItem onClick={() => onPick('edit')}>Edit</MenuItem>}
-      {move && <MoveItem move={move} busy={busy} onMove={onMove} />}
+      {plan.question && (
+        <ApproveQuestion warning={plan.question.warning} onNo={plan.onNo} onYes={plan.onYes} />
+      )}
+      {move && !plan.question && <MoveItem move={move} busy={busy} onMove={onMove} />}
       {open && <MenuItem onClick={() => onPick('cancel')}>Cancel ticket</MenuItem>}
     </>
   );
@@ -236,31 +260,57 @@ function DeleteItem({
   );
 }
 
-interface PlanMove {
+interface PlanQuestion {
   warning: string;
+  // NOTE: the move it asked about, whatever the ticket does meanwhile.
+  move: Board.Move;
+}
+
+interface Answers {
+  onNo: () => void;
+  onYes: () => void;
+}
+
+interface PlanMove extends Answers {
+  question?: PlanQuestion;
   isReading: boolean;
   approve: (ticketId: string, move: Board.Move) => Promise<void>;
 }
 
-/** Approves the plan, but asks first when that would leave comments unsent. */
-function usePlanMove(onAsk: () => void, send: (move: Board.Move) => void): PlanMove {
-  const [warning, setWarning] = useState('');
+/** Approves the plan, but asks first, in the menu, when that would leave comments unsent. */
+function usePlanMove(
+  menu: RefObject<HTMLDetailsElement | null>,
+  send: (move: Board.Move) => void,
+): PlanMove {
+  const [question, setQuestion] = useState<PlanQuestion>();
   const [isReading, setReading] = useState(false);
+  const leave = (move: Board.Move): void => {
+    menu.current?.removeAttribute('open');
+    send(move);
+  };
+
   const approve = async (ticketId: string, move: Board.Move): Promise<void> => {
     setReading(true);
     const unsent: Unsent = await readUnsent(ticketId);
     setReading(false);
-    const unsaid: string | undefined = approveWarning(unsent);
-    if (!unsaid) {
-      send(move);
+    const warning: string | undefined = approveWarning(unsent);
+    if (!warning) {
+      leave(move);
       return;
     }
 
-    setWarning(unsaid);
-    onAsk();
+    setQuestion({ warning, move });
+    // NOTE: the menu may have been closed while the comments were read.
+    menu.current?.setAttribute('open', '');
   };
 
-  return { warning, isReading, approve };
+  const onNo = (): void => setQuestion(undefined);
+  const onYes = (): void => {
+    onNo();
+    if (question) leave(question.move);
+  };
+
+  return { question, isReading, approve, onNo, onYes };
 }
 
 /** The menu's state: which dialog is open, and the move a confirm was opened for. */
@@ -276,13 +326,17 @@ function useTicketMenu(ticket: Ticket) {
   };
 
   const send = (move: Board.Move) => act.mutate({ ticket, action: move.action, to: move.to });
-  const { warning, isReading, approve } = usePlanMove(() => pick('approve'), send);
+  const plan: PlanMove = usePlanMove(menu, send);
   // NOTE: a confirm keeps the move it asked about, whatever the ticket does meanwhile.
   const onMove = (move: Board.Move) => {
+    if (Board.approvesPlan(ticket, move)) {
+      void plan.approve(ticket.id, move);
+      return;
+    }
+
     menu.current?.removeAttribute('open');
     setAsked(move);
     if (Board.mergesOnMove(move)) pick('merge');
-    else if (Board.approvesPlan(ticket, move)) void approve(ticket.id, move);
     else send(move);
   };
 
@@ -291,9 +345,14 @@ function useTicketMenu(ticket: Ticket) {
     if (asked) send(asked);
   };
 
-  const busy: boolean = act.isPending || isReading;
+  const busy: boolean = act.isPending || plan.isReading;
 
-  return { menu, dialog, busy, warning, close, pick, onMove, onConfirm };
+  // NOTE: what was asked goes when the menu closes.
+  const onToggle = (): void => {
+    if (!menu.current?.open) plan.onNo();
+  };
+
+  return { menu, dialog, busy, plan, close, pick, onMove, onConfirm, onToggle };
 }
 
 type TicketMenu = ReturnType<typeof useTicketMenu>;
@@ -301,10 +360,9 @@ type TicketMenu = ReturnType<typeof useTicketMenu>;
 function TicketDialogs({
   ticket,
   dialog,
-  warning,
   close,
   onConfirm,
-}: Pick<TicketMenu, 'dialog' | 'warning' | 'close' | 'onConfirm'> & {
+}: Pick<TicketMenu, 'dialog' | 'close' | 'onConfirm'> & {
   ticket: Ticket;
 }): ReactNode {
   return (
@@ -314,21 +372,13 @@ function TicketDialogs({
       {isMerge(dialog) && (
         <ConfirmMergeDialog ticket={ticket} onConfirm={onConfirm} onClose={close} />
       )}
-      {isApprove(dialog) && (
-        <ConfirmApproveDialog
-          ticket={ticket}
-          warning={warning}
-          onConfirm={onConfirm}
-          onClose={close}
-        />
-      )}
     </>
   );
 }
 
 function Actions({ ticket }: { ticket: Ticket }) {
   const menuState: TicketMenu = useTicketMenu(ticket);
-  const { menu, busy, pick, onMove }: TicketMenu = menuState;
+  const { menu, busy, plan, pick, onMove, onToggle }: TicketMenu = menuState;
   const [armed, setArmed] = useState(false);
   const canWrite: boolean = useCan('tickets:write');
   const canDelete: boolean = useCan('tickets:delete');
@@ -337,7 +387,14 @@ function Actions({ ticket }: { ticket: Ticket }) {
   return (
     <>
       {(canWrite || canDelete) && (
-        <details ref={menu} className="relative ml-auto" onToggle={() => setArmed(false)}>
+        <details
+          ref={menu}
+          className="relative ml-auto"
+          onToggle={() => {
+            setArmed(false);
+            onToggle();
+          }}
+        >
           <summary
             aria-label="Ticket actions"
             className="btn btn-sm cursor-pointer list-none px-2.5 [&::-webkit-details-marker]:hidden"
@@ -352,6 +409,7 @@ function Actions({ ticket }: { ticket: Ticket }) {
                 ticket={ticket}
                 move={move}
                 busy={busy}
+                plan={plan}
                 onPick={pick}
                 onMove={onMove}
               />

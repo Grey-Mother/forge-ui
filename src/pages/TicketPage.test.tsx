@@ -1,6 +1,6 @@
 import { planComment, stubPlanComments, type ForgeComments } from '../test/helpers';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { OpenGate, PlanComment } from '../api/types';
 import userEvent from '@testing-library/user-event';
 import { UNSENT_UNREAD } from '../lib/planComments';
@@ -1201,28 +1201,60 @@ describe('the ••• menu', () => {
     await waitFor(() => expect(toastText()).toBe('GM-007 moved to Build.'));
   });
 
-  it('asks before Move to Build leaves comments unsent, and approves nothing on Not yet', async () => {
+  it('asks in the menu before Move to Build leaves comments unsent, and approves nothing on Not yet', async () => {
     const user = userEvent.setup();
     renderTicket({ station: 'plan', gate: GATE }, { comments: [planComment(), planComment()] });
-    const move = async () => {
-      await openMenu(user);
-      await user.click(screen.getByRole('button', { name: 'Move to Build' }));
+    await openMenu(user);
+    await user.click(screen.getByRole('button', { name: 'Move to Build' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /^2 comments on this plan aren’t sent/,
+    );
 
-      return within(await screen.findByRole('dialog', { name: 'Approve the plan of GM-007?' }));
-    };
-
-    const dialog = await move();
-    expect(dialog.getByText(/^2 comments on this plan aren’t sent/)).toBeInTheDocument();
-    await user.click(dialog.getByRole('button', { name: 'Not yet' }));
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Move to Build' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Not yet' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Not yet' }));
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(writes()).toEqual([]);
-    const again = await move();
-    await user.click(again.getByRole('button', { name: 'Approve anyway' }));
+    await user.click(screen.getByRole('button', { name: 'Move to Build' }));
+    const approve: HTMLElement = await screen.findByRole('button', { name: 'Yes, approve' });
+    fireEvent.click(approve, { detail: 2 });
+    expect(writes()).toEqual([]);
+    await user.click(approve);
     await waitFor(() =>
       expect(writes()).toEqual([
         { url: '/api/v1/gates/g1', method: 'PATCH', body: { status: 'approved' } },
       ]),
     );
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('Edit')).not.toBeVisible();
+  });
+
+  it('drops the question when the menu closes', async () => {
+    const user = userEvent.setup();
+    renderTicket({ station: 'plan', gate: GATE }, { comments: [planComment()] });
+    await openMenu(user);
+    await user.click(screen.getByRole('button', { name: 'Move to Build' }));
+    await screen.findByRole('alert');
+    await openMenu(user);
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    await openMenu(user);
+    expect(screen.getByRole('button', { name: 'Move to Build' })).toBeInTheDocument();
+    expect(writes()).toEqual([]);
+  });
+
+  it('still asks when the menu was closed while the comments were read', async () => {
+    const user = userEvent.setup();
+    let answer: (response: Response) => void = () => undefined;
+    const GET = () => new Promise<Response>((resolve) => (answer = resolve));
+    renderTicket({ station: 'plan', gate: GATE }, { refuse: { GET } });
+    await openMenu(user);
+    await user.click(screen.getByRole('button', { name: 'Move to Build' }));
+    await openMenu(user);
+    act(() => answer(Response.json({ metadata: { total: 1 }, data: [planComment()] })));
+    expect(await screen.findByRole('button', { name: 'Yes, approve' })).toBeVisible();
+    expect(writes()).toEqual([]);
   });
 
   it('asks before Move to Build when the comments cannot be read, and approves nothing', async () => {
@@ -1230,11 +1262,7 @@ describe('the ••• menu', () => {
     renderTicket({ station: 'plan', gate: GATE }, { refuse: { GET: forgeIsDown } });
     await openMenu(user);
     await user.click(screen.getByRole('button', { name: 'Move to Build' }));
-    const dialog = within(
-      await screen.findByRole('dialog', { name: 'Approve the plan of GM-007?' }),
-    );
-
-    expect(dialog.getByText(UNSENT_UNREAD)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(UNSENT_UNREAD);
     expect(writes()).toEqual([]);
   });
 
