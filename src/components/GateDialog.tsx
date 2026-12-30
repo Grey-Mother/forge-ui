@@ -2,18 +2,20 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useDecideGate } from '../api/queries';
 import { GATE_DECISIONS } from '../api/types';
-import type { ArtifactSummary, GateDecision, GateKind, TicketSummary } from '../api/types';
+import type { ArtifactSummary, Gate, GateDecision, GateKind, TicketSummary } from '../api/types';
 import type { RunSummary } from '../api/types';
 import { moveOutcome, plainReason } from '../lib/board';
 import { ago, cx, money } from '../lib/format';
 import { nudge } from '../lib/nudge';
 import { GATE_LABEL, STATION_LABEL } from '../lib/pipeline';
+import { hasOlder, isAgentPlan, isPlan, planVersionsOf } from '../lib/planVersions';
+import type { PlanVersion } from '../lib/planVersions';
 import { isScreenshot } from '../lib/screenshots';
 import { toast } from '../lib/toast';
-import { ArtifactLink } from './ArtifactLink';
 import { Dialog } from './Dialog';
 import { Field, invalidIf, useProblems } from './Field';
-import { PullList } from './RunDetail';
+import { PlanVersions } from './PlanVersions';
+import { ArtifactList, PullList } from './RunDetail';
 import { Screenshots } from './Screenshots';
 import { Icon, StatusBadge } from './ui';
 
@@ -81,6 +83,7 @@ type Decided = Pick<
   artifacts?: ArtifactSummary[];
   // NOTE: its builds tell which images belong together.
   runs?: RunSummary[];
+  gates?: Gate[];
 };
 
 // NOTE: only a code review shows them, as no other gate decides on a change to the screens.
@@ -88,15 +91,17 @@ const hasScreenshots = ({ artifacts = [], gate }: Decided): boolean =>
   gate?.kind === 'code_review' && artifacts.some(isScreenshot);
 
 function PlansUnderReview({ ticket }: { ticket: Decided }): ReactNode {
-  const plans: ArtifactSummary[] = (ticket.artifacts ?? []).filter((a) => a.type === 'plan');
+  const plans: ArtifactSummary[] = (ticket.artifacts ?? []).filter(isPlan);
+  const attached: ArtifactSummary[] = plans.filter((p) => !isAgentPlan(p));
+  const versions: PlanVersion[] = planVersionsOf(ticket);
   return plans.length ? (
-    <ul className="grid gap-1">
-      {plans.map((p) => (
-        <li key={p.id}>
-          <ArtifactLink artifact={p} />
-        </li>
-      ))}
-    </ul>
+    <div className="grid grid-cols-1 gap-1.5">
+      {hasOlder(versions) && (
+        <p className="text-body">Your decision is about {versions[0]?.label}, the newest.</p>
+      )}
+      <PlanVersions versions={versions} />
+      {attached.length > 0 && <ArtifactList artifacts={attached} />}
+    </div>
   ) : (
     <Link
       to={`/tickets/${ticket.id}?station=plan`}

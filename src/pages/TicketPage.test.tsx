@@ -905,6 +905,48 @@ describe('the plans of a ticket', () => {
     expect(list.getByText('1 older plan')).toBeVisible();
     expect(shownIn(list)).toEqual(['Plan v2', 'My own plan', 'The design']);
   });
+
+  describe('at a gate', () => {
+    const decideOn = async (kind: GateKind, artifacts: ArtifactSummary[]) => {
+      const user = userEvent.setup();
+      const open: Gate = { ...gate(3, 'open'), kind };
+      renderTicket({ artifacts, gate: open, gates: [...GATES.slice(0, 2), open] });
+      await user.click(await screen.findByRole('button', { name: 'Decide' }));
+
+      return within(screen.getByRole('dialog'));
+    };
+
+    it('say that the decision is about the newest', async () => {
+      const dialog = await decideOn('plan_approval', PLANS);
+      expect(dialog.getByText('Your decision is about Plan v3, the newest.')).toBeVisible();
+      expect(shownIn(dialog)).toEqual(['Plan v3needs a person']);
+      expect(dialog.getByText('2 older plans')).toBeVisible();
+      expect(dialog.getByText('Plan v1')).not.toBeVisible();
+    });
+
+    it('list what a person attached after them, and no design', async () => {
+      const byPerson = plan(3, { id: 'own', name: 'My own plan', user_id: 'maya' });
+      const design = plan(3, { id: 'design', name: 'The design', type: 'design' });
+      const dialog = await decideOn('plan_approval', [byPerson, design, plan(3)]);
+      expect(shownIn(dialog)).toEqual([`${plan(3).name}needs a person`, 'My own plan']);
+      expect(dialog.queryByText(/Your decision is about/)).toBeNull();
+      expect(dialog.queryByText(/older plan/)).toBeNull();
+    });
+
+    it('are only linked to when the ticket has none', async () => {
+      const dialog = await decideOn('plan_approval', []);
+      expect(dialog.getByRole('link', { name: 'Read the plan on the ticket' })).toBeVisible();
+    });
+
+    it.each([{ kind: 'budget' as const }, { kind: 'code_review' as const }])(
+      'are not in a $kind decision',
+      async ({ kind }) => {
+        const dialog = await decideOn(kind, PLANS);
+        expect(dialog.queryByText(/Plan v/)).toBeNull();
+        expect(dialog.queryByText(/older plan/)).toBeNull();
+      },
+    );
+  });
 });
 
 describe('screenshots', () => {
