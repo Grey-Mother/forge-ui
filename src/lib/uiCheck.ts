@@ -1,7 +1,7 @@
 import { GENERAL, HEADING, TYPED_HEADING, WRITTEN_HEADING } from './constants';
 import type { ArtifactSummary, Gate, OpenGate } from '../api/types';
 import { isScreenshot, timeOf } from './screenshots';
-import { isUiCheck } from './pipeline';
+import { asksChanges, isUiCheck } from './pipeline';
 
 // NOTE: `pairs` by the caption of the pair, as in "Board, desktop".
 export interface ScreensDraft {
@@ -12,7 +12,6 @@ export interface ScreensDraft {
 export const NO_SCREENS_DRAFT: ScreensDraft = { pairs: {}, general: '' };
 
 const isGeneral = (heading: string): boolean => heading === GENERAL;
-const asksChanges = ({ status }: Gate): boolean => status === 'changes_requested';
 const joinTexts = (...texts: string[]): string => texts.filter(Boolean).join('\n\n');
 
 function blockOf(heading: string, typed: string = ''): string {
@@ -38,7 +37,8 @@ export function splitComment(comment: string): ScreensDraft {
   const pairs: Map<string, string> = new Map();
   let general: string = textOf(before);
   for (let i: number = 0; i < parts.length; i += 2) {
-    const [heading = '', written = '']: string[] = parts.slice(i, i + 2);
+    const end: number = i + 2;
+    const [heading = '', written = '']: string[] = parts.slice(i, end);
     const caption: string = heading.trim();
     const text: string = textOf(written);
     const earlier: string = pairs.get(caption) ?? '';

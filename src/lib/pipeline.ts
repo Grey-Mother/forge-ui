@@ -1,4 +1,5 @@
 import type {
+  Gate,
   GateKind,
   RiskLevel,
   RunStatus,
@@ -12,6 +13,8 @@ import { STATIONS } from '../api/types';
 import { isWaitingForChecks } from './board';
 
 export const isUiCheck = (kind?: GateKind): boolean => kind === 'ui_check';
+export const asksChanges = ({ status }: Pick<Gate, 'status'>): boolean =>
+  status === 'changes_requested';
 
 export type StepState = 'pending' | 'skipped' | 'waiting' | 'cancelled' | RunStatus;
 

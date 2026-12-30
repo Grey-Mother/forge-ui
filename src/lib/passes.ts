@@ -1,6 +1,6 @@
 import type { GateKind, Station, Ticket, Payer, Gate } from '../api/types';
 import type { FallbackReason, RunSummary, RunUsage } from '../api/types';
-import { isUiCheck, type Step } from './pipeline';
+import { asksChanges, isUiCheck, type Step } from './pipeline';
 import { STATIONS } from '../api/types';
 import { tokens, money } from './format';
 import { STATION_LABEL, STEP_LABEL, stationSteps, stepLabel, type StepState } from './pipeline';
@@ -65,7 +65,6 @@ const STOPPED: Ticket['status'][] = ['cancelled', 'failed', 'rolled_back'];
 
 const isCodeReview = (kind?: GateKind): boolean => kind === 'code_review';
 const isBuild = ({ station }: Pick<PassNode, 'station'>): boolean => station === 'build';
-const asksChanges = ({ status }: Gate): boolean => status === 'changes_requested';
 
 type Walked = Pick<Ticket, 'station' | 'status' | 'runs' | 'gates'>;
 
