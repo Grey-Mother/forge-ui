@@ -10,7 +10,7 @@ import type {
   Station,
   Ticket,
 } from '../api/types';
-import type { PullRequestKey, PullRequest } from '../api/types';
+import type { PullRequestKey, PullRequest, Gate } from '../api/types';
 import { doingOf } from './pipeline';
 
 export const COLUMNS = [
@@ -311,6 +311,42 @@ export const isSamePull = (a: PullRequestKey, b: PullRequestKey): boolean =>
 
 export const pullName = ({ repository, number }: PullRequestKey): string =>
   `${repository}#${number}`;
+
+type Reviewed = Pick<TicketSummary, 'pull_requests'> & Pick<Partial<Ticket>, 'gates' | 'runs'>;
+
+const isDecidedReview = ({ kind, status }: Gate): boolean =>
+  kind === 'code_review' && status !== 'open';
+
+const isApproved = ({ status }: Gate): boolean => status === 'approved';
+
+/**
+ * The pull requests the last merge was for; undefined for all of them. As in forge, a merge after
+ * a newer run does not come from that approval, and takes them all.
+ */
+function lastChosen({ gates = [], runs = [] }: Reviewed): PullRequestKey[] | undefined {
+  const last: Gate | undefined = gates.findLast(isDecidedReview);
+  if (!last?.decided || !isApproved(last)) return undefined;
+  const decided: number = Date.parse(last.decided);
+  const hasRunSince: boolean = runs.some(({ created }) => Date.parse(created) >= decided);
+  const chosen: PullRequestKey[] | undefined = hasRunSince ? undefined : last.pull_requests;
+
+  return chosen;
+}
+
+/**
+ * Why the last merge failed; undefined when it did not. An older error of a pull request that
+ * merge was not for does not count.
+ */
+export function lastMergeErrorOf(t: Reviewed): string | undefined {
+  const chosen: PullRequestKey[] | undefined = lastChosen(t);
+  const tried: PullRequest[] | undefined = t.pull_requests?.filter(
+    (pull) => !chosen || chosen.some((key) => isSamePull(key, pull)),
+  );
+
+  const mergeError: string | undefined = mergeErrorOf({ pull_requests: tried });
+
+  return mergeError;
+}
 
 const isAllMerged = (pulls: PullRequest[]): boolean =>
   pulls.length > 0 && pulls.every(({ merged }) => merged);

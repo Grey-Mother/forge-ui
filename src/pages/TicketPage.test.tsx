@@ -827,6 +827,44 @@ describe('approving only some pull requests', () => {
     expect(writes()).toHaveLength(1);
   });
 
+  it.each([
+    {
+      name: 'says nothing of an old merge error once what was chosen merged',
+      pulls: [
+        { ...PULL, merged },
+        { ...web, merge_error: 'old' },
+      ],
+      said: 'The code is waiting for your review.',
+    },
+    {
+      name: 'says why the merge of what was chosen failed, not the old error of the other',
+      pulls: [
+        { ...web, merge_error: 'old' },
+        { ...PULL, merge_error: 'CI failed' },
+      ],
+      said: 'The merge failed: CI failed. Fix it on GitHub, then approve again.',
+    },
+  ])('$name', async ({ pulls, said }) => {
+    renderTicket({
+      station: 'review',
+      status: 'waiting',
+      gate: { ...gate, id: 'g2', created: merged },
+      gates: [
+        {
+          ...gate,
+          status: 'approved',
+          decided: '2026-12-08T10:19:00.000Z',
+          pull_requests: [{ repository: 'example/api', number: 7 }],
+        },
+        { ...gate, id: 'g2', status: 'open', created: merged },
+      ],
+      pull_requests: pulls,
+    });
+
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    expect(screen.getByText(/\bold\b/)).toBeInTheDocument();
+  });
+
   it('sends nothing while none is chosen, not on Enter either', async () => {
     const { user, dialog } = await openDialog([PULL, web]);
     const box = dialog.getByRole('checkbox', { name: 'Merge example/api#7' });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Station, RunSummary, TicketStatus, TicketSummary } from '../api/types';
 import type { ChecksStatus, GateKind, PullRequest, RiskLevel } from '../api/types';
-import type { LinkedTicket, UpdateTicket } from '../api/types';
+import type { LinkedTicket, UpdateTicket, Ticket, Gate } from '../api/types';
 import { linkedTicket } from '../test/helpers';
 import * as Board from './board';
 import { doingOf, stationSteps } from './pipeline';
@@ -452,6 +452,55 @@ describe('moving a ticket', () => {
     const chosen = [{ repository: 'Example/API', number: 7 }];
 
     expect(Board.partialOutcome(after, chosen)).toBe(said);
+  });
+
+  const decided = '2026-12-08T10:14:00.000Z';
+  const approved: Gate = {
+    id: 'g1',
+    kind: 'code_review',
+    status: 'approved',
+    created: '2026-12-08T10:00:00.000Z',
+    decided,
+    pull_requests: [{ repository: 'Example/API', number: 7 }],
+  };
+
+  const later: RunSummary = {
+    id: 'r2',
+    station: 'review',
+    status: 'succeeded',
+    attempt: 1,
+    created: merged,
+  };
+
+  const failedPulls: PullRequest[] = [
+    { ...api, merged },
+    { ...web, merge_error: 'failed' },
+  ];
+
+  it.each<{ name: string; now: Partial<Ticket>; error?: string }>([
+    { name: 'none that counts when the chosen one merged', now: { gates: [approved] } },
+    {
+      name: 'none that counts while a later gate is open',
+      now: { gates: [approved, { ...approved, id: 'g2', status: 'open', decided: undefined }] },
+    },
+    {
+      name: 'the error after an approval of all',
+      now: { gates: [{ ...approved, pull_requests: undefined }] },
+      error: 'failed',
+    },
+    {
+      name: 'the error after changes were requested since',
+      now: { gates: [approved, { ...approved, id: 'g2', status: 'changes_requested' }] },
+      error: 'failed',
+    },
+    {
+      name: 'the error after a newer run, whose merge takes all',
+      now: { gates: [approved], runs: [later] },
+      error: 'failed',
+    },
+    { name: 'the error while the gates are not read yet', now: {}, error: 'failed' },
+  ])('finds $name', ({ now, error }) => {
+    expect(Board.lastMergeErrorOf({ pull_requests: failedPulls, ...now })).toBe(error);
   });
 
   it('says where a ticket is when another move did not land', () => {

@@ -502,7 +502,7 @@ export function Component() {
   // NOTE: the ticket as it was when its gate was clicked; a poll must not swap the gate under you.
   const [deciding, setDeciding] = useState<Ticket>();
   const decide = () => setDeciding(ticket);
-  const mergeError = Board.mergeErrorOf(ticket);
+  const mergeError: string | undefined = Board.lastMergeErrorOf(ticket);
   const plan = latestPlan(ticket);
 
   return (

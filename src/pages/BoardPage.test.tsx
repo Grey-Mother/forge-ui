@@ -1154,6 +1154,58 @@ describe('while forge has yet to answer', () => {
     expect(address()).toBe('?ticket=GM-004');
   });
 
+  it.each([
+    {
+      name: 'warns of no failed merge once what was approved merged',
+      api: { merged: '2026-12-08T10:14:00.000Z' },
+      said: 'A merge can’t be undone.',
+    },
+    {
+      name: 'says why the merge of what was approved failed',
+      api: { merge_error: 'CI failed' },
+      said: 'The merge failed: CI failed. Fix it on GitHub, then approve again.',
+    },
+  ])('$name, whatever old error another has', async ({ api, said }) => {
+    const listed: TicketSummary = {
+      ...TICKETS[3]!,
+      pull_requests: [
+        {
+          repository: 'example/web',
+          number: 9,
+          url: 'https://github.com/example/web/pull/9',
+          merge_error: 'old',
+        },
+        {
+          repository: 'example/api',
+          number: 7,
+          url: 'https://github.com/example/api/pull/7',
+          ...api,
+        },
+      ],
+    };
+
+    reply = {
+      ...listed,
+      runs: [],
+      gates: [
+        {
+          id: 'g3',
+          kind: 'code_review',
+          status: 'approved',
+          created: '2026-12-08T10:00:00.000Z',
+          decided: '2026-12-08T10:13:00.000Z',
+          pull_requests: [{ repository: 'example/api', number: 7 }],
+        },
+        { ...listed.gate!, status: 'open' },
+      ],
+    };
+
+    answering((url) => (isList(url) ? listOf(listed) : undefined));
+    renderBoard('/?ticket=GM-004');
+    const panel = await openTicket();
+    expect(await panel.findByText(said)).toBeInTheDocument();
+  });
+
   it('locks a new ticket while it is sent, and gives it back when refused', async () => {
     const user = userEvent.setup();
     const post = held();
