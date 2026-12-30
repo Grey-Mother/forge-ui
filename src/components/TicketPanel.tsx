@@ -104,7 +104,7 @@ function ArtifactRow({
   plan,
   unsent,
   onPlan,
-}: Reading & Partial<Omit<PlanVersion, 'plan'>> & { artifact: ArtifactSummary }) {
+}: Reading & Partial<Omit<PlanVersion, 'plan'>> & { artifact: ArtifactSummary }): ReactNode {
   if (artifact.id !== plan?.id)
     return (
       <div className="tk-row font-medium">
@@ -132,10 +132,10 @@ function Artifacts({
   artifacts,
   versions,
   ...reading
-}: Reading & { artifacts: ArtifactSummary[]; versions: PlanVersion[] }) {
+}: Reading & { artifacts: ArtifactSummary[]; versions: PlanVersion[] }): ReactNode {
   const [newest, ...older]: PlanVersion[] = versions;
   const others: ArtifactSummary[] = artifacts.filter((a) => !isAgentPlan(a));
-  const rowOf = ({ plan, label, status }: PlanVersion) => (
+  const rowOf = ({ plan, label, status }: PlanVersion): ReactNode => (
     <ArtifactRow key={plan.id} {...reading} artifact={plan} label={label} status={status} />
   );
 
