@@ -289,6 +289,9 @@ function Stopped({ ticket }: { ticket: Ticket }) {
 const FOOTER =
   'flex flex-none flex-col gap-2.5 border-t border-dashed border-(--tk-faint) px-5 pt-3 pb-[22px]';
 
+/** The board's copy of a ticket, with what only its own read has once that is there. */
+type PanelTicket = TicketSummary & Pick<Partial<Ticket>, 'gates' | 'runs'>;
+
 interface Deciding {
   /** What was typed so far under "Request changes" at the open gate. */
   changes: string;
@@ -297,8 +300,8 @@ interface Deciding {
   onDecided: (rejected: boolean) => void;
 }
 
-function mergeTip(ticket: TicketSummary): string {
-  const mergeError: string | undefined = Board.mergeErrorOf(ticket);
+function mergeTip(ticket: PanelTicket): string {
+  const mergeError: string | undefined = Board.lastMergeErrorOf(ticket);
 
   return mergeError
     ? `The merge failed: ${mergeError}. Fix it on GitHub, then approve again.`
@@ -313,7 +316,7 @@ function planTip(hasPlan: boolean, unsent: Unsent): string {
   return tip;
 }
 
-type ApproveTip = (ticket: TicketSummary, hasPlan: boolean, unsent: Unsent) => string;
+type ApproveTip = (ticket: PanelTicket, hasPlan: boolean, unsent: Unsent) => string;
 
 /** What happens on an approve, said beside its button. */
 const APPROVE_TIP: Record<GateKind, ApproveTip> = {
@@ -598,7 +601,7 @@ function Footer({
   ticket,
   read,
   ...deciding
-}: Deciding & { ticket: TicketSummary; read: TicketRead }) {
+}: Deciding & { ticket: PanelTicket; read: TicketRead }) {
   const canDecide: boolean = useCan('gates:decide');
   const canWrite: boolean = useCan('tickets:write');
   const { gate } = ticket;
@@ -653,7 +656,7 @@ export function TicketPanel({
 }) {
   const full: Ticket | undefined = read.ticket;
   // NOTE: the board's copy leads, since a change shows there first.
-  const ticket = { ...listed, gates: full?.gates };
+  const ticket: PanelTicket = { ...listed, gates: full?.gates, runs: full?.runs };
   const column = Board.COLUMNS.find((c) => c.id === Board.columnOf(ticket));
   const plan: ArtifactSummary | undefined = latestPlan(full);
   const artifacts: ArtifactSummary[] = full?.artifacts ?? [];
@@ -719,7 +722,7 @@ export function TicketPanel({
         <Details ticket={ticket} />
       </div>
       <Footer
-        ticket={listed}
+        ticket={ticket}
         read={read}
         {...deciding}
         // NOTE: without a plan to open, its changes are asked for right here.

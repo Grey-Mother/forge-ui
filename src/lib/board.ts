@@ -10,6 +10,7 @@ import type {
   Station,
   Ticket,
 } from '../api/types';
+import type { PullRequestKey, PullRequest, Gate } from '../api/types';
 import { doingOf } from './pipeline';
 
 export const COLUMNS = [
@@ -313,6 +314,74 @@ export function moveOutcome(t: Outcome, to: ColumnId): string {
   if (mergeError) return `${t.key} was approved, but its merge failed: ${mergeError}`;
   if (merging) return `${t.key} is approved. Forge is still merging it.`;
   return `${t.key} did not move to ${columnName(to)}; it is ${t.status} at ${t.station}.`;
+}
+
+export const isSamePull = (a: PullRequestKey, b: PullRequestKey): boolean =>
+  a.number === b.number && a.repository.toLowerCase() === b.repository.toLowerCase();
+
+export const pullName = ({ repository, number }: PullRequestKey): string =>
+  `${repository}#${number}`;
+
+type Reviewed = Pick<TicketSummary, 'gate' | 'pull_requests'> &
+  Pick<Partial<Ticket>, 'gates' | 'runs'>;
+
+const isDecidedReview = ({ kind, status }: Gate): boolean =>
+  kind === 'code_review' && status !== 'open';
+
+const isApproved = ({ status }: Gate): boolean => status === 'approved';
+
+/**
+ * The pull requests the last merge was for; undefined for all of them. As in forge, a merge after
+ * a newer run does not come from that approval, and takes them all. On the board the gates may be
+ * read before the open gate was, and then do not tell what the last merge was for.
+ */
+function lastChosen({ gate, gates = [], runs = [] }: Reviewed): PullRequestKey[] | undefined {
+  const isCurrent: boolean = gates.some(({ id }) => id === gate?.id);
+  const last: Gate | undefined = gates.findLast(isDecidedReview);
+  if (!isCurrent || !last?.decided || !isApproved(last)) return undefined;
+  const decided: number = Date.parse(last.decided);
+  const hasRunSince: boolean = runs.some(({ created }) => Date.parse(created) >= decided);
+  const chosen: PullRequestKey[] | undefined = hasRunSince ? undefined : last.pull_requests;
+
+  return chosen;
+}
+
+/**
+ * Why the last merge failed; undefined when it did not. An older error of a pull request that
+ * merge was not for does not count.
+ */
+export function lastMergeErrorOf(t: Reviewed): string | undefined {
+  const chosen: PullRequestKey[] | undefined = lastChosen(t);
+  const tried: PullRequest[] | undefined = t.pull_requests?.filter(
+    (pull) => !chosen || chosen.some((key) => isSamePull(key, pull)),
+  );
+
+  const mergeError: string | undefined = mergeErrorOf({ pull_requests: tried });
+
+  return mergeError;
+}
+
+const isAllMerged = (pulls: PullRequest[]): boolean =>
+  pulls.length > 0 && pulls.every(({ merged }) => merged);
+
+/**
+ * What to say after an approval of only some pull requests. It looks at those alone, as an old
+ * merge error of one nobody chose says nothing about this approval.
+ */
+export function partialOutcome(t: Outcome, chosen: PullRequestKey[]): string {
+  const pulls: PullRequest[] = t.pull_requests ?? [];
+  const isChosen = (pull: PullRequest): boolean => chosen.some((key) => isSamePull(key, pull));
+  const approved: PullRequest[] = pulls.filter(isChosen);
+  const rest: PullRequest[] = pulls.filter((pull) => !isChosen(pull) && !pull.merged);
+  const isMerged: boolean = isAllMerged(approved);
+  const total: number = approved.length + rest.length;
+
+  if (isMerged && rest.length)
+    return `${t.key}: ${approved.length} of ${total} merged. It waits for a decision on the rest.`;
+
+  const outcome: string = moveOutcome({ ...t, pull_requests: approved }, 'done');
+
+  return outcome;
 }
 
 const PLAIN: [string, string][] = [

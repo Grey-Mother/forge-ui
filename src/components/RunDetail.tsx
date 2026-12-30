@@ -16,6 +16,7 @@ import { TOKEN_FIELDS, isRunning, passLabel, paymentOf } from '../lib/passes';
 import type { PassState, PassNode, Payment } from '../lib/passes';
 import { channelName, STATION_LABEL, type StepState } from '../lib/pipeline';
 import { isAgentOn, isOnPlan, spentOn } from '../lib/passes';
+import { isSamePull, pullName } from '../lib/board';
 import { ArtifactLink } from './ArtifactLink';
 import { FoldedMarkdown, Markdown } from './Markdown';
 import { RunLog } from './RunLog';
@@ -82,7 +83,7 @@ const itemsOf = (value: unknown): Item[] =>
   Array.isArray(value) ? (value as unknown[]).filter(isItem) : [];
 
 /** A url from an agent: only an http(s) one becomes a link. */
-function OutLink({ href, children }: { href?: string; children: string }) {
+export function OutLink({ href, children }: { href?: string; children: string }) {
   const className = 'min-w-0 font-mono text-caption [overflow-wrap:anywhere]';
   if (!href || !openable(href)) return <span className={className}>{children}</span>;
   return (
@@ -150,10 +151,6 @@ function Disclosure({
   );
 }
 
-type PullId = Pick<PullRequest, 'repository' | 'number'>;
-const isSame = (a: PullId, b: PullId) =>
-  a.number === b.number && a.repository.toLowerCase() === b.repository.toLowerCase();
-
 /** The items of a result that name a pull request. An older forge called it `repo`, and stored runs keep that. */
 const pullsIn = (value: unknown): (Item & PullRequest)[] =>
   itemsOf(value).flatMap((item) => {
@@ -177,15 +174,38 @@ export function FailedChecks({ pr: { merged, checks } }: { pr: PullRequest }) {
   );
 }
 
-/** Pull requests, with how the checks and forge's merge of each went. */
-export function PullList({ pulls }: { pulls: PullRequest[] }) {
+/** Which of the unmerged pull requests an approval is for, and what to do when that changes. */
+export interface PullChoice {
+  isChosen: (pull: PullRequest) => boolean;
+  onToggle: (pull: PullRequest) => void;
+}
+
+function PullMark({ pull, choice }: { pull: PullRequest; choice?: PullChoice }): ReactNode {
+  if (!choice || pull.merged)
+    return <Icon name={pull.merged ? 'merged' : 'pr'} size={13} className="text-muted shrink-0" />;
+  return (
+    <input
+      type="checkbox"
+      aria-label={`Merge ${pullName(pull)}`}
+      checked={choice.isChosen(pull)}
+      onChange={() => choice.onToggle(pull)}
+      className="accent-ink size-[13px] shrink-0"
+    />
+  );
+}
+
+/**
+ * Pull requests, with how the checks and forge's merge of each went. With a `choice`, each unmerged
+ * one has a checkbox.
+ */
+export function PullList({ pulls, choice }: { pulls: PullRequest[]; choice?: PullChoice }) {
   return (
     <ul className="grid grid-cols-1 gap-1.5">
       {pulls.map((p) => (
-        <li key={`${p.repository}#${p.number}`} className="text-body">
+        <li key={pullName(p)} className="text-body">
           <span className="flex items-center gap-2">
-            <Icon name={p.merged ? 'merged' : 'pr'} size={13} className="text-muted shrink-0" />
-            <OutLink href={p.url}>{`${p.repository}#${p.number}`}</OutLink>
+            <PullMark pull={p} choice={choice} />
+            <OutLink href={p.url}>{pullName(p)}</OutLink>
             {p.merged && <span className="text-ok text-caption">merged</span>}
             {!p.merged && p.checks && (
               <span
@@ -234,7 +254,7 @@ function Reviews({ run }: { run: Run }) {
       <ul className="grid grid-cols-1 gap-2.5">
         {reviews.map((review) => {
           const { repository: repo, number } = review;
-          const note = notes.find((n) => isSame(n, review));
+          const note = notes.find((n) => isSamePull(n, review));
           const summary = textOf(note?.summary);
           const verdict = VERDICT[review.verdict as ReviewVerdict] ?? {
             label: textOf(review.verdict) ?? 'no verdict',
@@ -305,7 +325,10 @@ function RunBody({
   // The ticket knows which of them merged since, and their checks: an agent's own are not forge's.
   const pulls = pullsIn(result?.pull_requests).map(
     (p): PullRequest =>
-      (isLatest && ticket.pull_requests?.find((t) => isSame(t, p))) || { ...p, checks: undefined },
+      (isLatest && ticket.pull_requests?.find((t) => isSamePull(t, p))) || {
+        ...p,
+        checks: undefined,
+      },
   );
   const artifacts = itemsOf(result?.artifacts).flatMap((a) => {
     const id = textOf(a.id);
