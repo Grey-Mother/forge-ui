@@ -56,7 +56,7 @@ describe('the lines of a numbered text', () => {
   ])('counts a list item with what is nested in it as lines $line to $to', ({ line, to }) => {
     const plan = numbered(NESTED);
     const part = plan.querySelector<HTMLElement>(`[data-line="${line}"]`)!;
-    expect(wholePart(plan, part)).toMatchObject({ line, to });
+    expect(wholePart(plan, part)).toMatchObject({ start_line: line, end_line: to });
   });
 
   it('finds the lines of words picked across nested items', () => {
@@ -64,20 +64,24 @@ describe('the lines of a numbered text', () => {
     const range = document.createRange();
     range.setStart(plan.querySelector('[data-line="1"]')!, 0);
     range.setEndAfter(plan.querySelector('[data-line="2"]')!);
-    expect(wordsIn(plan, range)).toMatchObject({ line: 1, to: 2 });
+    expect(wordsIn(plan, range)).toMatchObject({ start_line: 1, end_line: 2 });
   });
 
   it('keeps the cells and the rows of a table apart in the quote', () => {
     const plan = numbered(TABLE);
     const row = plan.querySelector<HTMLElement>('[data-line="3"]')!;
-    expect(wholePart(plan, row)).toMatchObject({ line: 3, to: 3, quote: 'api | big' });
+    expect(wholePart(plan, row)).toMatchObject({
+      start_line: 3,
+      end_line: 3,
+      quote: 'api | big',
+    });
     const range = document.createRange();
     range.selectNodeContents(plan.querySelector('table')!);
     range.setStart(plan.querySelector('th')!.firstChild!, 0);
     range.setEnd(plan.querySelector('[data-line="4"] td')!.firstChild!, 3);
     expect(wordsIn(plan, range)).toMatchObject({
-      line: 1,
-      to: 4,
+      start_line: 1,
+      end_line: 4,
       quote: 'Name | Size\napi | big\nweb',
     });
   });
