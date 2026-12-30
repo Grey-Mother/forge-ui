@@ -32,6 +32,10 @@ export const dateTime = (iso: string): string => new Date(iso).toLocaleString();
 export const clock = (iso: string): string =>
   new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 
+/** A time of day to the second on a 24-hour clock, so the times of a log line up. */
+export const stamp = (iso: string): string =>
+  new Date(iso).toLocaleTimeString('en-GB', { hourCycle: 'h23' });
+
 /** A day as this browser writes it: `22 Mar 2027`. */
 export const day = (when: number | string): string =>
   new Date(when).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });

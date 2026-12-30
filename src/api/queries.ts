@@ -21,7 +21,7 @@ import { NO_DRAFT, toUnsent, type PlanDraft, type Unsent } from '../lib/planComm
 import { withSettings, type ModelChange } from '../lib/agentSettings';
 import { useCallback, useMemo, useState } from 'react';
 import type { ColumnId, TicketAction } from '../lib/board';
-import { RUN_LOG_SETTLE_MS } from '../lib/constants';
+import { RUN_LOG_POLL_MS, RUN_LOG_SETTLE_MS } from '../lib/constants';
 import { namesByEmail } from '../lib/people';
 import { leaveEverywhere } from '../lib/signIn';
 import { askStartAnyway } from '../lib/startAnyway';
@@ -627,8 +627,8 @@ async function readOn(
   return list;
 }
 
-/** What the run's agent did, followed while it works. */
-export function useRunLog(ticketId: string, run: RunSummary): RunLogRead {
+/** What the run's agent did, followed while it works, closely while the log is open. */
+export function useRunLog(ticketId: string, run: RunSummary, isOpen: boolean): RunLogRead {
   const queryKey: string[] = ['run-events', ticketId, run.id];
   const { data, error } = useQuery({
     queryKey,
@@ -639,8 +639,10 @@ export function useRunLog(ticketId: string, run: RunSummary): RunLogRead {
       return list;
     },
     refetchInterval: ({ state }: { state: { error: Error | null } }) => {
-      const again: boolean = !isMissing(state.error) && (!!state.error || mayGrow(run));
-      const interval: number | false = again ? POLL_MS : NO_POLL;
+      if (isMissing(state.error)) return NO_POLL;
+      if (state.error) return POLL_MS;
+      const pace: number = isOpen ? RUN_LOG_POLL_MS : POLL_MS;
+      const interval: number | false = mayGrow(run) ? pace : NO_POLL;
 
       return interval;
     },

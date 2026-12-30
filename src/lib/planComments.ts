@@ -244,6 +244,10 @@ function lineAt(part: HTMLElement, offset: number): number {
 /** The words in a range as they read: the cells and rows of a table have nothing between them. */
 function quoteOf(range: Range): string {
   const words: DocumentFragment = range.cloneContents();
+  // NOTE: what a folded section hides was not picked, only its title.
+  words
+    .querySelectorAll('details:not([open]) > :not(summary)')
+    .forEach((hidden) => hidden.remove());
   words.querySelectorAll('td + td, th + th').forEach((cell) => cell.prepend(' | '));
   words.querySelectorAll('tr + tr, thead + tbody').forEach((row) => row.prepend('\n'));
 
