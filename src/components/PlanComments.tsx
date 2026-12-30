@@ -157,6 +157,8 @@ export function useWriter(
   };
 
   const open = async (to: Plan.Marked): Promise<void> => {
+    // NOTE: `to` has the text from before what is typed in it now.
+    if (Plan.isSaved(to) && to.id === openId) return;
     const isFree: boolean = await save();
     if (!isFree || !Plan.isSaved(to)) return;
     if (Plan.isEditable(to, me)) start({ edited: to, text: to.body });

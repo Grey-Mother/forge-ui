@@ -271,6 +271,26 @@ describe('the comments in the plan reader', () => {
     ]);
   });
 
+  it('keeps what I type in one when I press its words in the plan', async () => {
+    const opened: Opened = await openPlan([planComment({ id: 'c1' })]);
+    const { reader, user }: Opened = opened;
+    await user.click(reader.getByRole('button', { name: /Line 7/ }));
+    await user.type(reader.getByRole('textbox', { name: /^Your comment/ }), ' more');
+    // NOTE: jsdom lays nothing out, so the comment's words are put where the press is.
+    Range.prototype.getClientRects = () => [new DOMRect(0, 0, 9, 9)] as unknown as DOMRectList;
+    await act(async () => {
+      fireEvent.click(reader.getByText('One per wait.', { selector: 'p' }));
+    });
+
+    expect(reader.getByRole('textbox', { name: /^Your comment/ })).toHaveValue('Two more');
+    await user.type(reader.getByRole('textbox', { name: /^Your comment/ }), '?');
+    await press(opened, 'Done');
+    expect(await reader.findByRole('button', { name: /Two more\?/ })).toBeInTheDocument();
+    expect(writes()).toEqual([
+      { url: `${COMMENTS}/c1`, method: 'PATCH', body: { body: 'Two more?' } },
+    ]);
+  });
+
   it('keeps one that could not be deleted, and says why', async () => {
     const opened: Opened = await openPlan([planComment()]);
     opened.forge.refuse.DELETE = () => json({ description: 'It is sent' }, 409);
