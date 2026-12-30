@@ -21,8 +21,8 @@ import { Who } from '../components/Who';
 import * as Board from '../lib/board';
 import { ago, cx, dateTime } from '../lib/format';
 import { STATION_LABEL } from '../lib/pipeline';
-import { isRepeat } from '../lib/shortcut';
 import { isScreenshot } from '../lib/screenshots';
+import { isRepeat } from '../lib/shortcut';
 import { toast } from '../lib/toast';
 
 const PANEL_TITLE = 'label border-line border-b px-4 py-2.5';
@@ -170,7 +170,11 @@ function MoveItem({
 }
 
 /** Asked in the menu, where Move to Build was pressed, when that would leave comments unsent. */
-function ApproveQuestion({ warning, onNo, onYes }: Pick<PlanQuestion, 'warning'> & Answers) {
+function ApproveQuestion({
+  warning,
+  onNo,
+  onYes,
+}: Pick<PlanQuestion, 'warning'> & Answers): ReactNode {
   return (
     <div className="grid w-64 gap-2 p-2.5">
       <p role="alert" className="text-bad text-body text-pretty">
@@ -195,26 +199,23 @@ function ApproveQuestion({ warning, onNo, onYes }: Pick<PlanQuestion, 'warning'>
 /** The menu's own items: what a person can do to the ticket in forge. Delete is added by Actions. */
 function TicketMenuItems({
   ticket,
-  move,
   busy,
   plan,
-  onPick,
+  pick,
   onMove,
-}: Pick<TicketMenu, 'busy' | 'plan' | 'onMove'> & {
-  ticket: Ticket;
-  move?: Board.Move;
-  onPick: TicketMenu['pick'];
-}) {
+}: Pick<TicketMenu, 'busy' | 'plan' | 'pick' | 'onMove'> & { ticket: Ticket }) {
+  const canDecide: boolean = useCan('gates:decide');
+  const move: Board.Move | undefined = Board.moveOf(canDecide ? ticket : Board.withoutGate(ticket));
   // NOTE: forge takes no edit and no cancel on a done or cancelled ticket.
   const open: boolean = !Board.isSettled(ticket);
   return (
     <>
-      {open && <MenuItem onClick={() => onPick('edit')}>Edit</MenuItem>}
+      {open && <MenuItem onClick={() => pick('edit')}>Edit</MenuItem>}
       {plan.question && (
         <ApproveQuestion warning={plan.question.warning} onNo={plan.onNo} onYes={plan.onYes} />
       )}
       {move && !plan.question && <MoveItem move={move} busy={busy} onMove={onMove} />}
-      {open && <MenuItem onClick={() => onPick('cancel')}>Cancel ticket</MenuItem>}
+      {open && <MenuItem onClick={() => pick('cancel')}>Cancel ticket</MenuItem>}
     </>
   );
 }
@@ -313,22 +314,26 @@ function usePlanMove(
   return { question, isReading, approve, onNo, onYes };
 }
 
-/** The menu's state: which dialog is open, and the move a confirm was opened for. */
-function useTicketMenu(ticket: Ticket) {
-  const act = useTicketAction();
-  const menu = useRef<HTMLDetailsElement>(null);
-  const [dialog, setDialog] = useState<TicketDialog>();
-  const [asked, setAsked] = useState<Board.Move>();
-  const close = () => setDialog(undefined);
-  const pick = (which: TicketDialog) => {
-    menu.current?.removeAttribute('open');
-    setDialog(which);
-  };
+interface Moves {
+  plan: PlanMove;
+  busy: boolean;
+  onMove: (move: Board.Move) => void;
+  onConfirm: () => void;
+}
 
-  const send = (move: Board.Move) => act.mutate({ ticket, action: move.action, to: move.to });
+/** Moves the ticket from its menu, after a question where the move needs one. */
+function useMoves(
+  ticket: Ticket,
+  menu: RefObject<HTMLDetailsElement | null>,
+  onMerge: () => void,
+): Moves {
+  const act = useTicketAction();
+  const [asked, setAsked] = useState<Board.Move>();
+  const send = (move: Board.Move): void => act.mutate({ ticket, action: move.action, to: move.to });
+
   const plan: PlanMove = usePlanMove(menu, send);
   // NOTE: a confirm keeps the move it asked about, whatever the ticket does meanwhile.
-  const onMove = (move: Board.Move) => {
+  const onMove = (move: Board.Move): void => {
     if (Board.approvesPlan(ticket, move)) {
       void plan.approve(ticket.id, move);
       return;
@@ -336,23 +341,41 @@ function useTicketMenu(ticket: Ticket) {
 
     menu.current?.removeAttribute('open');
     setAsked(move);
-    if (Board.mergesOnMove(move)) pick('merge');
+    if (Board.mergesOnMove(move)) onMerge();
     else send(move);
   };
 
   const onConfirm = (): void => {
-    close();
     if (asked) send(asked);
   };
 
   const busy: boolean = act.isPending || plan.isReading;
 
-  // NOTE: what was asked goes when the menu closes.
-  const onToggle = (): void => {
-    if (!menu.current?.open) plan.onNo();
+  return { plan, busy, onMove, onConfirm };
+}
+
+/** The menu's state: which dialog is open, and the moves. */
+function useTicketMenu(ticket: Ticket) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const [dialog, setDialog] = useState<TicketDialog>();
+  const close = () => setDialog(undefined);
+  const pick = (which: TicketDialog) => {
+    menu.current?.removeAttribute('open');
+    setDialog(which);
   };
 
-  return { menu, dialog, busy, plan, close, pick, onMove, onConfirm, onToggle };
+  const moves: Moves = useMoves(ticket, menu, () => pick('merge'));
+  const onConfirm = (): void => {
+    close();
+    moves.onConfirm();
+  };
+
+  // NOTE: what was asked goes when the menu closes.
+  const onToggle = (): void => {
+    if (!menu.current?.open) moves.plan.onNo();
+  };
+
+  return { ...moves, menu, dialog, close, pick, onConfirm, onToggle };
 }
 
 type TicketMenu = ReturnType<typeof useTicketMenu>;
@@ -376,47 +399,58 @@ function TicketDialogs({
   );
 }
 
+interface Rights {
+  canWrite: boolean;
+  canDelete: boolean;
+}
+
+function ActionsMenu({
+  ticket,
+  menuState,
+  canWrite,
+  canDelete,
+}: Rights & { ticket: Ticket; menuState: TicketMenu }): ReactNode {
+  const { menu, onToggle }: TicketMenu = menuState;
+  const [armed, setArmed] = useState<boolean>(false);
+
+  return (
+    <details
+      ref={menu}
+      className="relative ml-auto"
+      onToggle={() => {
+        setArmed(false);
+        onToggle();
+      }}
+    >
+      <summary
+        aria-label="Ticket actions"
+        className="btn btn-sm cursor-pointer list-none px-2.5 [&::-webkit-details-marker]:hidden"
+      >
+        <span aria-hidden="true" className="tracking-widest">
+          •••
+        </span>
+      </summary>
+      <div className="bg-panel absolute right-0 z-10 mt-1.5 grid min-w-44 rounded-xl p-[5px] [box-shadow:var(--shadow-card),var(--shadow-lift-lg)]">
+        {canWrite && <TicketMenuItems {...menuState} ticket={ticket} />}
+        {canDelete && <DeleteItem ticket={ticket} armed={armed} onArm={() => setArmed(true)} />}
+      </div>
+    </details>
+  );
+}
+
 function Actions({ ticket }: { ticket: Ticket }) {
   const menuState: TicketMenu = useTicketMenu(ticket);
-  const { menu, busy, plan, pick, onMove, onToggle }: TicketMenu = menuState;
-  const [armed, setArmed] = useState(false);
   const canWrite: boolean = useCan('tickets:write');
   const canDelete: boolean = useCan('tickets:delete');
-  const canDecide: boolean = useCan('gates:decide');
-  const move: Board.Move | undefined = Board.moveOf(canDecide ? ticket : Board.withoutGate(ticket));
   return (
     <>
       {(canWrite || canDelete) && (
-        <details
-          ref={menu}
-          className="relative ml-auto"
-          onToggle={() => {
-            setArmed(false);
-            onToggle();
-          }}
-        >
-          <summary
-            aria-label="Ticket actions"
-            className="btn btn-sm cursor-pointer list-none px-2.5 [&::-webkit-details-marker]:hidden"
-          >
-            <span aria-hidden="true" className="tracking-widest">
-              •••
-            </span>
-          </summary>
-          <div className="bg-panel absolute right-0 z-10 mt-1.5 grid min-w-44 rounded-xl p-[5px] [box-shadow:var(--shadow-card),var(--shadow-lift-lg)]">
-            {canWrite && (
-              <TicketMenuItems
-                ticket={ticket}
-                move={move}
-                busy={busy}
-                plan={plan}
-                onPick={pick}
-                onMove={onMove}
-              />
-            )}
-            {canDelete && <DeleteItem ticket={ticket} armed={armed} onArm={() => setArmed(true)} />}
-          </div>
-        </details>
+        <ActionsMenu
+          ticket={ticket}
+          menuState={menuState}
+          canWrite={canWrite}
+          canDelete={canDelete}
+        />
       )}
       <TicketDialogs {...menuState} ticket={ticket} />
     </>

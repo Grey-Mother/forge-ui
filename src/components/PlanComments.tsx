@@ -230,23 +230,26 @@ interface Action {
   onPress: () => void;
 }
 
-function EditorActions({ writing, writer }: { writing: Plan.Writing; writer: Writer }): ReactNode {
-  const [isArmed, setArmed] = useState(false);
+interface EditorChoice {
+  isAsking: boolean;
+  actions: Action[];
+}
+
+/** What can be done with the comment being typed, or the answers once Delete asked. */
+function useEditorChoice(writing: Plan.Writing, writer: Writer): EditorChoice {
+  const [isArmed, setArmed] = useState<boolean>(false);
   // NOTE: only one that forge has is lost for good.
   const isAsking: boolean = isArmed && writer.canDelete;
   // NOTE: one that was sent or deleted meanwhile can only be let go.
-  const dropLabel: string = writer.canDelete || writing.words ? 'Delete' : 'Discard';
+  const label: string = writer.canDelete || writing.words ? 'Delete' : 'Discard';
   const drop = (): void => {
     setArmed(false);
     void writer.remove();
   };
 
+  const onPress: () => void = writer.canDelete ? () => setArmed(true) : drop;
   const typing: Action[] = [
-    {
-      label: dropLabel,
-      look: 'text-muted',
-      onPress: writer.canDelete ? () => setArmed(true) : drop,
-    },
+    { label, look: 'text-muted', onPress },
     { label: 'Done', onPress: () => void writer.save() },
   ];
 
@@ -254,6 +257,14 @@ function EditorActions({ writing, writer }: { writing: Plan.Writing; writer: Wri
     { label: 'Keep it', onPress: () => setArmed(false) },
     { label: 'Yes, delete', look: 'text-bad', onPress: drop },
   ];
+
+  const actions: Action[] = isAsking ? sure : typing;
+
+  return { isAsking, actions };
+}
+
+function EditorActions({ writing, writer }: { writing: Plan.Writing; writer: Writer }): ReactNode {
+  const { isAsking, actions }: EditorChoice = useEditorChoice(writing, writer);
 
   return (
     <span className="flex items-center justify-end gap-1">
@@ -263,7 +274,7 @@ function EditorActions({ writing, writer }: { writing: Plan.Writing; writer: Wri
           Delete this comment?
         </span>
       )}
-      {(isAsking ? sure : typing).map(({ label, look, onPress }, i) => (
+      {actions.map(({ label, look, onPress }, i) => (
         // NOTE: by place, so the focus stays when the words on a button change.
         <button
           key={i}

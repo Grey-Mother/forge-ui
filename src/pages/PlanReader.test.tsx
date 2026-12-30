@@ -339,6 +339,19 @@ describe('the comments in the plan reader', () => {
     expect(writes()).toEqual([]);
   });
 
+  it('stops asking whether to delete a comment that is sent meanwhile', async () => {
+    const mine: PlanComment = planComment();
+    const opened: Opened = await openPlan([mine]);
+    await opened.user.click(opened.reader.getByRole('button', { name: /Line 7/ }));
+    await press(opened, 'Delete');
+    opened.forge.comments = [{ ...mine, sent: AT, gate_id: 'g1' }];
+    await opened.poll();
+    expect(await opened.reader.findByRole('button', { name: 'Discard' })).toBeInTheDocument();
+    expect(opened.reader.queryByRole('alert')).toBeNull();
+    expect(opened.reader.queryByRole('button', { name: 'Yes, delete' })).toBeNull();
+    expect(writes()).toEqual([]);
+  });
+
   it('deletes without a complaint one that is gone already', async () => {
     const opened: Opened = await openPlan([planComment()]);
     opened.forge.refuse.DELETE = () => json({ description: 'No such comment' }, 404);
