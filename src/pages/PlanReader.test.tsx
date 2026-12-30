@@ -264,11 +264,36 @@ describe('the comments in the plan reader', () => {
     await press(opened, 'Done');
     await user.click(await reader.findByRole('button', { name: /Two at most/ }));
     await press(opened, 'Delete');
+    expect(reader.getByRole('alert')).toHaveTextContent('Delete this comment?');
+    fireEvent.click(reader.getByRole('button', { name: 'Yes, delete' }), { detail: 2 });
+    expect(sent()).toEqual([`PATCH ${COMMENTS}/c1`]);
+    await press(opened, 'Yes, delete');
     expect(await reader.findByText(/^Select words in the plan/)).toBeInTheDocument();
     expect(writes()).toEqual([
       { url: `${COMMENTS}/c1`, method: 'PATCH', body: { body: 'Two at most' } },
       { url: `${COMMENTS}/c1`, method: 'DELETE' },
     ]);
+  });
+
+  it('keeps my own, and what I typed in it, when I do not delete it after all', async () => {
+    const opened: Opened = await openPlan([planComment()]);
+    const { reader, user }: Opened = opened;
+    await user.click(reader.getByRole('button', { name: /Line 7/ }));
+    await user.type(reader.getByRole('textbox', { name: /^Your comment/ }), '!');
+    await press(opened, 'Delete');
+    await press(opened, 'Keep it');
+    expect(reader.queryByRole('alert')).toBeNull();
+    expect(reader.getByRole('textbox', { name: /^Your comment/ })).toHaveValue('Two!');
+    expect(reader.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+    expect(writes()).toEqual([]);
+  });
+
+  it('lets go of a new one at once, as forge does not have it', async () => {
+    const opened: Opened = await openPlan();
+    await write(opened, 'Two');
+    await press(opened, 'Delete');
+    expect(opened.reader.queryByRole('textbox', { name: /^Your comment/ })).toBeNull();
+    expect(writes()).toEqual([]);
   });
 
   it('keeps what I type in one when I press its words in the plan', async () => {
@@ -296,7 +321,9 @@ describe('the comments in the plan reader', () => {
     opened.forge.refuse.DELETE = () => json({ description: 'It is sent' }, 409);
     await opened.user.click(opened.reader.getByRole('button', { name: /Line 7/ }));
     await press(opened, 'Delete');
-    expect(await opened.reader.findByRole('alert')).toHaveTextContent('It is sent');
+    await press(opened, 'Yes, delete');
+    await waitFor(() => expect(opened.reader.getByRole('alert')).toHaveTextContent('It is sent'));
+    expect(opened.reader.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
     expect(opened.reader.getByRole('textbox', { name: /^Your comment/ })).toHaveValue('Two');
   });
 
@@ -318,6 +345,7 @@ describe('the comments in the plan reader', () => {
     await opened.user.click(opened.reader.getByRole('button', { name: /Line 7/ }));
     opened.forge.comments = [];
     await press(opened, 'Delete');
+    await press(opened, 'Yes, delete');
     expect(await opened.reader.findByText(/^Select words in the plan/)).toBeInTheDocument();
   });
 

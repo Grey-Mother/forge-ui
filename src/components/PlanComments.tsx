@@ -224,23 +224,56 @@ const focusWhenIdle = (field: HTMLTextAreaElement | null): void => {
   if (!isTyping()) field?.focus();
 };
 
+interface Action {
+  label: string;
+  look?: string;
+  onPress: () => void;
+}
+
 function EditorActions({ writing, writer }: { writing: Plan.Writing; writer: Writer }): ReactNode {
+  const [isArmed, setArmed] = useState(false);
+  // NOTE: only one that forge has is lost for good.
+  const isAsking: boolean = isArmed && writer.canDelete;
   // NOTE: one that was sent or deleted meanwhile can only be let go.
   const dropLabel: string = writer.canDelete || writing.words ? 'Delete' : 'Discard';
+  const drop = (): void => {
+    setArmed(false);
+    void writer.remove();
+  };
+
+  const typing: Action[] = [
+    {
+      label: dropLabel,
+      look: 'text-muted',
+      onPress: writer.canDelete ? () => setArmed(true) : drop,
+    },
+    { label: 'Done', onPress: () => void writer.save() },
+  ];
+
+  const sure: Action[] = [
+    { label: 'Keep it', onPress: () => setArmed(false) },
+    { label: 'Yes, delete', look: 'text-bad', onPress: drop },
+  ];
 
   return (
     <span className="flex items-center justify-end gap-1">
       {writer.isSaving && <span className="text-muted mr-auto text-[12.5px]">Not saved yet…</span>}
-      <button
-        type="button"
-        className={cx(SMALL_BUTTON, 'text-muted')}
-        onClick={() => void writer.remove()}
-      >
-        {dropLabel}
-      </button>
-      <button type="button" className={SMALL_BUTTON} onClick={() => void writer.save()}>
-        Done
-      </button>
+      {isAsking && (
+        <span role="alert" className="text-bad mr-auto text-[12.5px]">
+          Delete this comment?
+        </span>
+      )}
+      {(isAsking ? sure : typing).map(({ label, look, onPress }, i) => (
+        // NOTE: by place, so the focus stays when the words on a button change.
+        <button
+          key={i}
+          type="button"
+          className={cx(SMALL_BUTTON, look)}
+          onClick={(e) => !isRepeat(e) && onPress()}
+        >
+          {label}
+        </button>
+      ))}
     </span>
   );
 }
