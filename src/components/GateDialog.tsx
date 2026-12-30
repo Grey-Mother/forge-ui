@@ -1,20 +1,22 @@
+import type { ArtifactSummary, Gate, GateDecision, GateKind, TicketSummary } from '../api/types';
 import type { DecideGate, PullRequest, PullRequestKey, RunSummary, Ticket } from '../api/types';
-import type { ArtifactSummary, GateDecision, GateKind, TicketSummary } from '../api/types';
+import { hasOlder, isAgentPlan, isPlan, planVersionsOf } from '../lib/planVersions';
 import { moveOutcome, partialOutcome, plainReason, pullName } from '../lib/board';
 import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
+import { ArtifactList, PullList, type PullChoice } from './RunDetail';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useDecideGate, useUnsent } from '../api/queries';
 import { Field, invalidIf, useProblems } from './Field';
+import type { PlanVersion } from '../lib/planVersions';
 import { isRepeat } from '../lib/shortcut';
 import { Link } from 'react-router';
 import { GATE_DECISIONS } from '../api/types';
 import { ago, cx, money } from '../lib/format';
 import { nudge } from '../lib/nudge';
 import { GATE_LABEL, STATION_LABEL } from '../lib/pipeline';
-import { PullList, type PullChoice } from './RunDetail';
 import { isScreenshot } from '../lib/screenshots';
+import { PlanVersions } from './PlanVersions';
 import { toast } from '../lib/toast';
-import { ArtifactLink } from './ArtifactLink';
 import { Dialog } from './Dialog';
 import { Screenshots } from './Screenshots';
 import { Icon, StatusBadge } from './ui';
@@ -83,22 +85,47 @@ type Decided = Pick<
   artifacts?: ArtifactSummary[];
   // NOTE: its builds tell which images belong together.
   runs?: RunSummary[];
+  gates?: Gate[];
 };
 
 // NOTE: only a code review shows them, as no other gate decides on a change to the screens.
 const hasScreenshots = ({ artifacts = [], gate }: Decided): boolean =>
   gate?.kind === 'code_review' && artifacts.some(isScreenshot);
 
+const hasAny = (plans: ArtifactSummary[]): boolean => plans.length > 0;
+const isSame = (a: ArtifactSummary, b: ArtifactSummary): boolean => a.id === b.id;
+
+// NOTE: forge builds the plan attached last, which is not always the newest an agent wrote.
+function decisionOn(plans: ArtifactSummary[], versions: PlanVersion[]): string | undefined {
+  const built: ArtifactSummary | undefined = plans.at(-1);
+  const [newest]: PlanVersion[] = versions;
+  if (!built || !newest) return undefined;
+  if (isSame(built, newest.plan)) {
+    const latest: string = `${newest.label}, the newest`;
+    const said: string | undefined = hasOlder(versions) ? latest : undefined;
+
+    return said;
+  }
+
+  const version: PlanVersion | undefined = versions.find(({ plan }) => isSame(plan, built));
+  const attached: string = `${version?.label ?? built.name}, the plan attached last`;
+
+  return attached;
+}
+
 function PlansUnderReview({ ticket }: { ticket: Decided }): ReactNode {
-  const plans: ArtifactSummary[] = (ticket.artifacts ?? []).filter((a) => a.type === 'plan');
-  return plans.length ? (
-    <ul className="grid gap-1">
-      {plans.map((p) => (
-        <li key={p.id}>
-          <ArtifactLink artifact={p} />
-        </li>
-      ))}
-    </ul>
+  const plans: ArtifactSummary[] = (ticket.artifacts ?? []).filter(isPlan);
+  const attached: ArtifactSummary[] = plans.filter((p) => !isAgentPlan(p));
+  const versions: PlanVersion[] = planVersionsOf(ticket);
+  const decision: string | undefined = decisionOn(plans, versions);
+  return hasAny(plans) ? (
+    <div className="grid grid-cols-1 gap-1.5">
+      {decision && (
+        <p className="text-body [overflow-wrap:anywhere]">Your decision is about {decision}.</p>
+      )}
+      <PlanVersions versions={versions} />
+      {hasAny(attached) && <ArtifactList artifacts={attached} />}
+    </div>
   ) : (
     <Link
       to={`/tickets/${ticket.id}?station=plan`}

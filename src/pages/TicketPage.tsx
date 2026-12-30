@@ -11,6 +11,7 @@ import { EditTicketDialog } from '../components/EditTicketDialog';
 import { GateDialog, NeedsPerson } from '../components/GateDialog';
 import { FoldedMarkdown, Markdown } from '../components/Markdown';
 import { PipelineFlow, type Picked } from '../components/PipelineFlow';
+import { PlanVersions } from '../components/PlanVersions';
 import { ArtifactList, PullList } from '../components/RunDetail';
 import { Screenshots } from '../components/Screenshots';
 import { TicketLinks } from '../components/TicketLinks';
@@ -21,6 +22,7 @@ import { Who } from '../components/Who';
 import * as Board from '../lib/board';
 import { ago, cx, dateTime } from '../lib/format';
 import { STATION_LABEL } from '../lib/pipeline';
+import { isAgentPlan, planVersionsOf, type PlanVersion } from '../lib/planVersions';
 import { isScreenshot } from '../lib/screenshots';
 import { isRepeat } from '../lib/shortcut';
 import { toast } from '../lib/toast';
@@ -472,6 +474,8 @@ function Made({ ticket }: { ticket: Ticket }) {
   const pulls = ticket.pull_requests ?? [];
   const made: ArtifactSummary[] = ticket.artifacts ?? [];
   const artifacts: ArtifactSummary[] = made.filter((a) => !isScreenshot(a));
+  const versions: PlanVersion[] = planVersionsOf(ticket);
+  const others: ArtifactSummary[] = artifacts.filter((a) => !isAgentPlan(a));
   return (
     <>
       {pulls.length > 0 && (
@@ -486,8 +490,9 @@ function Made({ ticket }: { ticket: Ticket }) {
       {artifacts.length > 0 && (
         <section aria-label="Artifacts" className="panel">
           <h2 className={PANEL_TITLE}>artifacts · {artifacts.length}</h2>
-          <div className="px-4 py-3">
-            <ArtifactList artifacts={artifacts} />
+          <div className="grid grid-cols-1 gap-1.5 px-4 py-3">
+            <PlanVersions versions={versions} />
+            {others.length > 0 && <ArtifactList artifacts={others} />}
           </div>
         </section>
       )}

@@ -8,14 +8,15 @@ import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
+  ArtifactSummary,
   ChecksStatus,
+  Gate,
   GateKind,
   PullRequest,
   Role,
   Run,
   RunSummary,
   Ticket,
-  Gate,
 } from '../api/types';
 import { ToastProbe, meAs, screenshot, signedIn, toastText, writes } from '../test/helpers';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
@@ -1156,6 +1157,198 @@ it('lists what the runs of the ticket made, and shows one when clicked', async (
   await user.click(dialog.getByRole('button', { name: 'Close' }));
   await user.click(screen.getByRole('button', { name: 'Open plan' }));
   expect(await screen.findByRole('dialog', { name: 'The plan' })).toBeInTheDocument();
+});
+
+describe('the plans of a ticket', () => {
+  const day = (d: number): string => `2026-12-0${d}T10:15:00.000Z`;
+  const plan = (d: number, over: Partial<ArtifactSummary> = {}): ArtifactSummary => ({
+    id: `plan-${d}`,
+    type: 'plan',
+    name: `Limit the API, written on day ${d}`,
+    user_id: '*',
+    created: day(d),
+    modified: day(d),
+    ...over,
+  });
+
+  const gate = (d: number, status: Gate['status']): Gate => ({
+    id: `gate-${d}`,
+    kind: 'plan_approval',
+    status,
+    created: day(d),
+  });
+
+  const PLANS: ArtifactSummary[] = [plan(1), plan(2), plan(3)];
+  const GATES: Gate[] = [gate(1, 'changes_requested'), gate(2, 'rejected'), gate(3, 'approved')];
+  const made = async () => within(await screen.findByRole('region', { name: 'Artifacts' }));
+  const shownIn = (place: Within): (string | null)[] =>
+    place
+      .getAllByRole('listitem')
+      .filter((row) => !row.closest('details:not([open])'))
+      .map(({ textContent }) => textContent);
+
+  it('show the newest with its decision, and the older ones on a click', async () => {
+    const user = userEvent.setup();
+    renderTicket({ artifacts: PLANS, gates: GATES });
+    const list = await made();
+    expect(list.getByRole('heading')).toHaveTextContent('artifacts · 3');
+    expect(list.getByText('Plan v3')).toBeVisible();
+    expect(list.getByText('approved')).toBeVisible();
+    expect(list.getByText('Plan v1')).not.toBeVisible();
+    const fold = list.getByText('2 older plans');
+    // NOTE: jsdom opens no disclosure by key; a browser does for a summary in a details.
+    expect(fold.matches('details > summary')).toBe(true);
+    await user.click(fold);
+    expect(list.getByText('Plan v1')).toBeVisible();
+    expect(shownIn(list)).toEqual([
+      'Plan v3approved',
+      'Plan v2rejected',
+      'Plan v1changes requested',
+    ]);
+  });
+
+  it('open under their full name, each with its own content', async () => {
+    const user = userEvent.setup();
+    renderTicket({ artifacts: PLANS, gates: GATES });
+    const list = await made();
+    await user.click(list.getByText('2 older plans'));
+    const second = list.getByRole('button', { name: 'Plan v2' });
+    expect(second).toHaveAttribute('title', PLANS[1]!.name);
+    await user.click(second);
+    expect(await screen.findByRole('dialog', { name: PLANS[1]!.name })).toBeInTheDocument();
+    const read = vi.mocked(fetch).mock.calls.map(([url]) => url);
+    expect(read).toContain('/api/v1/artifacts/plan-2');
+    expect(read).not.toContain('/api/v1/artifacts/plan-3');
+  });
+
+  it('fold again when a newer one arrives', async () => {
+    const user = userEvent.setup();
+    const client = renderTicket({ artifacts: PLANS, gates: GATES });
+    const list = await made();
+    await user.click(list.getByText('2 older plans'));
+    act(() => {
+      client.setQueryData<Ticket>(
+        ['tickets', 't1'],
+        (now) => now && { ...now, artifacts: [...PLANS, plan(4)] },
+      );
+    });
+
+    expect(await list.findByText('3 older plans')).toBeInTheDocument();
+    expect(shownIn(list)).toEqual(['Plan v4']);
+  });
+
+  it('close an open one when a newer one arrives, and never show that in its place', async () => {
+    const user = userEvent.setup();
+    const client = renderTicket({ artifacts: PLANS, gates: GATES });
+    const list = await made();
+    await user.click(list.getByRole('button', { name: 'Plan v3' }));
+    expect(await screen.findByRole('dialog', { name: PLANS[2]!.name })).toBeInTheDocument();
+    act(() => {
+      client.setQueryData<Ticket>(
+        ['tickets', 't1'],
+        (now) => now && { ...now, artifacts: [...PLANS, plan(4)] },
+      );
+    });
+
+    expect(await list.findByText('Plan v4')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const read = vi.mocked(fetch).mock.calls.map(([url]) => url);
+    expect(read).not.toContain('/api/v1/artifacts/plan-4');
+  });
+
+  it('keep the name of a single one, and fold nothing', async () => {
+    renderTicket({ artifacts: [plan(1)], gates: [] });
+    const list = await made();
+    expect(shownIn(list)).toEqual([plan(1).name]);
+    expect(list.queryByText(/older plan/)).toBeNull();
+  });
+
+  it('leave what a person attached and other artifacts by name, outside the fold', async () => {
+    const byPerson = plan(3, { name: 'My own plan', user_id: 'maya' });
+    const design = plan(4, { name: 'The design', type: 'design' });
+    renderTicket({ artifacts: [plan(1), byPerson, design, plan(2)], gates: [] });
+    const list = await made();
+    expect(list.getByText('1 older plan')).toBeVisible();
+    expect(shownIn(list)).toEqual(['Plan v2', 'My own plan', 'The design']);
+  });
+
+  describe('at a gate', () => {
+    const decideOn = async (kind: GateKind, artifacts: ArtifactSummary[]) => {
+      const user = userEvent.setup();
+      const open: Gate = { ...gate(3, 'open'), kind };
+      renderTicket({ artifacts, gate: open, gates: [...GATES.slice(0, 2), open] });
+      await user.click(await screen.findByRole('button', { name: 'Decide' }));
+
+      const dialog: HTMLElement = screen.getByRole('dialog');
+      const scope: Within = within(dialog);
+
+      return scope;
+    };
+
+    it('say that the decision is about the newest', async () => {
+      const dialog = await decideOn('plan_approval', PLANS);
+      expect(dialog.getByText('Your decision is about Plan v3, the newest.')).toBeVisible();
+      expect(shownIn(dialog)).toEqual(['Plan v3needs a person']);
+      expect(dialog.getByText('2 older plans')).toBeVisible();
+      expect(dialog.getByText('Plan v1')).not.toBeVisible();
+    });
+
+    it.each([
+      {
+        name: 'one a person attached after several',
+        artifacts: [...PLANS, plan(4, { name: 'My own plan', user_id: 'maya' })],
+        says: 'Your decision is about My own plan, the plan attached last.',
+      },
+      {
+        name: 'one a person attached after a single one',
+        artifacts: [plan(3), plan(4, { name: 'My own plan', user_id: 'maya' })],
+        says: 'Your decision is about My own plan, the plan attached last.',
+      },
+      {
+        name: 'an older one that was attached again',
+        artifacts: [plan(2), plan(3), plan(1)],
+        says: 'Your decision is about Plan v1, the plan attached last.',
+      },
+      {
+        name: 'the newest when a person attached one before it',
+        artifacts: [plan(1), plan(2, { name: 'My own plan', user_id: 'maya' }), plan(3)],
+        says: 'Your decision is about Plan v2, the newest.',
+      },
+      {
+        name: 'the newest when a design was attached after it',
+        artifacts: [...PLANS, plan(4, { name: 'The design', type: 'design' })],
+        says: 'Your decision is about Plan v3, the newest.',
+      },
+    ])('name the plan forge builds: $name', async ({ artifacts, says }) => {
+      const dialog = await decideOn('plan_approval', artifacts);
+      const sentence: HTMLElement = dialog.getByText(/Your decision is about/);
+      expect(sentence).toHaveTextContent(says);
+      expect(sentence).toBeVisible();
+    });
+
+    it('list what a person attached after them, and no design', async () => {
+      const byPerson = plan(3, { id: 'own', name: 'My own plan', user_id: 'maya' });
+      const design = plan(3, { id: 'design', name: 'The design', type: 'design' });
+      const dialog = await decideOn('plan_approval', [byPerson, design, plan(3)]);
+      expect(shownIn(dialog)).toEqual([`${plan(3).name}needs a person`, 'My own plan']);
+      expect(dialog.queryByText(/Your decision is about/)).toBeNull();
+      expect(dialog.queryByText(/older plan/)).toBeNull();
+    });
+
+    it('are only linked to when the ticket has none', async () => {
+      const dialog = await decideOn('plan_approval', []);
+      expect(dialog.getByRole('link', { name: 'Read the plan on the ticket' })).toBeVisible();
+    });
+
+    it.each([{ kind: 'budget' as const }, { kind: 'code_review' as const }])(
+      'are not in a $kind decision',
+      async ({ kind }) => {
+        const dialog = await decideOn(kind, PLANS);
+        expect(dialog.queryByText(/Plan v/)).toBeNull();
+        expect(dialog.queryByText(/older plan/)).toBeNull();
+      },
+    );
+  });
 });
 
 describe('screenshots', () => {
