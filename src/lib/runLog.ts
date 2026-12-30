@@ -50,6 +50,31 @@ function counted(tools: RunEvent[]): LogLine {
   return line;
 }
 
+export type LogDetail = 'short' | 'all' | 'errors';
+
+/** The lines of a log to show, those with `find` in their text when it is given. */
+export function linesOf(events: RunEvent[], detail: LogDetail, find: string = ''): LogLine[] {
+  const needle: string = find.trim().toLowerCase();
+  const shown: Record<LogDetail, () => LogLine[]> = {
+    short: () => shortLines(events),
+    all: () => events,
+    errors: () => events.filter(({ type }) => type === 'error'),
+  };
+
+  // NOTE: words are looked for in every call, also in Short, which would hide what they are in.
+  const lines: LogLine[] = needle && detail === 'short' ? events : shown[detail]();
+
+  return needle ? lines.filter(({ text }) => text.toLowerCase().includes(needle)) : lines;
+}
+
+/** The log as plain text, to paste somewhere. */
+export const logText = (lines: LogLine[]): string =>
+  lines
+    .map((line) =>
+      line.type === 'tools' ? `  (${line.text})` : `${line.time} ${line.type} ${line.text}`,
+    )
+    .join('\n');
+
 /** Steps and errors, with the tool calls between them as one line of counts. */
 export function shortLines(events: RunEvent[]): LogLine[] {
   const lines: LogLine[] = [];

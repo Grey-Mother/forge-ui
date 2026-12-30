@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cx } from '../lib/format';
 import { rehypeLines } from '../lib/planComments';
+import { rehypeSections } from '../lib/planSections';
 
 const plugins = [remarkGfm];
 
@@ -30,11 +31,14 @@ export function Markdown({
   children,
   className,
   numbered = false,
+  sections = false,
 }: {
   children: string;
   className?: string;
   /** Marks each part with its line in the source, for comments on it. */
   numbered?: boolean;
+  /** Folds each `##` section, as a plan has them. */
+  sections?: boolean;
 }) {
   if (hangs(children)) return <p className={cx('whitespace-pre-wrap', className)}>{children}</p>;
 
@@ -42,7 +46,7 @@ export function Markdown({
     <div className={cx('md', className)}>
       <ReactMarkdown
         remarkPlugins={plugins}
-        rehypePlugins={numbered ? [rehypeLines] : []}
+        rehypePlugins={[...(numbered ? [rehypeLines] : []), ...(sections ? [rehypeSections] : [])]}
         components={{ a: MdLink, img: MdImage }}
       >
         {children}

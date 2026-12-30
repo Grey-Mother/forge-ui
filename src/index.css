@@ -395,6 +395,83 @@
   }
 }
 
+/* A plan: more air than other Markdown, and each section folds. */
+@layer components {
+  .md-plan {
+    @apply leading-[1.65];
+  }
+  .md-plan > h1:first-child {
+    @apply text-title mb-4;
+  }
+  .md-plan > details {
+    @apply border-line border-t;
+  }
+  .md-plan > details[open] {
+    @apply pb-5;
+  }
+  .md-plan summary {
+    @apply flex cursor-pointer list-none items-center gap-2.5 py-3.5;
+  }
+  .md-plan summary::-webkit-details-marker {
+    display: none;
+  }
+  .md-plan summary::before {
+    content: '';
+    @apply border-muted size-[7px] flex-none -rotate-45 border-r-[1.5px] border-b-[1.5px] transition-transform duration-160;
+  }
+  .md-plan details[open] > summary::before {
+    transform: rotate(90deg);
+  }
+  .md-plan summary h2 {
+    @apply text-ink m-0 text-[15px];
+  }
+  .md-plan details:not([open]) > summary h2 {
+    @apply text-muted;
+  }
+  .md-plan details > summary + * {
+    margin-top: 0;
+  }
+  .md-plan h3 {
+    @apply text-ink mt-6 mb-2;
+  }
+  .md-plan strong {
+    @apply text-ink;
+  }
+  .md-plan p {
+    @apply my-3;
+  }
+  .md-plan li {
+    @apply my-1.5;
+  }
+  .md-plan li::marker {
+    @apply text-muted;
+  }
+  /* A plan names files and fields in every line: a box round each would hide the words. */
+  .md-plan :not(pre) > code {
+    @apply border-0 px-[3px];
+  }
+  .md-plan th,
+  .md-plan td {
+    @apply border-0 border-b py-2.5;
+  }
+  .md-plan th {
+    @apply text-muted bg-transparent text-caption;
+  }
+}
+
+/* A dialog on the whole page: a log or an artifact to read. */
+dialog.tk-full {
+  width: calc(100% - 24px);
+  max-width: none;
+  height: calc(100dvh - 24px);
+  max-height: none;
+  overflow: hidden;
+}
+.tk-full > div {
+  height: 100%;
+  max-height: none;
+}
+
 /* What the board's search found, wherever it shows (lib/highlight). */
 ::highlight(search) {
   color: var(--color-ink);

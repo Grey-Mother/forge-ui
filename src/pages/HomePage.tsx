@@ -4,6 +4,7 @@ import { useCan, useMe, useStats, useTickets, useTicketsInFull } from '../api/qu
 import type { GateKind, Ticket, TicketSummary } from '../api/types';
 import { Block, Figure } from '../components/Block';
 import { LiveFeed, RunEnds, WorkingNow } from '../components/HomeBlocks';
+import { SwarmLine } from '../components/SwarmLine';
 import * as Board from '../lib/board';
 import { useDismiss } from '../lib/dismiss';
 import { cx, DAY_MS, duration, money, plural } from '../lib/format';
@@ -33,19 +34,8 @@ function hello(): string {
   return hour >= 12 && hour < 18 ? 'Afternoon' : 'Evening';
 }
 
-const LINES: string[] = [
-  'What’s cooking today?',
-  'Ready to go swarm mode?',
-  'What are we shipping today?',
-  'Let the agents cook.',
-  'Got something to build?',
-  'Fire’s already on.',
-];
-
-function Greeting() {
+function Greeting({ working, spent }: { working: number; spent?: number }) {
   const me = useMe();
-  // NOTE: one line a visit.
-  const [line] = useState(() => LINES[Math.floor(Math.random() * LINES.length)]);
 
   return (
     <header>
@@ -53,7 +43,9 @@ function Greeting() {
         {hello()}
         {me && `, ${nameOf(me).split(/\s+/)[0]}`}.
       </h1>
-      <p className="text-muted mt-1 text-[15px]">{line}</p>
+      <p className="text-muted mt-1 text-[15px] max-sm:min-h-[47px]">
+        <SwarmLine working={working} spent={spent} />
+      </p>
     </header>
   );
 }
@@ -551,7 +543,10 @@ export function Component() {
   return (
     <div className="mx-auto max-w-[1200px] px-7 pt-6 pb-6 max-sm:px-4 max-sm:pt-4.5">
       <title>Home · Grey Mother</title>
-      <Greeting />
+      <Greeting
+        working={tickets.filter(Board.isWorking).length}
+        spent={read.data?.spend.reduce((sum, d) => sum + d.cost_usd, 0)}
+      />
       <TheForge tickets={tickets} />
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <NeedsYou tickets={tickets} />
