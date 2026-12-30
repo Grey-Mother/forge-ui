@@ -280,6 +280,16 @@ export const withoutGate = <T extends Pick<TicketSummary, 'gate'>>(t: T): T & Wi
 export const canHold = (t: Movable, column: ColumnId): boolean =>
   column === columnOf(t) || dropsOn(t, column);
 
+/** Whether the gate the ticket waits at is its plan's. */
+export const waitsForPlanApproval = ({ gate }: Pick<TicketSummary, 'gate'>): boolean =>
+  gate?.kind === 'plan_approval';
+
+/** Whether a move of the ticket would approve its plan. */
+export const approvesPlan = (
+  ticket: Pick<TicketSummary, 'gate'>,
+  { action }: Pick<Move, 'action'>,
+): boolean => action.kind === 'approve' && waitsForPlanApproval(ticket);
+
 type Outcome = Pick<Ticket, 'key' | 'station' | 'status' | 'pull_requests'>;
 
 /** Forge is at work on the ticket: at review, that is the merge after an approve. */

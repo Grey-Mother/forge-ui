@@ -16,6 +16,7 @@ import {
   useLinkArtifact,
   useModels,
   usePipeline,
+  usePlanComments,
   useRefetching,
   useSaveAgentSettings,
   useSignOut,
@@ -804,5 +805,61 @@ describe('useSaveAgentSettings', () => {
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]!.url).toBe('PUT /api/v1/pipeline/agents/a%2Fb%20c/settings');
     await answer(0, json({}));
+  });
+});
+
+describe('usePlanComments', () => {
+  const POLL: number = 5_000;
+  const fetchMock = vi.fn<typeof fetch>();
+  let client: QueryClient;
+  const reads = (): number =>
+    fetchMock.mock.calls.filter(([url]) => String(url).includes('/plan-comments')).length;
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const setup = (id?: string) =>
+    renderHook(() => ({ read: usePlanComments(id), act: useTicketAction() }), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', fetchMock);
+    client = createQueryClient();
+    fetchMock.mockImplementation((_, init) =>
+      init?.method
+        ? new Promise<Response>(() => {})
+        : Promise.resolve(new Response(JSON.stringify({ metadata: { total: 0 }, data: [] }))),
+    );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    fetchMock.mockReset();
+  });
+
+  it('reads them every 5 seconds, but not while a change of the ticket is in flight', async () => {
+    const { result } = setup('t1');
+    await wait(0);
+    expect(result.current.read).toMatchObject({ comments: [], isPending: false });
+    expect(reads()).toBe(1);
+    await wait(POLL);
+    expect(reads()).toBe(2);
+    act(() =>
+      result.current.act.mutate({
+        ticket: { id: 't1', key: 'GM-001' },
+        action: { kind: 'update', body: { status: 'cancelled' } },
+      }),
+    );
+    await wait(3 * POLL);
+    expect(reads()).toBe(2);
+  });
+
+  it('reads none without a ticket, and waits for none', async () => {
+    const { result } = setup();
+    await wait(POLL);
+    expect(reads()).toBe(0);
+    expect(result.current.read).toMatchObject({ comments: [], isPending: false });
   });
 });

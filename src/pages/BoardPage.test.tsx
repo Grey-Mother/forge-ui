@@ -1,3 +1,4 @@
+import { planComment, stubPlanComments } from '../test/helpers';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -62,6 +63,7 @@ const TICKETS = [
 const LIST = { metadata: { limit: 50, page: 1, total: TICKETS.length }, data: TICKETS };
 /** What forge answers to anything but the list: the ticket a write or a single read returns. */
 let reply: TicketSummary & Partial<Ticket>;
+
 const PLAN: ArtifactSummary = {
   id: 'plan-1',
   type: 'plan',
@@ -95,6 +97,7 @@ beforeEach(() => {
       ),
     ),
   );
+  stubPlanComments();
 });
 
 afterEach(() => {
@@ -384,42 +387,6 @@ it('keeps the changes asked for on the code when its ticket is closed and opened
   await user.click(screen.getByRole('button', { name: /Dark theme/ }));
   await user.click(screen.getByRole('button', { name: /Rate limit the API/ }));
   expect(await screen.findByRole('textbox', { name: 'What to change' })).toHaveValue('Add a test');
-});
-
-it('sends the comments on a plan as one, with the lines they are on', async () => {
-  const user = userEvent.setup();
-  const waiting: TicketSummary = {
-    ...TICKETS[1]!,
-    gate: { id: 'g2', kind: 'plan_approval', created: '2026-12-08T10:15:00.000Z' },
-  };
-  reply = { ...waiting, artifacts: [PLAN], gates: [], runs: [] };
-  const answer = vi.mocked(fetch).getMockImplementation()!;
-  vi.mocked(fetch).mockImplementation((url, init) =>
-    isList(url)
-      ? Promise.resolve(
-          new Response(JSON.stringify({ ...LIST, data: [waiting, ...TICKETS.slice(2)] })),
-        )
-      : answer(url, init),
-  );
-  renderBoard('/?ticket=GM-002&plan=1');
-  const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
-  fireEvent.pointerOver(await reader.findByText('One per wait.'));
-  await user.click(reader.getByRole('button', { name: 'Comment on this part' }));
-  await user.type(reader.getByRole('textbox', { name: 'Your comment on line 7' }), 'Two');
-  await user.type(reader.getByRole('textbox', { name: 'Comment on the whole plan' }), 'Shorter');
-  await user.click(reader.getByRole('button', { name: 'Send' }));
-  await waitFor(() =>
-    expect(writes()).toEqual([
-      {
-        url: '/api/v1/gates/g2',
-        method: 'PATCH',
-        body: {
-          status: 'changes_requested',
-          comment: '**Line 7 · Tests**\n> One per wait.\n\nTwo\n\nShorter',
-        },
-      },
-    ]),
-  );
 });
 
 it('switches to the pipeline view, which lists the same tickets by station', async () => {
@@ -1282,14 +1249,16 @@ describe('while forge has yet to answer', () => {
     const note = reader.getByRole('textbox', { name: 'Comment on the whole plan' });
     await user.type(comment, 'Two');
     await user.click(reader.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(writes()).toHaveLength(2));
     await user.type(note, 'Shorter');
     expect(note).toHaveValue('');
-    expect(comment.closest('[inert]')).not.toBeNull();
+    const saved = reader.getByText('Two');
+    expect(saved.closest('[inert]')).not.toBeNull();
     expect(reader.queryByRole('button', { name: 'Comment on this part' })).toBeNull();
     await patch.answer(json({ description: 'Not now' }, 409));
     await user.type(note, 'Shorter');
     expect(note).toHaveValue('Shorter');
-    expect(comment.closest('[inert]')).toBeNull();
+    expect(saved.closest('[inert]')).toBeNull();
   });
 
   it('says what a rejection does, not why the decision before it was refused', async () => {
@@ -1443,7 +1412,7 @@ describe('while forge has yet to answer', () => {
 
     renderBoard('/?ticket=GM-002');
     const panel = await openTicket();
-    expect(await panel.findByRole('button', { name: 'Approve' })).toBeEnabled();
+    await waitFor(() => expect(panel.getByRole('button', { name: 'Approve' })).toBeEnabled());
     expect(panel.getByText(/There is no plan/)).toBeInTheDocument();
     expect(panel.queryByText('The build starts right away.')).toBeNull();
   });
@@ -1484,7 +1453,7 @@ describe('while forge has yet to answer', () => {
     expect(reader.queryByText('One per wait.')).toBeNull();
   });
 
-  it('keeps the comments when a newer plan arrives, and says so instead of offering to approve', async () => {
+  it('keeps the comments when a newer plan arrives, apart from it, and says so', async () => {
     const user = userEvent.setup();
     let plan = { ...PLAN, content: PLAN_TEXT };
     let listed: TicketSummary = PLANNED;
@@ -1508,20 +1477,19 @@ describe('while forge has yet to answer', () => {
     listed = { ...PLANNED, gate: { ...GATE, id: 'g3' } };
     await act(() => client.invalidateQueries({ queryKey: ['tickets'] }));
     expect(await reader.findByText('Three per wait.')).toBeInTheDocument();
-    expect(reader.getByRole('textbox', { name: /^Your comment/ })).toHaveValue('Two');
+    const earlier = within(reader.getByRole('region', { name: 'Earlier versions' }));
+    expect(earlier.getByRole('textbox', { name: /^Your comment/ })).toHaveValue('Two');
+    expect(earlier.getByText('One per wait.')).toBeInTheDocument();
     expect(note).toHaveValue('Shorter');
     expect(note).toHaveFocus();
-    expect(reader.queryByRole('button', { name: 'Approve' })).toBeNull();
-    expect(reader.getByText(/^The plan changed after you began your comments/)).toBeInTheDocument();
+    expect(reader.getByText(/^The plan changed after some of the comments/)).toBeInTheDocument();
     await user.click(reader.getByRole('button', { name: 'Send' }));
     await waitFor(() =>
       expect(writes()).toMatchObject([
+        { body: { artifact_id: 'plan-1', start_line: 7, body: 'Two' } },
         {
           url: '/api/v1/gates/g3',
-          body: {
-            status: 'changes_requested',
-            comment: '**Earlier version**\n> One per wait.\n\nTwo\n\nShorter',
-          },
+          body: { status: 'changes_requested', comment: 'Shorter' },
         },
       ]),
     );
@@ -1873,6 +1841,7 @@ describe('dragging by keyboard', () => {
     vi.mocked(fetch).mockImplementation((url) =>
       Promise.resolve(new Response(JSON.stringify(isList(url) ? { ...LIST, data } : reply))),
     );
+    stubPlanComments();
     const spoken = () => document.querySelector('[aria-live="assertive"]');
     const user = await drag('Plan', /Retry webhooks/, '{ArrowRight}');
     expect(spoken()).toHaveTextContent('Dropped Retry webhooks. This approves its plan.');
@@ -1882,6 +1851,33 @@ describe('dragging by keyboard', () => {
     await user.keyboard('{ArrowRight}');
     expect(spoken()).toHaveTextContent(/is over Review.*Forge moves it when the code is ready/);
     await user.keyboard('{Escape}');
+  });
+
+  it.each([
+    {
+      why: 'comments would stay unsent',
+      answer: undefined,
+      said: 'GM-002 has 1 unsent plan comment: open it to send them or approve without them.',
+    },
+    {
+      why: 'the comments cannot be read',
+      answer: () => new Response('{}', { status: 500 }),
+      said: 'GM-002: the comments on its plan could not be read. Approve it from here.',
+    },
+  ])('opens a ticket dropped on Build instead, when $why', async ({ answer, said }) => {
+    const gate = { id: 'g2', kind: 'plan_approval', created: TICKETS[1]!.created } as const;
+    const data = TICKETS.map((t) => (t.key === 'GM-002' ? { ...t, gate } : t));
+    reply = { ...TICKETS[1]!, gate, runs: [] };
+    vi.mocked(fetch).mockImplementation((url) =>
+      Promise.resolve(new Response(JSON.stringify(isList(url) ? { ...LIST, data } : reply))),
+    );
+    stubPlanComments(planComment()).refuse.GET = answer;
+    await drag('Plan', /Retry webhooks/, '{ArrowRight}');
+    await waitFor(() => expect(toastText()).toBe(said));
+    await waitFor(() => expect(address()).toBe('?ticket=GM-002'));
+    expect((await column('Plan')).getByText('Retry webhooks')).toBeInTheDocument();
+    expect((await column('Build')).queryByText('Retry webhooks')).toBeNull();
+    expect(writes()).toEqual([]);
   });
 
   it.each([
