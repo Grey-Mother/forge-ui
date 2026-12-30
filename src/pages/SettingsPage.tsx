@@ -168,7 +168,7 @@ export function Component() {
 
   return (
     <div className="px-7 pt-5.5 pb-10 max-sm:px-4 max-sm:pt-4">
-      <title>Settings · Grey Mother</title>
+      <title>Settings · Forge</title>
       <h1 className="text-[26px] leading-[1.15] font-semibold tracking-[-0.025em]">Settings</h1>
       <div className="flex gap-x-7">
         <div className="min-w-0 basis-[860px]">

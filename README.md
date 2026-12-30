@@ -1,6 +1,6 @@
 # forge-ui
 
-The web UI of Forge (Grey Mother), a software factory: tickets go in, agents plan, build and review them, and people approve the plan and merge the pull request.
+The web UI of Forge, a software factory: tickets go in, agents plan, build and review them, and people approve the plan and merge the pull request.
 
 The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API serves, and stores nothing of its own.
 
@@ -93,7 +93,7 @@ The browser calls `/api` on its own origin, and a proxy passes that to forge, so
 | `pnpm dev` (`.env`) | `FORGE_API_URL` | `http://localhost:4500` |
 | Container           | `FORGE_API_URL` | `http://forge:3000`     |
 
-`COMPANY_NAME`, in the same two places, is whose forge this is: the logo's label reads "Grey Mother_acme" for `acme`, and "Grey Mother_forge" without one. Use only letters, digits, spaces and `. _ -`. The Helm chart refuses anything else; the container itself refuses a quote, `<`, `>`, `&`, `$`, `\`, `` ` ``, `;`, `{`, `}` or a line break, and does not start.
+`COMPANY_NAME`, in the same two places, is whose forge this is. It is written into the page's `<meta name="company">` tag; the UI does not show it today. Use only letters, digits, spaces and `. _ -`. The Helm chart refuses anything else; the container itself refuses a quote, `<`, `>`, `&`, `$`, `\`, `` ` ``, `;`, `{`, `}` or a line break, and does not start.
 
 All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new UUID). Forge knows who is asking from the session cookie it sets at sign-in, which scripts cannot read. The UI hides what your role cannot do; forge is what refuses it. The board and the ticket page ask forge again every 5 seconds, so a move by the orchestrator shows up without a reload.
 
@@ -101,7 +101,7 @@ All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new U
 
 `pnpm import:board` writes tickets, runs and gates straight into forge's Postgres through `docker exec`, in one transaction. It is for a local forge only, newer than 1.5.0 (it writes the single `runs` table, forge's migration `0009_single_runs_table`), and forge must be running with sign-in off (`AUTH_DISABLED=true`, as the devstack's does): each ticket gets a copy of forge's pipeline (`GET /v1/pipeline`), as a ticket made in forge does.
 
-- It reads `src/seed/board.local.json` (an export of a Grey Mother board, **gitignored**) or, when that is missing, the invented `src/seed/demo.json`.
+- It reads `src/seed/board.local.json` (an export of a Forge board, **gitignored**) or, when that is missing, the invented `src/seed/demo.json`.
 - The board's designs become artifacts of type `design`, whose content is their link. A design forge already has is left as it is.
 - Each ticket keeps its number, written as forge writes keys (`GM-12`, so a key forge already gave out fails the import), and its place: Backlog is `intake`/`ready`, Plan is `plan` with an open `plan_approval` gate, Build is `build` with a running run, Review is `review` with an open `code_review` gate, Done is `deploy`/`done`. Its `rank` is the board's own order, or newest first where the board has none. A review or done ticket with a pull request gets its `pull_requests` row, merged for a done one, so approving an imported review really merges.
 - **Mind a forge with a real GitHub App key.** The imported pull requests are the board's real ones: approving an imported review ticket merges the real pull request, and cancelling one closes it. Import only into a forge whose GitHub key is fake, or don't approve or cancel imported review tickets.
@@ -175,18 +175,18 @@ To sign in this way, forge's `PUBLIC_URL` must be `http://localhost:8080`, and t
 
 The settings you are most likely to change. All of them, with their defaults, are in [chart/forge-ui/values.yaml](chart/forge-ui/values.yaml).
 
-| Value                                                     | Default                | What it sets                                                                                                              |
-| --------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `forgeApi.url`                                            | none, required         | Forge's address, such as `http://forge:3000`. Slashes at the end are dropped.                                             |
-| `companyName`                                             | none                   | Whose forge this is, shown after "Grey Mother_" on the logo. Letters, digits, spaces and `. _ -`. Empty shows `forge`.    |
-| `image.tag`                                               | the chart's version    | The image to run. Chart `1.2.3` runs `tags:1.2.3`.                                                                        |
-| `fullnameOverride`                                        | `<release>-forge-ui`   | The name of the Deployment and the Service.                                                                               |
-| `replicaCount`                                            | `1`                    | The UI stores nothing, so every replica answers every request.                                                            |
-| `ingress.enabled`, `ingress.host`                         | off                    | An Ingress for the whole UI on that host. Read [Opening the UI with the Ingress](#opening-the-ui-with-the-ingress) first. |
-| `ingress.className`, `ingress.annotations`, `ingress.tls` | none                   | The ingress class, the controller's annotations and the TLS entries.                                                      |
-| `shutdown.delaySeconds`, `shutdown.timeoutSeconds`        | `5`, `130`             | How long a stopping pod keeps serving, then how long open requests get to finish.                                         |
-| `service.port`                                            | `8080`                 | The Service's port.                                                                                                       |
-| `resources`                                               | 25m CPU, 32Mi to 128Mi | The container's requests and limits.                                                                                      |
+| Value                                                     | Default                | What it sets                                                                                                                         |
+| --------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `forgeApi.url`                                            | none, required         | Forge's address, such as `http://forge:3000`. Slashes at the end are dropped.                                                        |
+| `companyName`                                             | none                   | Whose forge this is, written into the page's `company` meta tag. The UI does not show it today. Letters, digits, spaces and `. _ -`. |
+| `image.tag`                                               | the chart's version    | The image to run. Chart `1.2.3` runs `tags:1.2.3`.                                                                                   |
+| `fullnameOverride`                                        | `<release>-forge-ui`   | The name of the Deployment and the Service.                                                                                          |
+| `replicaCount`                                            | `1`                    | The UI stores nothing, so every replica answers every request.                                                                       |
+| `ingress.enabled`, `ingress.host`                         | off                    | An Ingress for the whole UI on that host. Read [Opening the UI with the Ingress](#opening-the-ui-with-the-ingress) first.            |
+| `ingress.className`, `ingress.annotations`, `ingress.tls` | none                   | The ingress class, the controller's annotations and the TLS entries.                                                                 |
+| `shutdown.delaySeconds`, `shutdown.timeoutSeconds`        | `5`, `130`             | How long a stopping pod keeps serving, then how long open requests get to finish.                                                    |
+| `service.port`                                            | `8080`                 | The Service's port.                                                                                                                  |
+| `resources`                                               | 25m CPU, 32Mi to 128Mi | The container's requests and limits.                                                                                                 |
 
 ### How the chart runs the image
 
@@ -196,7 +196,7 @@ The image is nginx serving the static build. It sends `/api/v1/`, `/api/health`,
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Image            | `ghcr.io/grey-mother/forge-ui/tags:<version>`, for amd64 and arm64                                                                                                                                                                                                                         |
 | Port             | 8080                                                                                                                                                                                                                                                                                       |
-| Setting          | `FORGE_API_URL`, forge's address with no slash at the end, from `forgeApi.url`. The image's own default is `http://forge:3000`, forge's Service in the Grey-Mother chart                                                                                                                   |
+| Setting          | `FORGE_API_URL`, forge's address with no slash at the end, from `forgeApi.url`. The image's own default is `http://forge:3000`, forge's Service in the grey-mother chart                                                                                                                   |
 | Optional setting | `COMPANY_NAME`, from `companyName`. The image's own default is empty                                                                                                                                                                                                                       |
 | Probes           | `GET /health`, for liveness and readiness. It does not ask forge, so a forge outage does not restart the UI                                                                                                                                                                                |
 | User             | 101, not root, with no capabilities and no Kubernetes API token                                                                                                                                                                                                                            |

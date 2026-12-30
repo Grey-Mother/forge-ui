@@ -24,7 +24,7 @@ server {
     return 200 "ok\n";
   }
 
-  # Whose forge this is, shown on the logo.
+  # Whose forge this is, for the page's company meta tag.
   sub_filter '<meta name="company" content=""' '<meta name="company" content="${COMPANY_NAME}"';
 
   # The app shell must never be cached; hashed assets can be cached forever.

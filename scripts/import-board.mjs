@@ -1,4 +1,4 @@
-// Imports a Grey Mother board export into forge's Postgres, keeping each ticket's key and its
+// Imports a Forge board export into forge's Postgres, keeping each ticket's key and its
 // place on the board. The board's designs become artifacts of type `design`. Reads src/seed/board.local.json, or src/seed/demo.json when that is missing.
 //
 //   pnpm import:board             write to Postgres through `docker exec`
@@ -20,7 +20,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const FALLBACK_REPO = 'Grey-Mother/forge';
-const FALLBACK_DOD = 'Imported from the Grey Mother board';
+const FALLBACK_DOD = 'Imported from the Forge board';
 const MS_PER_SECOND = 1000;
 const PRIORITIES = ['low', 'medium', 'high', 'critical'];
 

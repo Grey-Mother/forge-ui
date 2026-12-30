@@ -30,9 +30,8 @@ forgeApi:
   #   podSelector: { matchLabels: { app.kubernetes.io/name: forge-ui } }
   url: ''
 
-# Whose forge this is. The UI shows it after "Grey Mother_" on the logo, so "acme" reads
-# "Grey Mother_acme". Letters, digits, spaces and . _ - only; quote a name that is only digits.
-# Empty shows "forge".
+# Whose forge this is, written into the page's company meta tag; the UI does not show it today.
+# Letters, digits, spaces and . _ - only; quote a name that is only digits.
 companyName: ''
 
 # Opens the UI to browsers outside the cluster. Without it the UI is reached inside the cluster,
