@@ -96,8 +96,17 @@ export const WAITING_FOR_CHECKS = 'Waiting for checks';
 
 export const GATE_LABEL: Record<GateKind, string> = {
   plan_approval: 'Plan approval',
+  ui_check: 'Check the UI',
   code_review: 'Code review',
   budget: 'Budget',
+};
+
+// NOTE: for the middle of a sentence, where "check the UI" would read as an order.
+export const GATE_NAME: Record<GateKind, string> = {
+  plan_approval: 'plan approval',
+  ui_check: 'UI check',
+  code_review: 'code review',
+  budget: 'budget',
 };
 
 export const STATION_LABEL: Record<Station, string> = {
@@ -118,6 +127,7 @@ const WORKING: Record<Station, string> = {
 
 const NEEDS: Record<GateKind, string> = {
   plan_approval: 'Needs approval',
+  ui_check: 'Needs a look',
   code_review: 'Needs approval',
   budget: 'Needs budget',
 };

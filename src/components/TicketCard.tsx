@@ -83,6 +83,7 @@ function CardTop({ ticket: { id, key, risk, priority } }: { ticket: TicketSummar
 
 const REVIEW: Record<GateKind, string> = {
   plan_approval: 'Review plan',
+  ui_check: 'Check the UI',
   code_review: 'Review code',
   budget: 'Review budget',
 };

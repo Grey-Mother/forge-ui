@@ -25,6 +25,7 @@ export interface PassNode {
 /** The gate a person decides after each of these stations. */
 export const GATE_AFTER: Partial<Record<Station, GateKind>> = {
   plan: 'plan_approval',
+  build: 'ui_check',
   review: 'code_review',
 };
 
@@ -58,6 +59,9 @@ export const isAgentOn = (state: PassState): boolean =>
 
 const STOPPED: Ticket['status'][] = ['cancelled', 'failed', 'rolled_back'];
 
+const isCodeReview = (kind?: GateKind): boolean => kind === 'code_review';
+const isUiCheck = (kind?: GateKind): boolean => kind === 'ui_check';
+
 type Walked = Pick<Ticket, 'station' | 'status' | 'runs' | 'gates'>;
 
 /**
@@ -80,15 +84,18 @@ function isHeld({ gates = [] }: Walked): boolean {
 }
 
 /**
- * Whether a person sent a build back that no review ran on: forge opens the review gate itself when
- * the checks still fail, do not finish, or a pull request was closed.
+ * The gate at which a person sent a build back that no review ran on: Check the UI, or the review
+ * gate, which forge opens itself when the checks still fail, do not finish, or a pull request was
+ * closed.
  */
-function isSentBack(gates: Gate[], from: RunSummary, to: RunSummary): boolean {
+function sentBackAt(gates: Gate[], from: RunSummary, to: RunSummary): GateKind | undefined {
   const [start, end] = [Date.parse(from.created), Date.parse(to.created)];
-  return gates.some(({ kind, status, created }) => {
+  const sentBack: Gate | undefined = gates.find(({ status, created }) => {
     const at: number = Date.parse(created);
-    return kind === 'code_review' && status === 'changes_requested' && at >= start && at <= end;
+    return status === 'changes_requested' && at >= start && at <= end;
   });
+
+  return sentBack?.kind;
 }
 
 /**
@@ -153,7 +160,11 @@ export function passNodes(ticket: Walked): PassNode[] {
     if (to <= at) {
       const last = nodes.at(-1)!;
       const isRebuild: boolean = last.station === 'build' && run.station === 'build';
-      if (isRebuild && isSentBack(ticket.gates ?? [], last.run!, run)) add('review', 'changes');
+      const sentBack: GateKind | undefined = isRebuild
+        ? sentBackAt(ticket.gates ?? [], last.run!, run)
+        : undefined;
+      if (isCodeReview(sentBack)) add('review', 'changes');
+      else if (isUiCheck(sentBack)) last.state = 'changes';
       // NOTE: build after build, with no person between them, is a fix of its checks.
       else if (last.state === 'succeeded' && !isRebuild) last.state = 'changes';
       pass++;

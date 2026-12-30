@@ -579,6 +579,7 @@ function GateFooter({
   const whose: string = canDecide ? 'your' : 'an approver’s';
   const waiting: Record<GateKind, string> = {
     plan_approval: `The plan is waiting for ${whose} approval.`,
+    ui_check: `The screenshots are waiting for ${whose} check.`,
     code_review: `The code is waiting for ${whose} review.`,
     budget: `The ticket reached its spending cap. ${STATION_LABEL[station]} is waiting for ${whose} approval to spend more.`,
   };

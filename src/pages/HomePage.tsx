@@ -231,6 +231,7 @@ function TheForge({ tickets }: { tickets: TicketSummary[] }) {
 
 const ASKS: Record<GateKind, string> = {
   plan_approval: 'Approve the plan',
+  ui_check: 'Check the UI',
   code_review: 'Approve the code',
   budget: 'Approve more budget',
 };

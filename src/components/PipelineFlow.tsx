@@ -17,7 +17,8 @@ import {
   type PassState,
   GATE_AFTER,
 } from '../lib/passes';
-import { GATE_LABEL, STATION_LABEL, STATUS_LABEL, WAITING_FOR_CHECKS } from '../lib/pipeline';
+import { STATION_LABEL, STATUS_LABEL, WAITING_FOR_CHECKS } from '../lib/pipeline';
+import { GATE_LABEL, GATE_NAME } from '../lib/pipeline';
 import { rem } from '../lib/scale';
 import { CostSummary, StationCosts } from './Costs';
 import { GATE_STATUS, GateDetail } from './GateDetail';
@@ -46,7 +47,11 @@ type GateState = Gate['status'] | 'untold' | 'skipped' | 'ahead';
  * ponytail: forge's pipeline file as it is today. Read `risks` of GET /v1/pipeline if it changes.
  */
 const needsPerson = (kind: GateKind, { risk }: Ticket): boolean =>
-  risk?.level !== 'R0' && (kind === 'code_review' || risk?.level !== 'R1');
+  risk?.level !== 'R0' && (kind !== 'plan_approval' || risk?.level !== 'R1');
+
+const isUiCheck = (kind: GateKind): boolean => kind === 'ui_check';
+const hasGateOf = ({ gates = [] }: Ticket, kind: GateKind): boolean =>
+  gates.some((gate) => gate.kind === kind);
 
 /** How the gate after a stop looks; undefined where there is none to show. */
 function gateState(ticket: Ticket, from: PassNode, to?: PassNode): GateState | undefined {
@@ -55,13 +60,16 @@ function gateState(ticket: Ticket, from: PassNode, to?: PassNode): GateState | u
   const latest = from.gates.at(-1);
   if (latest) return latest.status;
   if (!to) return undefined;
+  // NOTE: it opens only for a build with screenshots, which nobody can tell before.
+  if (isUiCheck(kind) && !hasGateOf(ticket, kind)) return undefined;
   // NOTE: an older forge tells the open gate only here.
   if (to.state === 'pending' && ticket.gate?.kind === kind) return 'open';
   if (kind === 'plan_approval' && !needsPerson(kind, ticket)) return 'skipped';
   if (to.state === 'pending') {
     // NOTE: a person is needed for a run that went wrong, and no gate opens after that one.
     if (ticket.status === 'waiting' && !ticket.gate) return undefined;
-    const merging: boolean = ticket.status === 'in_progress' && from.state === 'succeeded';
+    const merging: boolean =
+      !isUiCheck(kind) && ticket.status === 'in_progress' && from.state === 'succeeded';
     if (!merging) return 'ahead';
   }
   return ticket.gates || from.state === 'skipped' ? 'skipped' : 'untold';
@@ -82,17 +90,42 @@ const GATE_LOOK: Record<GateState, { color: string; says: string; mark?: ReactNo
   ahead: { color: 'var(--color-dim)', says: 'still ahead' },
 };
 
+interface GateWords {
+  /** What forge does once a person approves. */
+  does: string;
+  /** What forge does where nobody has to approve. */
+  after: string;
+  /** Why nobody was asked at a risk that needs a person. */
+  unasked: string;
+}
+
+const GATE_WORDS: Record<GateKind, GateWords> = {
+  plan_approval: {
+    does: 'starts the build',
+    after: 'Forge starts the build by itself once Plan succeeds',
+    unasked:
+      'Forge went on without asking anyone. That happens when the risk was lower then than it is now.',
+  },
+  ui_check: {
+    does: 'starts the review, if the build saved new screenshots',
+    after: 'Forge starts the review by itself once the checks pass',
+    unasked:
+      'Forge went on without asking anyone. That happens when a build saves no new screenshots after an approval, or when its checks do not pass.',
+  },
+  code_review: {
+    does: 'merges the pull requests',
+    after: 'Forge merges by itself once Review approves every pull request with passing checks',
+    unasked:
+      'Forge opened no code review here. That happens when someone merges the pull requests on GitHub.',
+  },
+  // NOTE: no station has it after it, so nothing shows these.
+  budget: { does: 'starts the waiting run', after: '', unasked: '' },
+};
+
 /** Why a gate has no decision to show: forge passed it by itself, or it is still to come. */
 function whyUndecided(ticket: Ticket, node: PassNode, state: GateState): string {
   const kind: GateKind = GATE_AFTER[node.station]!;
-  const [name, does] =
-    kind === 'plan_approval'
-      ? ['plan approval', 'starts the build']
-      : ['code review', 'merges the pull requests'];
-  const after: string =
-    kind === 'plan_approval'
-      ? 'Forge starts the build by itself once Plan succeeds'
-      : 'Forge merges by itself once Review approves every pull request with passing checks';
+  const { does, after, unasked }: GateWords = GATE_WORDS[kind];
   const level = ticket.risk?.level;
   const needed: boolean = needsPerson(kind, ticket);
   const rated: string = level
@@ -104,11 +137,9 @@ function whyUndecided(ticket: Ticket, node: PassNode, state: GateState): string 
     return `${node.label} was skipped, so there was nothing to approve.`;
   if (ticket.status === 'done' && node.state !== 'succeeded')
     return 'Someone merged the pull requests on GitHub, so nobody was asked here.';
-  if (!needed) return `${rated}, so it needs no ${name}. ${after}.`;
+  if (!needed) return `${rated}, so it needs no ${GATE_NAME[kind]}. ${after}.`;
   if (state === 'ahead') return `${rated}, so a person approves here before forge ${does}.`;
-  return kind === 'plan_approval'
-    ? 'Forge went on without asking anyone. That happens when the risk was lower then than it is now.'
-    : 'Forge opened no code review here. That happens when someone merges the pull requests on GitHub.';
+  return unasked;
 }
 
 /** A gate nobody decided, picked: what it is for, and why nobody was asked. */
@@ -461,7 +492,7 @@ function headline(ticket: Ticket, nodes: PassNode[]): string {
       return 'In the backlog. Start it to send it down the line.';
     case 'waiting':
       if (!ticket.gate) return `Stopped at ${STATION_LABEL[at.station]}`;
-      return `Waiting for ${GATE_LABEL[ticket.gate.kind].toLowerCase()}, opened ${ago(ticket.gate.created)}`;
+      return `Waiting for ${GATE_NAME[ticket.gate.kind]}, opened ${ago(ticket.gate.created)}`;
     case 'in_progress':
       // NOTE: also a build with no pull request to check: forge moves on after a short wait.
       if (isWaitingForChecks(ticket) || (ticket.station === 'build' && at.state === 'succeeded'))

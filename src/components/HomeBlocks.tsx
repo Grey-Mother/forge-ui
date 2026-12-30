@@ -123,6 +123,7 @@ export function RunEnds({ tickets }: { tickets: Ticket[] }) {
 
 const THING: Record<GateKind, string> = {
   plan_approval: 'the plan',
+  ui_check: 'the screens',
   code_review: 'the code',
   budget: 'more budget',
 };
