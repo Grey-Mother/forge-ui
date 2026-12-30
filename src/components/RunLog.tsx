@@ -276,6 +276,49 @@ function Events({
   );
 }
 
+function BigLog({
+  run,
+  onClose,
+  children,
+}: {
+  run: RunSummary;
+  onClose: () => void;
+  children: ReactNode;
+}): ReactNode {
+  return (
+    <Dialog
+      title={`Log · ${STATION_LABEL[run.station]}, attempt ${run.attempt}`}
+      onClose={onClose}
+      className={cx(TERMINAL, 'tk-full')}
+    >
+      <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">{children}</div>
+    </Dialog>
+  );
+}
+
+/** A run's log over the page from the start, for where there is no smaller one to open it from. */
+export function RunLogDialog({
+  ticketId,
+  run,
+  onClose,
+}: {
+  ticketId: string;
+  run: RunSummary;
+  onClose: () => void;
+}): ReactNode {
+  const { log, missing, error }: RunLogRead = useRunLog(ticketId, run, true);
+
+  return (
+    <BigLog run={run} onClose={onClose}>
+      {log && <Events log={log} going={isRunning(run.status)} />}
+      {!log && !error && (
+        <p className="text-muted text-body">{missing ? 'No log.' : 'Reading the log…'}</p>
+      )}
+      {error && <p className="text-bad text-body">Could not read the log: {error.message}</p>}
+    </BigLog>
+  );
+}
+
 /** What the run's agent did. `asToday` shows where forge keeps no log, and until it has answered. */
 export function RunLog({
   ticketId,
@@ -327,16 +370,10 @@ export function RunLog({
         </div>
       )}
       {isBig && log && (
-        <Dialog
-          title={`Log · ${STATION_LABEL[run.station]}, attempt ${run.attempt}`}
-          onClose={() => setIsBig(false)}
-          className={cx(TERMINAL, 'tk-full')}
-        >
-          <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
-            <Events log={log} going={going} />
-            {failure}
-          </div>
-        </Dialog>
+        <BigLog run={run} onClose={() => setIsBig(false)}>
+          <Events log={log} going={going} />
+          {failure}
+        </BigLog>
       )}
     </details>
   );

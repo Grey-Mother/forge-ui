@@ -55,6 +55,8 @@ import { Screen, TONES, type Board, type Numbers, type Row } from './screens';
 
 export type Pick =
   | { kind: 'member'; key: string }
+  /** The computer that member works on. */
+  | { kind: 'computer'; key: string }
   | { kind: 'ticket'; id: string }
   | { kind: 'artifact'; id: string }
   /** The whiteboard itself. */
@@ -822,7 +824,8 @@ export class World {
   }
 
   private pointOf(pick: Pick): Vector3 | undefined {
-    if (pick.kind === 'member') return this.director?.actors.get(pick.key)?.position;
+    if (pick.kind === 'member' || pick.kind === 'computer')
+      return this.director?.actors.get(pick.key)?.position;
 
     return pick.kind === 'ticket' ? this.director?.find(pick.id) : undefined;
   }
@@ -1022,8 +1025,22 @@ export class World {
       const far: number = near.distanceTo(ray.origin);
       if (isHit && far < (best?.far ?? Infinity)) best = { pick, far };
     };
-    for (const [key, { position: p }] of this.director?.actors ?? [])
+    for (const [key, { position: p, member }] of this.director?.actors ?? []) {
       offer({ kind: 'member', key }, new Vector3(p.x, 0.25, p.z), new Vector3(p.x, 1.3, p.z), 0.26);
+      const { kind, index } = member.spot;
+      const screen: Mesh | undefined =
+        member.ticket && kind.startsWith('seat:')
+          ? this.screens.get(kind.replace('seat', 'screen'))?.[index]?.mesh
+          : undefined;
+      // From behind too: it is the computer that is clicked, not only its picture.
+      if (screen)
+        offer(
+          { kind: 'computer', key },
+          screen.localToWorld(new Vector3(-0.14, 0, 0)),
+          screen.localToWorld(new Vector3(0.14, 0, 0)),
+          0.23,
+        );
+    }
     for (const [id, { at, kind }] of this.director?.items ?? []) {
       const size: number = kind === 'crate' ? 0.22 : 0.15;
       const middle: number = kind === 'crate' ? at.y + 0.17 : at.y;

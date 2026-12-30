@@ -33,7 +33,7 @@ import { ArtifactDialog, OpenInArtifacts } from '../components/ArtifactLink';
 import { LibraryPanel } from '../components/LibraryPanel';
 import { Replay, Tour, Tv, Ways, type Past } from '../components/OfficeModes';
 import { PlanReader } from '../components/PlanReader';
-import { RunLog } from '../components/RunLog';
+import { RunLog, RunLogDialog } from '../components/RunLog';
 import { Cut, latestPlan, Receipt, ReceiptTop, TicketPanel } from '../components/TicketPanel';
 import { Icon } from '../components/ui';
 import { COLUMNS, isStopped, isWaiting, isWorking, standingOf } from '../lib/board';
@@ -162,16 +162,22 @@ function useOpen() {
   const isLibrary: boolean = params.has('library');
   const artifactId: string | undefined = params.get('artifact') ?? undefined;
   const mode: Mode | undefined = MODES.find((m) => m === params.get('mode'));
+  /** The log on someone's computer: of which ticket, and in which room. */
+  const logOf: string | undefined = params.get('log') ?? undefined;
+  const logRoom: Room | undefined = ROOMS.find((room) => room === params.get('room'));
   const show = useCallback(
     (
       next: Partial<
-        Record<'ticket' | 'agent' | 'plan' | 'library' | 'artifact' | 'mode', string>
+        Record<
+          'ticket' | 'agent' | 'plan' | 'library' | 'artifact' | 'mode' | 'log' | 'room',
+          string
+        >
       > = {},
     ) => setParams(new URLSearchParams(next), { replace: true }),
     [setParams],
   );
 
-  return { ticketId, agent, isReading, isLibrary, artifactId, mode, show };
+  return { ticketId, agent, isReading, isLibrary, artifactId, mode, logOf, logRoom, show };
 }
 
 /** Reads one worker's log as it grows, and tells the page. Shows nothing itself. */
@@ -707,6 +713,7 @@ function Hints({
   isLocked,
   isAimed,
   sheet,
+  isOnComputer,
   onWalk,
 }: {
   /** A panel takes the right side. */
@@ -717,22 +724,26 @@ function Hints({
   isAimed: boolean;
   /** What the mouse is on, when that is a sheet on the whiteboard. */
   sheet?: string;
+  /** The mouse is on a computer. */
+  isOnComputer: boolean;
   onWalk: () => void;
 }) {
   const hasMouse: boolean = useMedia('(pointer: fine)');
   const help: string = sheet
     ? `${sheet}: click to read`
-    : isAimed
-      ? `Click to see the work, E to slap${isWalking ? ' when close' : ''}`
-      : !isWalking
-        ? hasMouse
-          ? 'Drag to move, right-drag to turn, scroll to zoom'
-          : 'Drag to move, two fingers to turn and zoom'
-        : hasMouse
-          ? isLocked
-            ? 'W A S D to walk, E to slap who is close, Esc to free the mouse'
-            : 'W A S D to walk and look round, E to slap who is close'
-          : 'Tap the floor to walk, drag to look round';
+    : isOnComputer
+      ? 'Click to open the log'
+      : isAimed
+        ? `Click to see the work, E to slap${isWalking ? ' when close' : ''}`
+        : !isWalking
+          ? hasMouse
+            ? 'Drag to move, right-drag to turn, scroll to zoom'
+            : 'Drag to move, two fingers to turn and zoom'
+          : hasMouse
+            ? isLocked
+              ? 'W A S D to walk, E to slap who is close, Esc to free the mouse'
+              : 'W A S D to walk and look round, E to slap who is close'
+            : 'Tap the floor to walk, drag to look round';
 
   return (
     <div
@@ -769,7 +780,17 @@ function Office() {
   const shown: TicketSummary[] = past?.tickets ?? tickets;
   const cast: Cast = useCast(shown, pipeline);
   const open = useOpen();
-  const { ticketId, agent: agentKey, isReading, isLibrary, artifactId, mode, show } = open;
+  const {
+    ticketId,
+    agent: agentKey,
+    isReading,
+    isLibrary,
+    artifactId,
+    mode,
+    logOf,
+    logRoom,
+    show,
+  } = open;
   const since: number = useLastVisit();
   const [followed, setFollowed] = useState<string>();
   const now: number = useNow();
@@ -795,7 +816,7 @@ function Office() {
     // In a replay a click follows a ticket; a tour and the TV go their own way.
     if (mode) {
       const held: string | undefined =
-        pick?.kind === 'member'
+        pick?.kind === 'member' || pick?.kind === 'computer'
           ? cast.members.find(({ key }) => key === pick.key)?.ticket?.id
           : pick?.kind === 'ticket'
             ? pick.id
@@ -807,7 +828,9 @@ function Office() {
     if (pick.kind === 'library') return show({ library: '1' });
     if (pick.kind === 'artifact') return openArtifact(pick.id);
     const member: Member | undefined =
-      pick.kind === 'member' ? cast.members.find(({ key }) => key === pick.key) : undefined;
+      pick.kind === 'ticket' ? undefined : cast.members.find(({ key }) => key === pick.key);
+    if (pick.kind === 'computer' && member?.ticket)
+      return show({ log: member.ticket.id, room: member.room });
     // Who waits for you, or stands still, needs the ticket's own panel: that has the buttons.
     const needsYou: boolean = member?.mood === 'wait' || member?.mood === 'stuck';
     if (pick.kind === 'ticket') show({ ticket: pick.id });
@@ -825,11 +848,13 @@ function Office() {
   const member: Member | undefined = cast.members.find(({ key }) => key === agentKey);
   const read = useTicketQuietly(ticket?.id);
   const plan: ArtifactSummary | undefined = latestPlan(read.ticket);
+  const logged: Ticket | undefined = useTicketQuietly(logOf).ticket;
+  const loggedRun: RunSummary | undefined = logRoom && runOf(logged, logRoom);
   const library = useLibrary(world, stage, tickets);
   const artifact: ListedArtifact | undefined = library.listed?.find(({ id }) => id === artifactId);
   const isListOpen: boolean = isLibrary && !ticket && !member;
   const isOpen: boolean = !!ticket || !!member || isListOpen;
-  const isArtifactOpen: boolean = !!artifact;
+  const isOverPage: boolean = !!artifact || !!loggedRun;
   /** A tour and a replay have their words at the bottom. */
   const hasBar: boolean = mode === 'tour' || mode === 'replay';
   const isReaderOpen: boolean = isReading && !!ticket && !!plan;
@@ -873,9 +898,9 @@ function Office() {
     if (!world) return;
     world.cover(isOpen && !isNarrow ? PANEL_PX : 0, isOpen && isNarrow ? 0.55 : hasBar ? 0.2 : 0);
     // The mouse is needed for what just opened.
-    if (isOpen || isArtifactOpen) world.unlock();
+    if (isOpen || isOverPage) world.unlock();
     else world.relock();
-  }, [world, isOpen, isArtifactOpen, isNarrow, hasBar]);
+  }, [world, isOpen, isOverPage, isNarrow, hasBar]);
   const pointed: string | undefined = hovered?.kind === 'artifact' ? hovered.id : undefined;
   useEffect(() => world?.point(pointed), [world, pointed]);
   useEffect(() => {
@@ -937,7 +962,7 @@ function Office() {
     id ? cast.members.find((m) => m.ticket?.id === id)?.key : undefined;
   // Who is pointed at, be it by the papers in their hands.
   const aimedAt: string | undefined =
-    hovered?.kind === 'member'
+    hovered?.kind === 'member' || hovered?.kind === 'computer'
       ? hovered.key
       : holderOf(hovered?.kind === 'ticket' ? hovered.id : undefined);
   const sheet: ListedArtifact | undefined = library.listed?.find(({ id }) => id === pointed);
@@ -1113,6 +1138,7 @@ function Office() {
                 isLocked={isLocked}
                 isAimed={!!aimedAt}
                 sheet={sheet?.name}
+                isOnComputer={hovered?.kind === 'computer'}
                 onWalk={toggleWalk}
               />
             )}
@@ -1185,6 +1211,14 @@ function Office() {
             </>
           }
           className="w-[min(860px,94vw)]"
+        />
+      )}
+      {logged && loggedRun && (
+        <RunLogDialog
+          key={loggedRun.id}
+          ticketId={logged.id}
+          run={loggedRun}
+          onClose={() => show()}
         />
       )}
       {isReaderOpen && ticket && plan && (
