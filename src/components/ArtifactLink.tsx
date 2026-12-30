@@ -1,11 +1,14 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useArtifact } from '../api/queries';
 import type { ArtifactSummary } from '../api/types';
 import { isLink, linkIn, openable, tableIn } from '../lib/artifacts';
+import { cx } from '../lib/format';
+import { setPref, usePref } from '../lib/prefs';
 import { altOf } from '../lib/screenshots';
 import { Dialog } from './Dialog';
 import { Markdown } from './Markdown';
+import { PlanContents, PlanText } from './PlanText';
 import { Picture } from './Screenshots';
 import { Icon } from './ui';
 
@@ -115,7 +118,10 @@ export function ArtifactContent({ id, modified }: { id: string; modified?: strin
     );
 
   if (link) return <LinkCard link={link} />;
-  return table ? <DataTable rows={table} /> : <Markdown>{data.content}</Markdown>;
+  if (table) return <DataTable rows={table} />;
+  // NOTE: a key, so what was folded in one plan is not folded in the next.
+  if (data.type === 'plan') return <PlanText key={id}>{data.content}</PlanText>;
+  return <Markdown>{data.content}</Markdown>;
 }
 
 /** The way to an artifact on the Artifacts page, where it has its tickets, its edit and its URL. */
@@ -125,6 +131,60 @@ export function OpenInArtifacts({ id }: { id: string }) {
       Open in Artifacts
       <Icon name="arrow" size={11} />
     </Link>
+  );
+}
+
+const FULL: string = 'full';
+
+/** An artifact over the page, or on all of it. The size someone picks stays for the next one. */
+export function ArtifactDialog({
+  artifact: { id, name },
+  onClose,
+  header,
+  className,
+}: {
+  artifact: Pick<ArtifactSummary, 'id' | 'name'>;
+  onClose: () => void;
+  header?: ReactNode;
+  /** How it looks when it is not on the whole page. */
+  className: string;
+}) {
+  const isFull: boolean = usePref('artifact') === FULL;
+  const { data } = useArtifact(id);
+  const box = useRef<HTMLDivElement>(null);
+  const isPlan: boolean = data?.type === 'plan' && !isLink(data.content);
+  const isWide: boolean = data?.type === 'data' || data?.type === 'image';
+  const size: string = isFull ? 'Shrink' : 'Expand to the whole page';
+
+  return (
+    <Dialog
+      title={name}
+      onClose={onClose}
+      className={isFull ? 'tk-full' : className}
+      header={
+        <>
+          {header}
+          <button
+            type="button"
+            aria-label={size}
+            title={size}
+            className="tk-icon"
+            onClick={() => setPref('artifact', isFull ? '' : FULL)}
+          >
+            <Icon name={isFull ? 'shrink' : 'expand'} />
+          </button>
+        </>
+      }
+    >
+      <div className="flex min-h-0 flex-1">
+        {isFull && isPlan && data && <PlanContents content={data.content} box={box} />}
+        <div ref={box} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5.5 pt-5.5 pb-10">
+          <div className={cx(isFull && !isWide && 'mx-auto max-w-[760px]')}>
+            <ArtifactContent id={id} />
+          </div>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 
@@ -148,16 +208,12 @@ export function ArtifactLink({
         {children}
       </button>
       {open && (
-        <Dialog
-          title={artifact.name}
+        <ArtifactDialog
+          artifact={artifact}
           onClose={() => setOpen(false)}
           header={<OpenInArtifacts id={artifact.id} />}
           className="w-[min(860px,94vw)]"
-        >
-          <div className="min-h-0 overflow-y-auto p-4">
-            <ArtifactContent id={artifact.id} />
-          </div>
-        </Dialog>
+        />
       )}
     </>
   );

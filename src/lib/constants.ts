@@ -25,6 +25,10 @@ export const PRIVATE_IPV6: RegExp = /^\[(::1?\]|::ffff:|f[cd]|fe[89ab])/;
 
 // NOTE: a run's last batch of events can arrive just after its end.
 export const RUN_LOG_SETTLE_MS: number = 30_000;
+// NOTE: forge answers only what is new, and only a log on screen asks.
+export const RUN_LOG_POLL_MS: number = 1000;
 export const LAST_ACTIVITY_TICK_MS: number = 1000;
 // NOTE: a scroll position at the end of the log can be a fraction off it.
 export const LOG_END_SLACK_PX: number = 8;
+// NOTE: a log and a raw result are on black, in the light theme too: `dark` gives what is in it the dark tokens.
+export const TERMINAL: string = 'dark bg-(--tk-lane) text-ink';

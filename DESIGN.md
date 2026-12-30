@@ -70,7 +70,7 @@ Geist for everything. Geist Mono for ticket keys, code and small counts. Sentenc
 | Card or row title                          | `text-subtitle` (14px), `font-medium`                          |
 | Text, buttons, fields                      | `text-body` (13px); a button is `font-medium`                  |
 | Details under a title, dates, captions     | `text-[12.5px]` or `text-caption` (12px), `text-muted`         |
-| Ticket keys, badges, initials              | `text-micro` (11px)                                            |
+| Ticket keys, badges, initials, a run's log | `text-micro` (11px)                                            |
 
 - Do not add another size. Make something stand out with weight or colour first.
 - Write sizes as in the design. The build makes the whole UI 1.1 times bigger (`src/lib/scale.ts`), so a 13px text measures 14.3px in the browser. That is not a mistake to fix. A size in a `style` or an SVG goes through `rem()`.
@@ -81,6 +81,7 @@ Geist for everything. Geist Mono for ticket keys, code and small counts. Sentenc
 - Lists are rows with a hairline between them, not a stack of cards. Cards are for things that move or open, such as tickets.
 - Corners: 6px for small buttons and row hovers, 7px for buttons and fields, 8px for cards, 10px for toasts and panels, 14px for the search window. Round only for people, agents and marks.
 - Depth is a hairline ring and a faint shadow (`--tk-ring`, `--tk-shadow`). Only what floats over the page gets `--tk-lift`.
+- A run's log and its raw result are black with the dark tokens, in the light theme too.
 - One dashed line means a cut or a path. Do not use it as a plain border.
 
 ## Parts
