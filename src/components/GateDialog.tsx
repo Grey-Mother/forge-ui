@@ -92,14 +92,35 @@ const hasScreenshots = ({ artifacts = [], gate }: Decided): boolean =>
 
 const hasAny = (plans: ArtifactSummary[]): boolean => plans.length > 0;
 
+const isSame = (a: ArtifactSummary, b: ArtifactSummary): boolean => a.id === b.id;
+
+// NOTE: forge builds the plan attached last, which is not always the newest an agent wrote.
+function decisionOn(plans: ArtifactSummary[], versions: PlanVersion[]): string | undefined {
+  const built: ArtifactSummary | undefined = plans.at(-1);
+  const [newest]: PlanVersion[] = versions;
+  if (!built || !newest) return undefined;
+  if (isSame(built, newest.plan)) {
+    const latest: string = `${newest.label}, the newest`;
+    const said: string | undefined = hasOlder(versions) ? latest : undefined;
+
+    return said;
+  }
+
+  const version: PlanVersion | undefined = versions.find(({ plan }) => isSame(plan, built));
+  const attached: string = `${version?.label ?? built.name}, the plan attached last`;
+
+  return attached;
+}
+
 function PlansUnderReview({ ticket }: { ticket: Decided }): ReactNode {
   const plans: ArtifactSummary[] = (ticket.artifacts ?? []).filter(isPlan);
   const attached: ArtifactSummary[] = plans.filter((p) => !isAgentPlan(p));
   const versions: PlanVersion[] = planVersionsOf(ticket);
+  const decision: string | undefined = decisionOn(plans, versions);
   return hasAny(plans) ? (
     <div className="grid grid-cols-1 gap-1.5">
-      {hasOlder(versions) && (
-        <p className="text-body">Your decision is about {versions[0]?.label}, the newest.</p>
+      {decision && (
+        <p className="text-body [overflow-wrap:anywhere]">Your decision is about {decision}.</p>
       )}
       <PlanVersions versions={versions} />
       {hasAny(attached) && <ArtifactList artifacts={attached} />}

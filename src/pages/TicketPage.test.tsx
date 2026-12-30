@@ -947,6 +947,39 @@ describe('the plans of a ticket', () => {
       expect(dialog.getByText('Plan v1')).not.toBeVisible();
     });
 
+    it.each([
+      {
+        name: 'one a person attached after several',
+        artifacts: [...PLANS, plan(4, { name: 'My own plan', user_id: 'maya' })],
+        says: 'Your decision is about My own plan, the plan attached last.',
+      },
+      {
+        name: 'one a person attached after a single one',
+        artifacts: [plan(3), plan(4, { name: 'My own plan', user_id: 'maya' })],
+        says: 'Your decision is about My own plan, the plan attached last.',
+      },
+      {
+        name: 'an older one that was attached again',
+        artifacts: [plan(2), plan(3), plan(1)],
+        says: 'Your decision is about Plan v1, the plan attached last.',
+      },
+      {
+        name: 'the newest when a person attached one before it',
+        artifacts: [plan(1), plan(2, { name: 'My own plan', user_id: 'maya' }), plan(3)],
+        says: 'Your decision is about Plan v2, the newest.',
+      },
+      {
+        name: 'the newest when a design was attached after it',
+        artifacts: [...PLANS, plan(4, { name: 'The design', type: 'design' })],
+        says: 'Your decision is about Plan v3, the newest.',
+      },
+    ])('name the plan forge builds: $name', async ({ artifacts, says }) => {
+      const dialog = await decideOn('plan_approval', artifacts);
+      const sentence: HTMLElement = dialog.getByText(/Your decision is about/);
+      expect(sentence).toHaveTextContent(says);
+      expect(sentence).toBeVisible();
+    });
+
     it('list what a person attached after them, and no design', async () => {
       const byPerson = plan(3, { id: 'own', name: 'My own plan', user_id: 'maya' });
       const design = plan(3, { id: 'design', name: 'The design', type: 'design' });
