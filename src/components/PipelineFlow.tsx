@@ -693,6 +693,8 @@ export function PipelineFlow({
               node={selected}
               read={selected.run && reads.get(selected.run.id)}
               isLatest={nodes.findLast((n) => n.station === selected.station) === selected}
+              // NOTE: so the page does not go on to the next run under an open log.
+              onEnlarge={() => pickNode(selected)}
             />
           )}
           <StationCosts ticket={ticket} />

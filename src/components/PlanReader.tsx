@@ -1,5 +1,4 @@
 import {
-  memo,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -14,21 +13,13 @@ import { isLink } from '../lib/artifacts';
 import { cx } from '../lib/format';
 import { isStill, useMedia } from '../lib/media';
 import * as Plan from '../lib/planComments';
+import { goToLine } from '../lib/planSections';
 import { rem } from '../lib/scale';
 import { useEscape } from '../lib/shortcut';
 import { ArtifactContent, OpenInArtifacts } from './ArtifactLink';
-import { Markdown } from './Markdown';
+import { PlanContents, PlanText } from './PlanText';
 import { PLAN_UNREAD, ReadProblem, isPlanCurrent, isRepeat, useDecision } from './TicketPanel';
 import { Icon } from './ui';
-
-// NOTE: kept out of every keystroke in a comment, so the words picked in it stay picked.
-const PlanText = memo(function PlanText({ children }: { children: string }) {
-  return (
-    <Markdown numbered className="text-[14.5px] leading-[1.6] text-(--tk-text)">
-      {children}
-    </Markdown>
-  );
-});
 
 const HIGHLIGHT: string = 'plan-comment';
 const HIGHLIGHT_OPEN: string = 'plan-comment-open';
@@ -131,6 +122,14 @@ function useLevel(
 
   // NOTE: no dependencies, since a comment grows as it is typed.
   useLayoutEffect(level);
+
+  // NOTE: a section that opens or folds moves the words. Its event does not bubble, so it is caught.
+  useEffect(() => {
+    const box: HTMLElement | null = plan.current;
+    box?.addEventListener('toggle', level, true);
+
+    return () => box?.removeEventListener('toggle', level, true);
+  });
 
   return level;
 }
@@ -373,18 +372,6 @@ function besideOf(e: ReactPointerEvent<HTMLElement>): PartBeside | undefined {
   return { part, top };
 }
 
-/** The room left above a line the plan scrolls to. */
-const LINE_ROOM: number = 14;
-
-function scrollToLine(box: HTMLElement | null, line: number): void {
-  const part = box?.querySelector<HTMLElement>(`[data-line="${line}"]`);
-  if (!box || !part) return;
-  const top: number =
-    part.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - LINE_ROOM;
-
-  box.scrollTo({ top, behavior: isStill() ? 'auto' : 'smooth' });
-}
-
 /** Scrolls the plan until the open comment is above the form under the rail. */
 function showComment(plan: HTMLElement | null, rail: HTMLElement | null, id?: number): void {
   const card: Element | null | undefined = rail?.querySelector(`[data-comment="${id}"]`);
@@ -511,6 +498,7 @@ function Reading({
 
   return (
     <div className="flex min-h-0 flex-1 max-[899px]:flex-col">
+      {content !== undefined && <PlanContents content={content} box={plan} />}
       {/* NOTE: the words themselves are read and picked here; the comments on them are the buttons beside. */}
       {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events */}
       <div
@@ -598,7 +586,7 @@ function Reading({
                     open={c.id === open}
                     onOpen={() => {
                       setOpen(c.id);
-                      scrollToLine(plan.current, c.line);
+                      goToLine(plan.current, c.line);
                     }}
                     onText={(text) => write(c.id, text)}
                     onDelete={() => remove(c.id)}

@@ -147,6 +147,25 @@ it('opens an artifact in a drawer, and closes it back to its card', async () => 
   expect(screen.getByRole('button', { name: 'Open ↗' }).closest('[inert]')).toBeNull();
 });
 
+it('goes to the ticket of an artifact', async () => {
+  fireEvent.click(await screen.findByRole('button', { name: /Flow metrics/ }));
+  const link = await screen.findByRole('link', { name: /GM-017/ });
+  expect(link).toHaveAttribute('href', '/tickets/t1');
+});
+
+it('puts an artifact on the whole page, and the next one too', async () => {
+  fireEvent.click(await screen.findByRole('button', { name: /Runs and cost/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Open ↗' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Expand to the whole page' }));
+  const full = screen.getByRole('dialog');
+  expect(full).toHaveClass('tk-full');
+  fireEvent.click(within(full).getByRole('button', { name: 'Close' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open ↗' }));
+  expect(screen.getByRole('dialog')).toHaveClass('tk-full');
+  fireEvent.click(screen.getByRole('button', { name: 'Shrink' }));
+  expect(screen.getByRole('dialog')).not.toHaveClass('tk-full');
+});
+
 it('edits an artifact, and keeps what was typed when the card closes', async () => {
   fireEvent.click(await screen.findByRole('button', { name: /Runs and cost/ }));
   await screen.findByRole('cell', { name: 'Plan' });
