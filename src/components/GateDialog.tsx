@@ -3,6 +3,7 @@ import type { DecideGate, PullRequest, PullRequestKey, RunSummary, Ticket } from
 import { hasOlder, isAgentPlan, isPlan, planVersionsOf } from '../lib/planVersions';
 import { moveOutcome, partialOutcome, plainReason, pullName } from '../lib/board';
 import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
+import { ArtifactList, PullList, type PullChoice } from './RunDetail';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useDecideGate, useUnsent } from '../api/queries';
 import { Field, invalidIf, useProblems } from './Field';
@@ -13,11 +14,10 @@ import { GATE_DECISIONS } from '../api/types';
 import { ago, cx, money } from '../lib/format';
 import { nudge } from '../lib/nudge';
 import { GATE_LABEL, STATION_LABEL } from '../lib/pipeline';
-import { ArtifactList, PullList, type PullChoice } from './RunDetail';
 import { isScreenshot } from '../lib/screenshots';
+import { PlanVersions } from './PlanVersions';
 import { toast } from '../lib/toast';
 import { Dialog } from './Dialog';
-import { PlanVersions } from './PlanVersions';
 import { Screenshots } from './Screenshots';
 import { Icon, StatusBadge } from './ui';
 
