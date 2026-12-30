@@ -142,7 +142,8 @@ function Artifacts({
   return (
     <Cut title="Artifacts">
       {newest && rowOf(newest)}
-      <OlderPlans key={newest?.plan.id} count={older.length}>
+      {/* NOTE: not the bare id, which is the key of the newest row beside it. */}
+      <OlderPlans key={`older than ${newest?.plan.id}`} count={older.length}>
         {older.map(rowOf)}
       </OlderPlans>
       {others.map((a) => (

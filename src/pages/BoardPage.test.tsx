@@ -1650,6 +1650,32 @@ describe('while forge has yet to answer', () => {
       expect(made.getByText('1 not sent').closest('button')).toBe(newest);
     });
 
+    it.each([
+      { had: 1, row: PLANS[0]!.name, fold: '1 older plan', rows: ['Plan v2', 'Plan v1'] },
+      { had: 2, row: 'Plan v2', fold: '2 older plans', rows: ['Plan v3', 'Plan v2', 'Plan v1'] },
+    ])('moves the newest of $had into the fold when a newer one arrives', async (arrival) => {
+      const { had, row, fold, rows } = arrival;
+      let read: Ticket = { ...READ_PLANNED, artifacts: PLANS.slice(0, had), gates: [] };
+      answering((url) => {
+        if (isList(url)) return listOf(PLANNED);
+
+        return isTicket(url, 'GM-002') ? json(read) : undefined;
+      });
+
+      const client = renderBoard('/?ticket=GM-002');
+      const panel = await openTicket();
+      const region: HTMLElement = await panel.findByRole('region', { name: 'Artifacts' });
+      const made: Within = within(region);
+      expect(made.getByRole('button', { name: row })).toBeVisible();
+      read = { ...read, artifacts: PLANS.slice(0, had + 1) };
+      await act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
+      expect(await made.findByText(fold)).toBeVisible();
+      const buttons: HTMLElement[] = made.getAllByRole('button', { hidden: true });
+      const labels: (string | null)[] = buttons.map(({ textContent }) => textContent);
+      expect(labels).toEqual(rows);
+      expect(made.getByText('Plan v1')).not.toBeVisible();
+    });
+
     it('opens an older one from the fold in a dialog, with its own content', async () => {
       const user = userEvent.setup();
       const made = await openWith(PLANS);
