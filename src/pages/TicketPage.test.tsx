@@ -886,6 +886,7 @@ describe('the plans of a ticket', () => {
         (now) => now && { ...now, artifacts: [...PLANS, plan(4)] },
       );
     });
+
     expect(await list.findByText('3 older plans')).toBeInTheDocument();
     expect(shownIn(list)).toEqual(['Plan v4']);
   });
@@ -913,7 +914,10 @@ describe('the plans of a ticket', () => {
       renderTicket({ artifacts, gate: open, gates: [...GATES.slice(0, 2), open] });
       await user.click(await screen.findByRole('button', { name: 'Decide' }));
 
-      return within(screen.getByRole('dialog'));
+      const dialog: HTMLElement = screen.getByRole('dialog');
+      const scope: Within = within(dialog);
+
+      return scope;
     };
 
     it('say that the decision is about the newest', async () => {

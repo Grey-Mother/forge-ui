@@ -139,7 +139,6 @@ export function ArtifactLink({
   className?: string;
   /** What to click, when that is not its name. */
   children?: ReactNode;
-  /** Its tooltip. */
   title?: string;
 }) {
   const [open, setOpen] = useState(false);

@@ -1,6 +1,6 @@
 import type { ArtifactSummary, Gate, GateKind } from '../api/types';
+import { planVersionsOf, type PlanVersion } from './planVersions';
 import { describe, expect, it } from 'vitest';
-import { planVersionsOf } from './planVersions';
 
 describe('the versions of a plan', () => {
   const minute = (m: number): string => new Date(Date.UTC(2026, 11, 20, 10, m)).toISOString();
@@ -83,6 +83,12 @@ describe('the versions of a plan', () => {
       versions: ['Plan v2 | plan 20 | approved', 'Plan v1 | plan 10 | -'],
     },
     {
+      name: 'keeps the order of forge for plans of the same moment',
+      artifacts: [plan(10), { ...plan(10), id: 'plan 10, again' }],
+      gates: [gate(11, 'approved')],
+      versions: ['Plan v2 | plan 10, again | approved', 'Plan v1 | plan 10 | -'],
+    },
+    {
       name: 'ignores the other kinds of gate',
       artifacts: [plan(10)],
       gates: [gate(11, 'approved', 'code_review'), gate(12, 'open', 'budget')],
@@ -112,7 +118,7 @@ describe('the versions of a plan', () => {
     { name: 'the open gate', open: { gate: gate(21, 'open') }, statuses: ['open', undefined] },
     { name: 'nothing', open: {}, statuses: [undefined, undefined] },
   ])('goes by $name when an older forge sends no gates', ({ open, statuses }) => {
-    const versions = planVersionsOf({ artifacts: [plan(10), plan(20)], ...open });
+    const versions: PlanVersion[] = planVersionsOf({ artifacts: [plan(10), plan(20)], ...open });
     expect(versions.map(({ status }) => status)).toEqual(statuses);
   });
 });

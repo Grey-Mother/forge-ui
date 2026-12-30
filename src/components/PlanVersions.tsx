@@ -1,13 +1,12 @@
-import type { ReactNode } from 'react';
 import type { PlanVersion } from '../lib/planVersions';
 import { ArtifactLink } from './ArtifactLink';
 import { GATE_STATUS } from './GateDetail';
+import type { ReactNode } from 'react';
 import { Icon } from './ui';
 
-/** What was decided on a plan. Nothing for one nobody was asked about. */
 export function PlanStatus({ status }: Pick<PlanVersion, 'status'>): ReactNode {
   if (!status) return null;
-  const { says, color } = GATE_STATUS[status];
+  const { says, color }: { says: string; color: string } = GATE_STATUS[status];
 
   return (
     <span className="text-muted ml-auto flex flex-none items-center gap-1.5 text-caption whitespace-nowrap">
@@ -19,7 +18,6 @@ export function PlanStatus({ status }: Pick<PlanVersion, 'status'>): ReactNode {
 
 const isOne = (count: number): boolean => count === 1;
 
-/** The plans before the newest one, behind a native disclosure. */
 export function OlderPlans({ count, children }: { count: number; children: ReactNode }): ReactNode {
   if (!count) return null;
 
@@ -45,13 +43,12 @@ function PlanRow({ version: { plan, label, status } }: { version: PlanVersion })
   );
 }
 
-/** The agents' plans of a ticket: the newest, and the older ones folded away. */
 export function PlanVersions({ versions }: { versions: PlanVersion[] }): ReactNode {
   const [newest, ...older]: PlanVersion[] = versions;
   if (!newest) return null;
 
   return (
-    <div className="grid grid-cols-1 gap-1.5">
+    <>
       <ul>
         <PlanRow version={newest} />
       </ul>
@@ -63,6 +60,6 @@ export function PlanVersions({ versions }: { versions: PlanVersion[] }): ReactNo
           ))}
         </ul>
       </OlderPlans>
-    </div>
+    </>
   );
 }

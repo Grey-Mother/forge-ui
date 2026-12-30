@@ -90,17 +90,19 @@ type Decided = Pick<
 const hasScreenshots = ({ artifacts = [], gate }: Decided): boolean =>
   gate?.kind === 'code_review' && artifacts.some(isScreenshot);
 
+const hasAny = (plans: ArtifactSummary[]): boolean => plans.length > 0;
+
 function PlansUnderReview({ ticket }: { ticket: Decided }): ReactNode {
   const plans: ArtifactSummary[] = (ticket.artifacts ?? []).filter(isPlan);
   const attached: ArtifactSummary[] = plans.filter((p) => !isAgentPlan(p));
   const versions: PlanVersion[] = planVersionsOf(ticket);
-  return plans.length ? (
+  return hasAny(plans) ? (
     <div className="grid grid-cols-1 gap-1.5">
       {hasOlder(versions) && (
         <p className="text-body">Your decision is about {versions[0]?.label}, the newest.</p>
       )}
       <PlanVersions versions={versions} />
-      {attached.length > 0 && <ArtifactList artifacts={attached} />}
+      {hasAny(attached) && <ArtifactList artifacts={attached} />}
     </div>
   ) : (
     <Link

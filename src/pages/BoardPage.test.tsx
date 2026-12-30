@@ -1619,7 +1619,10 @@ describe('while forge has yet to answer', () => {
       renderBoard('/?ticket=GM-002');
       const panel = await openTicket();
 
-      return within(await panel.findByRole('region', { name: 'Artifacts' }));
+      const region: HTMLElement = await panel.findByRole('region', { name: 'Artifacts' });
+      const scope: Within = within(region);
+
+      return scope;
     };
 
     const readIds = (): string[] =>
@@ -1658,6 +1661,25 @@ describe('while forge has yet to answer', () => {
       await user.click(made.getByRole('button', { name: 'Plan v1' }));
       expect(await screen.findByRole('dialog', { name: PLANS[0]!.name })).toBeInTheDocument();
       expect(readIds()).toEqual(['/api/v1/artifacts/agent-1']);
+    });
+
+    it('opens an older one in the reader when it was attached last, as forge builds that', async () => {
+      const user = userEvent.setup();
+      const made = await openWith([planOf(2), planOf(1)]);
+      await user.click(made.getByText('1 older plan'));
+      await user.click(made.getByRole('button', { name: /^Plan v1/ }));
+      expect(await screen.findByRole('region', { name: 'Plan for GM-002' })).toBeInTheDocument();
+      expect(readIds()).toEqual(['/api/v1/artifacts/agent-1']);
+    });
+
+    it('lists a design after the plans, outside the fold', async () => {
+      const design: ArtifactSummary = { ...planOf(1), id: 'd1', type: 'design', name: 'Look' };
+      const made = await openWith([design, ...PLANS]);
+      expect(made.getByRole('button', { name: 'Look' })).toBeVisible();
+      const labels = made
+        .getAllByRole('button', { hidden: true })
+        .map(({ textContent }) => textContent);
+      expect(labels).toEqual(['Plan v3needs a person', 'Plan v2', 'Plan v1', 'Look']);
     });
 
     it('keeps the name of one a person attached last, which opens in the reader', async () => {

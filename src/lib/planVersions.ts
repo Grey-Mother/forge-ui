@@ -14,6 +14,7 @@ type Created = Pick<ArtifactSummary, 'created'>;
 export const isPlan = ({ type }: ArtifactSummary): boolean => type === 'plan';
 export const isAgentPlan = (artifact: ArtifactSummary): boolean =>
   isPlan(artifact) && isAgent(artifact);
+
 export const hasOlder = (versions: PlanVersion[]): boolean => versions.length > 1;
 const isPlanGate = ({ kind }: OpenGate): boolean => kind === 'plan_approval';
 const isSingle = (plans: ArtifactSummary[]): boolean => plans.length === 1;
@@ -38,16 +39,17 @@ function statusesOf(plans: ArtifactSummary[], gates: Gate[]): Map<string, Gate['
   return statuses;
 }
 
-/** The agents' plans of a ticket with what was decided on each, the newest first. */
 export function planVersionsOf(ticket: Planned): PlanVersion[] {
   const plans: ArtifactSummary[] = (ticket.artifacts ?? []).filter(isAgentPlan).sort(byAge);
   const gates: Gate[] = gatesOf(ticket);
   const statuses: Map<string, Gate['status']> = statusesOf(plans, gates);
-  const versions: PlanVersion[] = plans.map((plan, i) => ({
-    plan,
-    label: isSingle(plans) ? plan.name : `Plan v${i + 1}`,
-    status: statuses.get(plan.id),
-  }));
+  const versions: PlanVersion[] = plans.map((plan, i) => {
+    const status: Gate['status'] | undefined = statuses.get(plan.id);
+    const label: string = isSingle(plans) ? plan.name : `Plan v${i + 1}`;
+    const version: PlanVersion = { plan, label, ...(status && { status }) };
+
+    return version;
+  });
 
   const newestFirst: PlanVersion[] = versions.reverse();
 
