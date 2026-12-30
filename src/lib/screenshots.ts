@@ -21,7 +21,7 @@ export const isScreenshot = (artifact: ArtifactSummary): artifact is Screenshot 
 const isBuild = ({ station }: RunSummary): boolean => station === 'build';
 const isBeforeAnyBuild = (at: number): boolean => at < 0;
 const hasSeveral = (builds: RunSummary[]): boolean => builds.length > 1;
-const timeOf = ({ created }: { created: string }): number => Date.parse(created);
+export const timeOf = ({ created }: { created: string }): number => Date.parse(created);
 const isLater = (shot: Screenshot, kept: Screenshot): boolean => timeOf(shot) >= timeOf(kept);
 
 export const captionOf = ({ screen, size }: Pick<ArtifactImage, 'screen' | 'size'>): string =>
