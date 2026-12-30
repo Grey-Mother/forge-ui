@@ -891,6 +891,25 @@ describe('the plans of a ticket', () => {
     expect(shownIn(list)).toEqual(['Plan v4']);
   });
 
+  it('close an open one when a newer one arrives, and never show that in its place', async () => {
+    const user = userEvent.setup();
+    const client = renderTicket({ artifacts: PLANS, gates: GATES });
+    const list = await made();
+    await user.click(list.getByRole('button', { name: 'Plan v3' }));
+    expect(await screen.findByRole('dialog', { name: PLANS[2]!.name })).toBeInTheDocument();
+    act(() => {
+      client.setQueryData<Ticket>(
+        ['tickets', 't1'],
+        (now) => now && { ...now, artifacts: [...PLANS, plan(4)] },
+      );
+    });
+
+    expect(await list.findByText('Plan v4')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const read = vi.mocked(fetch).mock.calls.map(([url]) => url);
+    expect(read).not.toContain('/api/v1/artifacts/plan-4');
+  });
+
   it('keep the name of a single one, and fold nothing', async () => {
     renderTicket({ artifacts: [plan(1)], gates: [] });
     const list = await made();

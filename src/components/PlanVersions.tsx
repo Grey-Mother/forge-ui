@@ -50,7 +50,8 @@ export function PlanVersions({ versions }: { versions: PlanVersion[] }): ReactNo
   return (
     <>
       <ul>
-        <PlanRow version={newest} />
+        {/* NOTE: by its plan, so that an open one never turns into a newer one. */}
+        <PlanRow key={newest.plan.id} version={newest} />
       </ul>
       {/* NOTE: by the newest plan, so that the fold closes when another one arrives. */}
       <OlderPlans key={newest.plan.id} count={older.length}>
