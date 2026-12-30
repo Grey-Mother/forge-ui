@@ -10,11 +10,10 @@ describe('the versions of a plan', () => {
     return iso;
   };
 
-  // NOTE: named by its minute, so that a failed test can be read.
   const plan = (at: number, user_id: string = '*'): ArtifactSummary => ({
-    id: `plan ${at}`,
+    id: crypto.randomUUID(),
     type: 'plan',
-    name: `The plan of ${at}`,
+    name: `plan ${at}`,
     user_id,
     created: minute(at),
     modified: minute(at),
@@ -29,7 +28,7 @@ describe('the versions of a plan', () => {
 
   const read = (artifacts: ArtifactSummary[], gates: Gate[]): string[] =>
     planVersionsOf({ artifacts, gates }).map(
-      ({ plan: { id }, label, status }) => `${label} | ${id} | ${status ?? '-'}`,
+      ({ plan: { name }, label, status }) => `${label} | ${name} | ${status ?? '-'}`,
     );
 
   const SENT_BACK: Gate[] = [gate(11, 'changes_requested'), gate(21, 'changes_requested')];
@@ -45,7 +44,7 @@ describe('the versions of a plan', () => {
       name: 'keeps the name of a single plan',
       artifacts: [plan(10)],
       gates: [gate(11, 'approved')],
-      versions: ['The plan of 10 | plan 10 | approved'],
+      versions: ['plan 10 | plan 10 | approved'],
     },
     {
       name: 'numbers several by age, the newest first',
@@ -73,7 +72,7 @@ describe('the versions of a plan', () => {
       name: 'takes the latest of two gates, also when it is listed first',
       artifacts: [plan(10)],
       gates: [gate(15, 'approved'), gate(11, 'changes_requested')],
-      versions: ['The plan of 10 | plan 10 | approved'],
+      versions: ['plan 10 | plan 10 | approved'],
     },
     {
       name: 'tells a rejected plan from one that waits',
@@ -89,7 +88,7 @@ describe('the versions of a plan', () => {
     },
     {
       name: 'keeps the order of forge for plans of the same moment',
-      artifacts: [plan(10), { ...plan(10), id: 'plan 10, again' }],
+      artifacts: [plan(10), { ...plan(10), name: 'plan 10, again' }],
       gates: [gate(11, 'approved')],
       versions: ['Plan v2 | plan 10, again | approved', 'Plan v1 | plan 10 | -'],
     },
@@ -97,7 +96,7 @@ describe('the versions of a plan', () => {
       name: 'ignores the other kinds of gate',
       artifacts: [plan(10)],
       gates: [gate(11, 'approved', 'code_review'), gate(12, 'open', 'budget')],
-      versions: ['The plan of 10 | plan 10 | -'],
+      versions: ['plan 10 | plan 10 | -'],
     },
     {
       name: 'leaves out what a person attached, its number and its gate too',
@@ -109,7 +108,7 @@ describe('the versions of a plan', () => {
       name: 'leaves out what is no plan',
       artifacts: [{ ...plan(10), type: 'design' }, plan(20)],
       gates: [],
-      versions: ['The plan of 20 | plan 20 | -'],
+      versions: ['plan 20 | plan 20 | -'],
     },
   ])('$name', ({ artifacts, gates, versions }) => {
     const found: string[] = read(artifacts, gates);
