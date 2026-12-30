@@ -100,6 +100,23 @@ describe('Screenshots', () => {
     expect(read()).toEqual([after.id, earlier.id]);
   });
 
+  it('draws what it is given under each pair of the newest build only', async () => {
+    render(
+      <QueryClientProvider client={signedIn()}>
+        <Screenshots
+          artifacts={[earlier, before, after]}
+          runs={runs}
+          below={({ screen: of }) => <p>Under {of}</p>}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText('Earlier builds'));
+    const old: Within = within(await screen.findByRole('region', { name: 'Build #1' }));
+    expect(old.queryByText('Under Board')).toBeNull();
+    const newest: Within = within(screen.getByRole('region', { name: 'Build #2' }));
+    expect(newest.getAllByText('Under Board')).toHaveLength(1);
+  });
+
   it('keeps its place while an image loads', async () => {
     contents[after.id] = new Promise<Response>(() => {});
     show([before, after]);

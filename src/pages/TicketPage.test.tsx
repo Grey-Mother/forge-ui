@@ -1,7 +1,7 @@
 import { planComment, stubPlanComments, type ForgeComments } from '../test/helpers';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { OpenGate, PlanComment } from '../api/types';
+import type { OpenGate, PlanComment, Station } from '../api/types';
 import userEvent from '@testing-library/user-event';
 import { UNSENT_UNREAD } from '../lib/planComments';
 import { Suspense } from 'react';
@@ -312,6 +312,61 @@ describe('the pipeline', () => {
       expect(shown.getByText('posting to Slack')).toBeInTheDocument();
       expect(screen.getByText('Posting to Slack')).toBeInTheDocument();
       expect(screen.queryByText(/agent at work/)).not.toBeInTheDocument();
+    });
+  });
+
+  describe('at Check the UI', () => {
+    const BUILT: RunSummary[] = [
+      { ...TICKET.runs[0]!, created: '2026-12-08T09:00:00.000Z' },
+      { ...TICKET.runs[1]!, status: 'succeeded', created: '2026-12-08T09:30:00.000Z' },
+    ];
+    const OPEN: OpenGate = { id: 'g1', kind: 'ui_check', created: '2026-12-08T10:00:00.000Z' };
+    const WAITING: Partial<Ticket> = {
+      runs: BUILT,
+      gate: OPEN,
+      gates: [{ ...OPEN, status: 'open' }],
+      artifacts: [screenshot('after', { created: '2026-12-08T09:50:00.000Z' })],
+    };
+
+    it('shows the gate, and Decide opens the screenshots with their boxes', async () => {
+      const user = userEvent.setup();
+      renderTicket(WAITING);
+      const pipeline: Within = await pipelineOf();
+      expect(pipeline.getByRole('button', { name: /^Check the UI: / })).toBeInTheDocument();
+      expect(pipeline.getByText(/^Waiting for UI check, opened/)).toBeInTheDocument();
+      expect(screen.getByText('The screenshots are waiting for your check.')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Decide' }));
+      const dialog: Within = within(screen.getByRole('dialog', { name: 'Check the UI · GM-007' }));
+      expect(dialog.getByRole('textbox', { name: 'Comment on Board, desktop' })).toBeVisible();
+    });
+
+    it('offers nothing to decide to someone who cannot', async () => {
+      renderTicket(WAITING, { role: 'member' });
+      expect(
+        await screen.findByText('The screenshots are waiting for an approver’s check.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Decide' })).toBeNull();
+    });
+
+    it.each<{ status: Gate['status']; station: Station; says: string }>([
+      { status: 'approved', station: 'review', says: 'Review was asked to start.' },
+      { status: 'changes_requested', station: 'build', says: 'Went back to Build.' },
+    ])('says what forge did once $status', async ({ status, station, says }) => {
+      const user = userEvent.setup();
+      const decided: string = '2026-12-08T10:30:00.000Z';
+      const gates: Gate[] = [{ ...OPEN, status, decided, decided_by: 'jonas' }];
+      const next: RunSummary = { ...BUILT[1]!, id: 'next', station, created: decided };
+      renderTicket({ station, status: 'in_progress', runs: [...BUILT, next], gates });
+      const pipeline: Within = await pipelineOf();
+      await user.click(pipeline.getByRole('button', { name: /^Check the UI: .* by/ }));
+      expect(pipeline.getByRole('region', { name: 'Check the UI' })).toHaveTextContent(says);
+    });
+
+    it('is no step of a ticket without the gate', async () => {
+      renderTicket({ status: 'in_progress', runs: BUILT, gates: [] });
+      const pipeline: Within = await pipelineOf();
+      expect(pipeline.queryByRole('button', { name: /^Check the UI/ })).toBeNull();
+      expect(pipeline.getByRole('button', { name: /^Code review/ })).toBeInTheDocument();
     });
   });
 
