@@ -107,11 +107,13 @@ describe('the versions of a plan', () => {
       versions: ['The plan of 20 | plan 20 | -'],
     },
   ])('$name', ({ artifacts, gates, versions }) => {
-    expect(read(artifacts, gates)).toEqual(versions);
+    const found: string[] = read(artifacts, gates);
+    expect(found).toEqual(versions);
   });
 
   it('has none for a ticket without artifacts', () => {
-    expect(planVersionsOf({ gates: [APPROVED] })).toEqual([]);
+    const versions: PlanVersion[] = planVersionsOf({ gates: [APPROVED] });
+    expect(versions).toEqual([]);
   });
 
   it.each([
@@ -119,6 +121,7 @@ describe('the versions of a plan', () => {
     { name: 'nothing', open: {}, statuses: [undefined, undefined] },
   ])('goes by $name when an older forge sends no gates', ({ open, statuses }) => {
     const versions: PlanVersion[] = planVersionsOf({ artifacts: [plan(10), plan(20)], ...open });
-    expect(versions.map(({ status }) => status)).toEqual(statuses);
+    const found: (Gate['status'] | undefined)[] = versions.map(({ status }) => status);
+    expect(found).toEqual(statuses);
   });
 });
