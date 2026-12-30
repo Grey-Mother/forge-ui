@@ -1,7 +1,6 @@
 import { memo, useMemo, type RefObject } from 'react';
 import { cx } from '../lib/format';
-import type { Heading } from '../lib/planComments';
-import { goToLine, isForBuilder, sectionsOf } from '../lib/planSections';
+import { goToLine, isForBuilder, sectionsOf, type Heading } from '../lib/planSections';
 import { Markdown } from './Markdown';
 
 /** A plan to read: what a person decides on is open, what the build agent works from is folded. */

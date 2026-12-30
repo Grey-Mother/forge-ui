@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { foldedAt } from '../lib/planSections';
 import { PlanContents, PlanText } from './PlanText';
 
 const PLAN = [
@@ -49,4 +50,17 @@ it('opens what a person decides on, folds the rest, and opens a part that is pic
   expect(isOpen('No limit.')).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Fold all' }));
   expect(isOpen('Fewer calls.')).toBe(false);
+});
+
+it('says which title stands in for folded words', () => {
+  render(<Reading />);
+  const at = (words: string): string | null | undefined => {
+    const range: Range = document.createRange();
+    range.selectNodeContents(screen.getByText(words, { selector: 'details *' }).firstChild!);
+    return foldedAt(range)?.textContent;
+  };
+
+  expect(at('No limit.')).toBe('Current state');
+  expect(at('Current state')).toBeUndefined();
+  expect(at('Fewer calls.')).toBeUndefined();
 });
