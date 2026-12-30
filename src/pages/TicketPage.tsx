@@ -330,7 +330,6 @@ function useMoves(
   const act = useTicketAction();
   const [asked, setAsked] = useState<Board.Move>();
   const send = (move: Board.Move): void => act.mutate({ ticket, action: move.action, to: move.to });
-
   const plan: PlanMove = usePlanMove(menu, send);
   // NOTE: a confirm keeps the move it asked about, whatever the ticket does meanwhile.
   const onMove = (move: Board.Move): void => {

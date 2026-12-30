@@ -235,7 +235,7 @@ interface EditorChoice {
   actions: Action[];
 }
 
-/** What can be done with the comment being typed, or the answers once Delete asked. */
+// NOTE: once Delete asked, the actions are the answers to it.
 function useEditorChoice(writing: Plan.Writing, writer: Writer): EditorChoice {
   const [isArmed, setArmed] = useState<boolean>(false);
   // NOTE: only one that forge has is lost for good.
