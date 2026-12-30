@@ -93,7 +93,6 @@ const hasScreenshots = ({ artifacts = [], gate }: Decided): boolean =>
   gate?.kind === 'code_review' && artifacts.some(isScreenshot);
 
 const hasAny = (plans: ArtifactSummary[]): boolean => plans.length > 0;
-
 const isSame = (a: ArtifactSummary, b: ArtifactSummary): boolean => a.id === b.id;
 
 // NOTE: forge builds the plan attached last, which is not always the newest an agent wrote.
