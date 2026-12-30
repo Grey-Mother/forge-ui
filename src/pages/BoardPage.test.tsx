@@ -1586,7 +1586,6 @@ describe('while forge has yet to answer', () => {
 
       renderBoard('/?ticket=GM-002');
       const panel = await openTicket();
-
       const region: HTMLElement = await panel.findByRole('region', { name: 'Artifacts' });
       const scope: Within = within(region);
 

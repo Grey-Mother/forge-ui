@@ -3,7 +3,12 @@ import { planVersionsOf, type PlanVersion } from './planVersions';
 import { describe, expect, it } from 'vitest';
 
 describe('the versions of a plan', () => {
-  const minute = (m: number): string => new Date(Date.UTC(2026, 11, 20, 10, m)).toISOString();
+  const minute = (m: number): string => {
+    const at: number = Date.UTC(2026, 11, 20, 10, m);
+    const iso: string = new Date(at).toISOString();
+
+    return iso;
+  };
 
   // NOTE: named by its minute, so that a failed test can be read.
   const plan = (at: number, user_id: string = '*'): ArtifactSummary => ({
