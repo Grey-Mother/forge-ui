@@ -1,11 +1,14 @@
 import type { CreatePlanComment, OpenGate, PlanComment, TicketSummary } from '../api/types';
-import { PLAN_UNREAD, ReadProblem, useDecision } from './TicketPanel';
-import { useState, type ReactNode, type RefObject } from 'react';
+import type { ProposedPart } from '../api/types';
+import { PLAN_UNREAD, ReadProblem, tasksTip, useDecision } from './TicketPanel';
+import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { SMALL_BUTTON, WORDLESS_NOTE } from '../lib/constants';
 import { isRepeat, isTyping } from '../lib/shortcut';
-import { waitsForPlanApproval } from '../lib/board';
+import { hasTasks, waitsForPlanApproval } from '../lib/board';
 import * as Plan from '../lib/planComments';
 import * as Api from '../api/queries';
+import { ProposedTasks } from './TaskList';
+import { taskChoice } from './GateDialog';
 import { toast } from '../lib/toast';
 import { cx } from '../lib/format';
 import { Avatar } from './ui';
@@ -346,8 +349,14 @@ interface Judging extends Judged {
 
 const isUnsent = (card: Plan.Marked): boolean => !Plan.isSaved(card) || !Plan.isSent(card);
 
-function tipFor({ cards, version }: Pick<Judging, 'cards' | 'version'>, count: number): string {
-  if (!count) return 'The build starts once you approve.';
+const startTip = (ticket: TicketSummary): string =>
+  hasTasks(ticket) ? tasksTip(ticket.proposed_parts) : 'The build starts once you approve.';
+
+function tipFor(
+  { ticket, cards, version }: Pick<Judging, 'ticket' | 'cards' | 'version'>,
+  count: number,
+): string {
+  if (!count) return startTip(ticket);
   if (cards.some((card) => isUnsent(card) && !Plan.isOn(card, version)))
     return 'The plan changed after some of the comments. Check them, then send them.';
 
@@ -381,20 +390,26 @@ function useSend(
 interface Choice {
   label: string;
   isOff: boolean;
+  isMain?: boolean;
+  /** Takes a row of its own. */
+  isWide?: boolean;
   onPress: () => void;
 }
 
-// NOTE: the last choice is the main one.
+// NOTE: the last choice is the main one, unless another says that it is.
 function Choices({ choices }: { choices: Choice[] }): ReactNode {
+  const named: number = choices.findIndex(({ isMain }) => isMain);
+  const main: number = named < 0 ? choices.length - 1 : named;
+
   return (
-    <div className="flex gap-1.5">
-      {choices.map(({ label, isOff, onPress }, i) => (
+    <div className="flex flex-wrap gap-1.5">
+      {choices.map(({ label, isOff, isWide, onPress }, i) => (
         // NOTE: by place, so the focus stays when the words on a button change.
         <button
           key={i}
           type="button"
           disabled={isOff}
-          className={cx('tk-btn flex-1', i === choices.length - 1 ? 'tk-pri' : 'tk-line')}
+          className={cx('tk-btn flex-1', i === main ? 'tk-pri' : 'tk-line', isWide && 'basis-full')}
           onClick={(e) => !isRepeat(e) && onPress()}
         >
           {label}
@@ -404,26 +419,59 @@ function Choices({ choices }: { choices: Choice[] }): ReactNode {
   );
 }
 
-// NOTE: asks twice with anything unsent, and the second press is on the other side of the first.
-function useApprove(
-  gateId: string,
-  warning: string | undefined,
-  isOff: boolean,
-  onApprove: () => void,
-): { approve: Choice; sure?: Choice[] } {
-  // NOTE: kept with its gate, so a press never counts for the plan that comes after.
-  const [armedAt, setArmedAt] = useState<string>();
-  // NOTE: a press was about what was unsent then, and must not count for what is written later.
-  if (armedAt && !warning) setArmedAt(undefined);
-  const isArmed: boolean = armedAt === gateId;
-  const onPress = (): void => (warning ? setArmedAt(gateId) : onApprove());
-  const approve: Choice = { label: 'Approve', isOff, onPress };
-  const sure: Choice[] = [
-    { label: 'Not yet', isOff: false, onPress: () => setArmedAt(undefined) },
-    { label: 'Yes, approve', isOff, onPress: onApprove },
-  ];
+/** One way to approve the plan; `split` is only there when the plan has tasks. */
+interface Approval {
+  label: string;
+  sure: string;
+  split?: boolean;
+}
 
-  return { approve, ...(isArmed && { sure }) };
+const approvalsOf = (ticket: TicketSummary): Approval[] =>
+  hasTasks(ticket)
+    ? [true, false].map((split) => ({ ...taskChoice(split), split }))
+    : [{ label: 'Approve', sure: 'Yes, approve' }];
+
+interface Pressed {
+  gateId: string;
+  split?: boolean;
+}
+
+interface Approving {
+  approvals: Approval[];
+  gateId: string;
+  warning?: string;
+  isOff: boolean;
+  onApprove: (split?: boolean) => void;
+}
+
+// NOTE: asks twice with anything unsent, and the second press is on the other side of the first.
+function useApprove({ approvals, gateId, warning, isOff, onApprove }: Approving): {
+  approve: Choice[];
+  sure?: Choice[];
+} {
+  // NOTE: kept with its gate, so a press never counts for the plan that comes after.
+  const [pressed, setPressed] = useState<Pressed>();
+  // NOTE: a press was about what was unsent then, and must not count for what is written later.
+  if (pressed && !warning) setPressed(undefined);
+  const approve: Choice[] = approvals.map(({ label, split }) => ({
+    label,
+    isOff,
+    onPress: () => (warning ? setPressed({ gateId, split }) : onApprove(split)),
+  }));
+
+  const isHere: boolean = pressed?.gateId === gateId;
+  const place: number = isHere ? approvals.findIndex(({ split }) => split === pressed?.split) : -1;
+  const armed: Approval | undefined = approvals[place];
+  if (!armed) return { approve };
+  const no: Choice = { label: 'Not yet', isOff: false, onPress: () => setPressed(undefined) };
+  const yes: Choice = {
+    label: armed.sure,
+    isOff,
+    isMain: true,
+    onPress: () => onApprove(armed.split),
+  };
+
+  return { approve, sure: place ? [yes, no] : [no, yes] };
 }
 
 interface Offered {
@@ -432,31 +480,85 @@ interface Offered {
   tip: string;
 }
 
-function useChoices({ gate, ...judging }: Judging & { gate: OpenGate }): Offered {
-  const { ticket, read, draft, isUnread, whyNot, isLocked, onDecided } = judging;
-  const { send: decide, problem } = useDecision(ticket, gate, onDecided);
-  const sendBack: () => Promise<void> = useSend(judging, decide);
-  const unsent: Plan.Unsent = Plan.toUnsent(read, draft);
-  const warning: string | undefined = Plan.approveWarning(unsent);
-  const isOff: boolean = isLocked || isUnread;
-  const cannotApprove: boolean = isOff || !!whyNot || unsent.isPending;
-  const { approve, sure } = useApprove(gate.id, warning, cannotApprove, () => decide('approved'));
-  const send: Choice = { label: 'Send', isOff, onPress: () => void sendBack() };
-  const open: Choice[] = unsent.count ? [approve, send] : [approve];
-  const choices: Choice[] = sure ?? open;
-  const tip: string = isUnread ? PLAN_UNREAD : (whyNot ?? tipFor(judging, unsent.count));
-  const wrong: string | undefined = sure ? warning : problem;
+type Deciding = Judging & { gate: OpenGate };
 
-  return { choices, wrong, tip };
+const CHANGES_TIP: string = 'Write what should change, or comment on the plan.';
+
+/** The way back to the agent. With tasks it is always there, and leads to the note at first. */
+function useSendBack(
+  { gate, ...judging }: Deciding,
+  decide: SendDecision,
+  count: number,
+  onNote: () => void,
+): { send: Choice[]; isAsked: boolean } {
+  const { ticket, isLocked, isUnread }: Judging = judging;
+  const sendBack: () => Promise<void> = useSend(judging, decide);
+  const [askedAt, setAskedAt] = useState<string>();
+  const isOff: boolean = isLocked || isUnread;
+  const isAsked: boolean = askedAt === gate.id && !count;
+  const ask = (): void => {
+    setAskedAt(gate.id);
+    onNote();
+  };
+
+  const onPress = (): void => (count ? void sendBack() : ask());
+  const plain: Choice[] = count ? [{ label: 'Send', isOff, onPress }] : [];
+  const wide: Choice[] = [{ label: 'Request changes', isOff, isWide: true, onPress }];
+  const send: Choice[] = hasTasks(ticket) ? wide : plain;
+
+  return { send, isAsked };
 }
 
-function Decide(props: Judging & { gate: OpenGate }): ReactNode {
-  const { draft, onDraft, isLocked } = props;
-  const { choices, wrong, tip } = useChoices(props);
+function useChoices(props: Deciding, onNote: () => void): Offered {
+  const { ticket, gate, read, draft, isUnread, whyNot, isLocked, onDecided }: Deciding = props;
+  const { send: decide, problem } = useDecision(ticket, gate, onDecided);
+  const unsent: Plan.Unsent = Plan.toUnsent(read, draft);
+  const { count }: Plan.Unsent = unsent;
+  const warning: string | undefined = Plan.approveWarning(unsent);
+  const { send, isAsked } = useSendBack(props, decide, count, onNote);
+  const { approve, sure } = useApprove({
+    approvals: approvalsOf(ticket),
+    gateId: gate.id,
+    warning,
+    isOff: isLocked || isUnread || !!whyNot || unsent.isPending,
+    onApprove: (split) => decide('approved', { split }),
+  });
+
+  const [first, ...others]: Choice[] = approve;
+  const open: Choice[] = [{ ...first!, isMain: !count }, ...others, ...send];
+  const usual: string = isAsked ? CHANGES_TIP : (whyNot ?? tipFor(props, count));
+  const tip: string = isUnread ? PLAN_UNREAD : usual;
+  const wrong: string | undefined = sure ? warning : problem;
+
+  return { choices: sure ?? open, wrong, tip };
+}
+
+/** The tasks, in a box that scrolls by itself so that the choices stay on screen. */
+function TasksBox({ tasks }: { tasks: ProposedPart[] }): ReactNode {
+  return (
+    <div
+      role="region"
+      aria-label="The tasks of the plan"
+      // NOTE: without it, a keyboard cannot scroll the box.
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+      tabIndex={0}
+      className="max-h-[132px] flex-none overflow-y-auto max-[899px]:max-h-[96px]"
+    >
+      <ProposedTasks tasks={tasks} />
+    </div>
+  );
+}
+
+function Decide(props: Deciding): ReactNode {
+  const { ticket, draft, onDraft, isLocked } = props;
+  const note: RefObject<HTMLTextAreaElement | null> = useRef<HTMLTextAreaElement>(null);
+  const { choices, wrong, tip } = useChoices(props, () => note.current?.focus());
 
   return (
     <div className="border-line flex flex-none flex-col gap-3 border-t px-5 pt-4 pb-5">
+      {hasTasks(ticket) && <TasksBox tasks={ticket.proposed_parts} />}
       <textarea
+        ref={note}
         value={draft.note}
         readOnly={isLocked}
         rows={2}
@@ -570,11 +672,15 @@ export function PlanCommentsRail(props: RailProps): ReactNode {
   const { ticket, rail, cards, read, canWrite, isLocked } = props;
   const canDecide: boolean = Api.useCan('gates:decide');
   const gate: OpenGate | undefined = waitsForPlanApproval(ticket) ? ticket.gate : undefined;
+  const isTall: boolean = canDecide && !!gate && hasTasks(ticket);
 
   return (
     <aside
       aria-label="Comments on the plan"
-      className="border-line flex w-[330px] min-h-0 flex-none flex-col border-l max-[899px]:max-h-[46%] max-[899px]:w-full max-[899px]:border-t max-[899px]:border-l-0"
+      className={cx(
+        'border-line flex w-[330px] min-h-0 flex-none flex-col border-l max-[899px]:w-full max-[899px]:border-t max-[899px]:border-l-0',
+        isTall ? 'max-[899px]:max-h-[60%]' : 'max-[899px]:max-h-[46%]',
+      )}
     >
       {read.error && (
         <div className="flex-none px-5 pt-4">

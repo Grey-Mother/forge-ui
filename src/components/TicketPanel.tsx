@@ -21,6 +21,7 @@ import type {
   GateDecision,
   GateKind,
   OpenGate,
+  ProposedPart,
   PullRequest,
   RunSummary,
   Ticket,
@@ -348,10 +349,12 @@ function mergeTip(ticket: PanelTicket): string {
     : 'A merge can’t be undone.';
 }
 
+/** What an approver chooses between, when the plan has tasks. */
+export const tasksTip = ({ length }: ProposedPart[]): string =>
+  `Split it into ${plural(length, 'task')}, or build it as one.`;
+
 const wayOn = (ticket: PanelTicket): string =>
-  Board.hasTasks(ticket)
-    ? `Split it into ${plural(ticket.proposed_parts.length, 'task')}, or build it as one.`
-    : 'The build starts right away.';
+  Board.hasTasks(ticket) ? tasksTip(ticket.proposed_parts) : 'The build starts right away.';
 
 function planTip(ticket: PanelTicket, hasPlan: boolean, unsent: Unsent): string {
   if (!hasPlan) return 'There is no plan to read. Approving starts the build without one.';
