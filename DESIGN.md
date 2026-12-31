@@ -21,6 +21,8 @@ The source is the team's "Forge UI - Design System" canvas on claude.ai. This fi
 | [search](design/search.png), [search-states](design/search-states.png) | A window over the page: every state, dark mode and phone          |
 | [sign-in](design/sign-in.png), [not-found](design/not-found.png)       | The two playful pages                                             |
 
+The app differs from the ticket-runs picture on purpose: where a person asked for changes, the way back leaves from their gate, which stays on the line. It has no avatar on it.
+
 ## The idea
 
 A white page, near-black words, hairlines and a lot of air. Colour is never decoration: it says who has to act.
