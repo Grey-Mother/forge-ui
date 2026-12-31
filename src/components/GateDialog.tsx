@@ -9,6 +9,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { useDecideGate, useUnsent } from '../api/queries';
 import { Field, invalidIf, useProblems } from './Field';
 import type { PlanVersion } from '../lib/planVersions';
+import type { PlanOutcome } from '../lib/planOutcome';
 import { UiCheckDialog } from './UiCheckDialog';
 import type { OpenGate } from '../api/types';
 import { isRepeat } from '../lib/shortcut';
@@ -92,10 +93,8 @@ export const CHOICES: Record<GateKind, Partial<Record<GateDecision, Choice>>> = 
   },
 };
 
-type TaskChoice = 'split' | 'as_one';
-
 /** The two ways to approve a plan with tasks. */
-const TASK_CHOICES: Record<TaskChoice, Choice & { sure: string }> = {
+const TASK_CHOICES: Record<PlanOutcome, Choice & { sure: string }> = {
   split: {
     label: 'Approve and split',
     does: 'Each task becomes its own ticket.',
@@ -125,7 +124,7 @@ export function doneOf(kind: GateKind, { status, split }: DecideGate): string | 
 
 /** One of the decisions to pick from, with what it sends. */
 interface Option extends Choice {
-  key: GateDecision | TaskChoice;
+  key: GateDecision | PlanOutcome;
   status: GateDecision;
   split?: boolean;
   /** What a second press says, where the first one only asks. */
@@ -222,8 +221,9 @@ function optionsOf(kind: GateKind, ticket: Decided): Option[] {
 
   if (!hasTasks(ticket)) return options;
   const others: Option[] = options.filter(({ status }) => !isApproval(status));
+  const withTasks: Option[] = [...TASK_OPTIONS, ...others];
 
-  return [...TASK_OPTIONS, ...others];
+  return withTasks;
 }
 
 const hasSeveral = (pulls: PullRequest[]): boolean => pulls.length > 1;

@@ -1,8 +1,10 @@
+import { ago, capital, cx, dateTime, money, plural, shortDay } from '../lib/format';
 import { Fragment, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
-import { GATE_LABEL, RISK_MEANS, isUiCheck } from '../lib/pipeline';
 import { CHOICES, GateDialog, doneOf, taskChoice } from './GateDialog';
+import { GATE_LABEL, RISK_MEANS, isUiCheck } from '../lib/pipeline';
 import type { DecideGate, ProposedPart } from '../api/types';
+import { ProposedTasks } from './TaskList';
 import { isRepeat } from '../lib/shortcut';
 import { Link } from 'react-router';
 import {
@@ -28,7 +30,6 @@ import type {
 } from '../api/types';
 import { openable } from '../lib/artifacts';
 import * as Board from '../lib/board';
-import { ago, capital, cx, dateTime, money, plural, shortDay } from '../lib/format';
 import { isAgentPlan, planVersionsOf, type PlanVersion } from '../lib/planVersions';
 import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
@@ -36,7 +37,6 @@ import { Markdown } from './Markdown';
 import { OlderPlans, PlanStatus } from './PlanVersions';
 import { CHECKS, FailedChecks } from './RunDetail';
 import { Avatar, ColumnIcon, Icon } from './ui';
-import { ProposedTasks } from './TaskList';
 import { TryAgain } from './TryAgain';
 
 /** The paper the open ticket and a new one are written on. */
@@ -355,8 +355,13 @@ function mergeTip(ticket: PanelTicket): string {
 export const tasksTip = ({ length }: ProposedPart[]): string =>
   `Split it into ${plural(length, 'task')}, or build it as one.`;
 
-const wayOn = (ticket: PanelTicket): string =>
-  Board.hasTasks(ticket) ? tasksTip(ticket.proposed_parts) : 'The build starts right away.';
+function wayOn(ticket: PanelTicket): string {
+  const way: string = Board.hasTasks(ticket)
+    ? tasksTip(ticket.proposed_parts)
+    : 'The build starts right away.';
+
+  return way;
+}
 
 function planTip(ticket: PanelTicket, hasPlan: boolean, unsent: Unsent): string {
   if (!hasPlan) return 'There is no plan to read. Approving starts the build without one.';
@@ -678,6 +683,15 @@ function RightButton({ ticket, gate, isUnread, state }: ButtonsProps): ReactNode
   );
 }
 
+function ReviewPlan({ onPlan }: Pick<Reading, 'onPlan'>): ReactNode {
+  return (
+    <button type="button" className="tk-btn tk-line justify-center" onClick={onPlan}>
+      <Icon name="plan" size={14} className="text-plan" />
+      Review plan
+    </button>
+  );
+}
+
 /**
  * The open gate's decision. A merge, a rejection and a plan approved with comments unsent ask twice,
  * and the second press is always on the other side of the footer. Changes to the code take a comment here.
@@ -698,12 +712,7 @@ function Decision(props: AtGate): ReactNode {
       >
         {wrong ?? tipAt(props, state)}
       </p>
-      {Board.waitsForPlanApproval(ticket) && onPlan && (
-        <button type="button" className="tk-btn tk-line justify-center" onClick={onPlan}>
-          <Icon name="plan" size={14} className="text-plan" />
-          Review plan
-        </button>
-      )}
+      {Board.waitsForPlanApproval(ticket) && onPlan && <ReviewPlan onPlan={onPlan} />}
       {asking && !armed && (
         <ChangesField changes={changes} pending={pending} onChanges={onChanges} />
       )}
@@ -854,17 +863,116 @@ function PlannedTasks({ ticket }: { ticket: TicketSummary }): ReactNode {
 
 const DOT = 'mt-[7px] size-[5px] flex-none rounded-full bg-(--tk-faint)';
 
-/** The open ticket, beside the board: what it is, what it made, and what a person can do. */
-export function TicketPanel({
-  ticket: listed,
+function Lane({ ticket }: { ticket: PanelTicket }): ReactNode {
+  const id: Board.ColumnId | undefined = Board.columnOf(ticket);
+  const column: (typeof Board.COLUMNS)[number] | undefined = Board.COLUMNS.find((c) => c.id === id);
+  if (!column) return null;
+
+  return (
+    <span
+      title={column.does}
+      className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-(--tk-text)"
+    >
+      <ColumnIcon id={column.id} color={column.color} />
+      {column.name}
+    </span>
+  );
+}
+
+function PanelHead({ ticket, onClose }: { ticket: PanelTicket; onClose: () => void }): ReactNode {
+  const page: string = `/tickets/${ticket.id}`;
+  const action: ReactNode = (
+    <Link to={page} className="tk-btn tk-line h-7 px-2.5 text-[12.5px]">
+      Open full ticket
+      <Icon name="arrow" size={12} />
+    </Link>
+  );
+
+  return (
+    <header className="flex flex-none flex-col gap-[5px] pt-4 pr-3.5 pb-3 pl-5">
+      <ReceiptTop onClose={onClose} action={action}>
+        <Lane ticket={ticket} />
+        <i className="bg-muted size-[3px] rounded-full" />
+        <span className="text-muted font-mono text-caption font-medium">{ticket.key}</span>
+      </ReceiptTop>
+      <h2 className="pr-2.5 text-[18px] leading-[1.3] font-semibold tracking-[-0.015em] [overflow-wrap:anywhere]">
+        <Link to={page} className="decoration-1 underline-offset-3 hover:underline">
+          {ticket.title}
+        </Link>
+      </h2>
+      <Status ticket={ticket} />
+    </header>
+  );
+}
+
+// NOTE: from the ticket's own read, not the board's copy, so that the plans and their gates match.
+function Made({
+  ticket,
+  full,
+  onPlan,
+}: Pick<Reading, 'onPlan'> & { ticket: PanelTicket; full: Ticket }): ReactNode {
+  const { artifacts = [], gates = [] }: Ticket = full;
+  const versions: PlanVersion[] = planVersionsOf(full);
+  const plan: ArtifactSummary | undefined = latestPlan(full);
+  const commented: Gate[] = gates.filter(({ comment }) => comment);
+
+  return (
+    <>
+      {Board.isStopped(ticket) && <Stopped ticket={full} />}
+      {!!artifacts.length && (
+        <Artifacts
+          artifacts={artifacts}
+          versions={versions}
+          plan={plan}
+          ticket={ticket}
+          onPlan={onPlan}
+        />
+      )}
+      {!!commented.length && <Comments gates={commented} />}
+    </>
+  );
+}
+
+function DoneWhen({ dod }: Pick<TicketSummary, 'dod'>): ReactNode {
+  return (
+    <Cut title="Definition of done">
+      <ul className="flex flex-col gap-[5px]">
+        {dod.map((item, i) => (
+          <li key={i} className="flex gap-[9px] text-(--tk-text)">
+            <i className={DOT} />
+            <Markdown className="text-body min-w-0 leading-[1.5]">{item}</Markdown>
+          </li>
+        ))}
+      </ul>
+    </Cut>
+  );
+}
+
+function PanelBody({
+  ticket,
   read,
-  gateId,
-  onGate,
-  onUiChecked,
-  onClose,
+  onPlan,
   children,
-  ...deciding
-}: Deciding & {
+}: Pick<PanelProps, 'read' | 'onPlan' | 'children'> & { ticket: PanelTicket }): ReactNode {
+  return (
+    <div className="mx-5 min-h-0 flex-auto overflow-x-hidden overflow-y-auto border-t border-dashed border-(--tk-faint) pb-3">
+      <ReadProblem {...read} />
+      {children}
+      <PlannedTasks ticket={ticket} />
+      <Cut title="Ticket">
+        <Markdown className="text-body leading-[1.5] text-(--tk-text)">
+          {ticket.description}
+        </Markdown>
+      </Cut>
+      {read.ticket && <Made ticket={ticket} full={read.ticket} onPlan={onPlan} />}
+      {!!ticket.pull_requests?.length && <Pulls ticket={ticket} />}
+      <DoneWhen dod={ticket.dod} />
+      <Details ticket={ticket} />
+    </div>
+  );
+}
+
+type PanelProps = Deciding & {
   /** The ticket as the board's list has it. */
   ticket: TicketSummary;
   /** The same one read on its own, with its plan and its runs. */
@@ -878,101 +986,53 @@ export function TicketPanel({
   onClose: () => void;
   /** What a page adds, on top. */
   children?: ReactNode;
-}) {
+};
+
+// NOTE: kept as it was when opened, so that a decision by someone else does not take what is typed off the screen.
+function OpenDecision({ ticket, read, gateId, onGate, onUiChecked }: PanelProps): ReactNode {
   const canDecide: boolean = useCan('gates:decide');
-  const full: Ticket | undefined = read.ticket;
-  // NOTE: kept here as it was when opened, so that a decision by someone else does not take what is typed off the screen.
   const [checked, setChecked] = useState<Ticket>();
-  const isGateRead: boolean = listed.gate?.id === gateId && Board.isAtSameGate(listed, full);
-  if (gateId && !checked && canDecide && isGateRead) setChecked(full);
+  const isGateRead: boolean = ticket.gate?.id === gateId && Board.isAtSameGate(ticket, read.ticket);
+  if (gateId && !checked && canDecide && isGateRead) setChecked(read.ticket);
   if (!gateId && checked) setChecked(undefined);
+  if (!checked) return null;
+
+  return <GateDialog ticket={checked} onUiChecked={onUiChecked} onClose={() => onGate()} />;
+}
+
+function PanelFoot(props: Omit<PanelProps, 'ticket'> & { ticket: PanelTicket }): ReactNode {
+  const { ticket, read, changes, onChanges, onPlan, onDecided, onGate } = props;
+  const plan: ArtifactSummary | undefined = latestPlan(read.ticket);
+
+  return (
+    <Footer
+      ticket={ticket}
+      read={read}
+      changes={changes}
+      onChanges={onChanges}
+      // NOTE: without a plan to open, its changes are asked for right here.
+      onPlan={plan && onPlan}
+      onDecided={onDecided}
+      onCheck={() => onGate(ticket.gate?.id)}
+    />
+  );
+}
+
+/** The open ticket, beside the board: what it is, what it made, and what a person can do. */
+export function TicketPanel(props: PanelProps): ReactNode {
+  const { ticket: listed, read, onPlan, onClose, children }: PanelProps = props;
+  const full: Ticket | undefined = read.ticket;
   // NOTE: the board's copy leads, since a change shows there first.
   const ticket: PanelTicket = { ...listed, gates: full?.gates, runs: full?.runs };
-  const column = Board.COLUMNS.find((c) => c.id === Board.columnOf(ticket));
-  const plan: ArtifactSummary | undefined = latestPlan(full);
-  const artifacts: ArtifactSummary[] = full?.artifacts ?? [];
-  // NOTE: not the board's copy, so that the plans and their gates come from the same read.
-  const versions: PlanVersion[] = full ? planVersionsOf(full) : [];
-  const commented: Gate[] = full?.gates?.filter(({ comment }) => comment) ?? [];
 
   return (
     <Receipt>
-      <header className="flex flex-none flex-col gap-[5px] pt-4 pr-3.5 pb-3 pl-5">
-        <ReceiptTop
-          onClose={onClose}
-          action={
-            <Link to={`/tickets/${ticket.id}`} className="tk-btn tk-line h-7 px-2.5 text-[12.5px]">
-              Open full ticket
-              <Icon name="arrow" size={12} />
-            </Link>
-          }
-        >
-          {column && (
-            <span
-              title={column.does}
-              className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-(--tk-text)"
-            >
-              <ColumnIcon id={column.id} color={column.color} />
-              {column.name}
-            </span>
-          )}
-          <i className="bg-muted size-[3px] rounded-full" />
-          <span className="text-muted font-mono text-caption font-medium">{ticket.key}</span>
-        </ReceiptTop>
-        <h2 className="pr-2.5 text-[18px] leading-[1.3] font-semibold tracking-[-0.015em] [overflow-wrap:anywhere]">
-          <Link
-            to={`/tickets/${ticket.id}`}
-            className="decoration-1 underline-offset-3 hover:underline"
-          >
-            {ticket.title}
-          </Link>
-        </h2>
-        <Status ticket={ticket} />
-      </header>
-      <div className="mx-5 min-h-0 flex-auto overflow-x-hidden overflow-y-auto border-t border-dashed border-(--tk-faint) pb-3">
-        <ReadProblem {...read} />
+      <PanelHead ticket={ticket} onClose={onClose} />
+      <PanelBody ticket={ticket} read={read} onPlan={onPlan}>
         {children}
-        <PlannedTasks ticket={ticket} />
-        <Cut title="Ticket">
-          <Markdown className="text-body leading-[1.5] text-(--tk-text)">
-            {ticket.description}
-          </Markdown>
-        </Cut>
-        {Board.isStopped(ticket) && full && <Stopped ticket={full} />}
-        {artifacts.length > 0 && (
-          <Artifacts
-            artifacts={artifacts}
-            versions={versions}
-            plan={plan}
-            ticket={ticket}
-            onPlan={deciding.onPlan}
-          />
-        )}
-        {commented.length > 0 && <Comments gates={commented} />}
-        {!!ticket.pull_requests?.length && <Pulls ticket={ticket} />}
-        <Cut title="Definition of done">
-          <ul className="flex flex-col gap-[5px]">
-            {ticket.dod.map((item, i) => (
-              <li key={i} className="flex gap-[9px] text-(--tk-text)">
-                <i className={DOT} />
-                <Markdown className="text-body min-w-0 leading-[1.5]">{item}</Markdown>
-              </li>
-            ))}
-          </ul>
-        </Cut>
-        <Details ticket={ticket} />
-      </div>
-      <Footer
-        ticket={ticket}
-        read={read}
-        onCheck={() => onGate(ticket.gate?.id)}
-        {...deciding}
-        // NOTE: without a plan to open, its changes are asked for right here.
-        onPlan={plan && deciding.onPlan}
-      />
-      {gateId && checked && (
-        <GateDialog ticket={checked} onUiChecked={onUiChecked} onClose={() => onGate()} />
-      )}
+      </PanelBody>
+      <PanelFoot {...props} ticket={ticket} />
+      <OpenDecision {...props} />
       <span className="sr-only">Modified {dateTime(ticket.modified)}</span>
     </Receipt>
   );

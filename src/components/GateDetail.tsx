@@ -68,7 +68,12 @@ function outcome(ticket: Ticket, gate: Gate, next?: Gate, run?: Run): string {
     return isPlan
       ? 'The ticket was cancelled.'
       : 'The ticket was cancelled and its unmerged pull requests were closed.';
-  if (isPlan) return planSays(ticket, gate, run);
+  if (isPlan) {
+    const said: string = planSays(ticket, gate, run);
+
+    return said;
+  }
+
   if (isUiCheck(kind)) return 'Review was asked to start.';
   if (next && isMergedBy(ticket, gate, next))
     return 'Forge merged them, and the ticket waited for a decision on the rest.';

@@ -32,6 +32,7 @@ export function planOutcome(
 ): PlanOutcome | undefined {
   if (ticket.parts?.length) return 'split';
   const isOne: boolean = !!decided && wroteTasks(run) && wentToBuild(ticket, decided);
+  const outcome: PlanOutcome | undefined = isOne ? 'as_one' : undefined;
 
-  return isOne ? 'as_one' : undefined;
+  return outcome;
 }

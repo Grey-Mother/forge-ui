@@ -1,5 +1,6 @@
 import { ToastProbe, meAs, screenshot, signedIn, toastText, writes } from '../test/helpers';
 import type { DecideGate, OpenGate, PullRequest, RunSummary } from '../api/types';
+import type { CreateTicket, LinkedTicket, Page, PlanComment } from '../api/types';
 import { planComment, stubPlanComments } from '../test/helpers';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -9,7 +10,6 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-rou
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArtifactSummary, Gate, Role, Ticket, TicketSummary } from '../api/types';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
-import type { CreateTicket, LinkedTicket, Page, PlanComment } from '../api/types';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toCreateTicket } from '../components/NewTicketDialog';
 import { Component as BoardPage } from './BoardPage';
@@ -1929,7 +1929,7 @@ describe('while forge has yet to answer', () => {
 
       await press(opened, SPLIT);
       expect(await opened.panel.findByRole('alert')).toHaveTextContent(LATE);
-      expect(toastText()).not.toMatch(/split/);
+      expect(toastText()).toBe(`GM-002: ${LATE}`);
     });
 
     it('offers neither approval until the comments are read', async () => {

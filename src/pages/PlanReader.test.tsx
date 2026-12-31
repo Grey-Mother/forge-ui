@@ -564,7 +564,9 @@ describe('the comments in the plan reader', () => {
 
       expect(choicesOf(opened)).toEqual([SPLIT, AS_ONE, CHANGES]);
       expect(opened.reader.getByRole('button', { name: SPLIT })).toHaveClass('tk-pri');
-      expect(opened.reader.getByText(/^Split it into 3 tasks/)).toBeInTheDocument();
+      expect(
+        opened.reader.getByText('Split it into 3 tasks, or build it as one.'),
+      ).toBeInTheDocument();
     });
 
     it.each(PRESSES)('sends $label, by keyboard alone', async ({ label, split }) => {
@@ -671,7 +673,7 @@ describe('the comments in the plan reader', () => {
 
       await press(opened, SPLIT);
       expect(await opened.reader.findByRole('alert')).toHaveTextContent(said);
-      expect(toastText()).not.toMatch(/split into tasks/);
+      expect(toastText()).toBe(`GM-002: ${said}`);
       expect(opened.reader.getByRole('button', { name: SPLIT })).toBeEnabled();
     });
 
