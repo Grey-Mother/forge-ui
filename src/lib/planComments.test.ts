@@ -152,13 +152,13 @@ describe('what an approval leaves unsent', () => {
       says: 'one',
       count: 1,
       hasFailed: false,
-      warning: '1 comment on this plan isn’t sent. Approving starts the build without it.',
+      warning: '1 comment on this plan isn’t sent. Approving leaves it out.',
     },
     {
       says: 'more',
       count: 2,
       hasFailed: false,
-      warning: '2 comments on this plan aren’t sent. Approving starts the build without them.',
+      warning: '2 comments on this plan aren’t sent. Approving leaves them out.',
     },
   ])('warns of $says', ({ count, hasFailed, warning }) => {
     const unsent = { saved: 0, count, hasFailed, isPending: false };
