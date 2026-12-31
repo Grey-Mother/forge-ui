@@ -367,7 +367,7 @@ function useSend(
     const isSaved: boolean = await writer.save();
     if (isSaved) {
       const note: string = draft.note.trim();
-      decide('changes_requested', note);
+      decide('changes_requested', { comment: note });
       return;
     }
 

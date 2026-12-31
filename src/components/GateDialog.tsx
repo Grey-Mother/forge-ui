@@ -94,7 +94,7 @@ export const CHOICES: Record<GateKind, Partial<Record<GateDecision, Choice>>> = 
 type TaskChoice = 'split' | 'as_one';
 
 /** The two ways to approve a plan with tasks. */
-export const TASK_CHOICES: Record<TaskChoice, Choice & { sure: string }> = {
+const TASK_CHOICES: Record<TaskChoice, Choice & { sure: string }> = {
   split: {
     label: 'Approve and split',
     does: 'Each task becomes its own ticket.',
@@ -109,10 +109,13 @@ export const TASK_CHOICES: Record<TaskChoice, Choice & { sure: string }> = {
   },
 };
 
+export const taskChoice = (isSplit: boolean): Choice & { sure: string } =>
+  TASK_CHOICES[isSplit ? 'split' : 'as_one'];
+
 /** What a toast says once forge took the decision. */
 export function doneOf(kind: GateKind, { status, split }: DecideGate): string | undefined {
   if (split === undefined) return CHOICES[kind][status]?.done;
-  const { done }: Choice = TASK_CHOICES[split ? 'split' : 'as_one'];
+  const { done }: Choice = taskChoice(split);
 
   return done;
 }

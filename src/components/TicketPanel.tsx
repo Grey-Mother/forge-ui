@@ -1,7 +1,7 @@
 import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
 import { GATE_LABEL, RISK_MEANS, isUiCheck } from '../lib/pipeline';
-import { Fragment, useState, type ReactNode } from 'react';
-import { CHOICES, GateDialog } from './GateDialog';
+import { Fragment, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { CHOICES, GateDialog, doneOf, taskChoice } from './GateDialog';
 import { isRepeat } from '../lib/shortcut';
 import { Link } from 'react-router';
 import {
@@ -16,6 +16,7 @@ import {
 } from '../api/queries';
 import type {
   ArtifactSummary,
+  DecideGate,
   Gate,
   GateDecision,
   GateKind,
@@ -27,7 +28,7 @@ import type {
 } from '../api/types';
 import { openable } from '../lib/artifacts';
 import * as Board from '../lib/board';
-import { ago, capital, cx, dateTime, money, shortDay } from '../lib/format';
+import { ago, capital, cx, dateTime, money, plural, shortDay } from '../lib/format';
 import { isAgentPlan, planVersionsOf, type PlanVersion } from '../lib/planVersions';
 import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
@@ -35,6 +36,7 @@ import { Markdown } from './Markdown';
 import { OlderPlans, PlanStatus } from './PlanVersions';
 import { CHECKS, FailedChecks } from './RunDetail';
 import { Avatar, ColumnIcon, Icon } from './ui';
+import { ProposedTasks } from './TaskList';
 import { TryAgain } from './TryAgain';
 
 /** The paper the open ticket and a new one are written on. */
@@ -346,10 +348,15 @@ function mergeTip(ticket: PanelTicket): string {
     : 'A merge can’t be undone.';
 }
 
-function planTip(hasPlan: boolean, unsent: Unsent): string {
+const wayOn = (ticket: PanelTicket): string =>
+  Board.hasTasks(ticket)
+    ? `Split it into ${plural(ticket.proposed_parts.length, 'task')}, or build it as one.`
+    : 'The build starts right away.';
+
+function planTip(ticket: PanelTicket, hasPlan: boolean, unsent: Unsent): string {
   if (!hasPlan) return 'There is no plan to read. Approving starts the build without one.';
   if (unsent.isPending) return 'Reading the comments on the plan…';
-  const tip: string = approveWarning(unsent) ?? 'The build starts right away.';
+  const tip: string = approveWarning(unsent) ?? wayOn(ticket);
 
   return tip;
 }
@@ -360,7 +367,7 @@ type ApproveTip = (ticket: PanelTicket, hasPlan: boolean, unsent: Unsent) => str
 
 /** What happens on an approve, said beside its button. */
 const APPROVE_TIP: Record<GateKind, ApproveTip> = {
-  plan_approval: (_, hasPlan, unsent) => planTip(hasPlan, unsent),
+  plan_approval: planTip,
   ui_check: () => UI_CHECK_TIP,
   code_review: mergeTip,
   budget: ({ cost_usd }) =>
@@ -386,22 +393,25 @@ export function useDecision(
   const { pending, refusal } = useSentDecision(gate.id);
   const problem: string | undefined = refusal && Board.plainReason(refusal.message, ticket);
   const decide = useDecideGate({
-    onSuccess: (now, { body: { status } }) => {
-      const said: string = `${ticket.key}: ${CHOICES[gate.kind][status]?.done}.`;
+    onSuccess: (now, { body }) => {
+      const said: string = `${ticket.key}: ${doneOf(gate.kind, body)}.`;
       toast(now ? Board.moveOutcome(now, 'done') : said);
       // NOTE: a failed merge can be tried again, so its ticket stays open.
-      if (!now || !Board.mergeErrorOf(now)) onDecided(status === 'rejected');
+      if (!now || !Board.mergeErrorOf(now)) onDecided(body.status === 'rejected');
     },
     onError: ({ message }) => toast(`${ticket.key}: ${Board.plainReason(message, ticket)}`),
   });
 
-  const send = (status: GateDecision, comment?: string) => {
+  const send = (
+    status: GateDecision,
+    { comment, split }: Pick<DecideGate, 'comment' | 'split'> = {},
+  ): void => {
     // NOTE: forge takes an approve even when the merge then fails, so ask where the ticket is.
     const isMerge: boolean = merges(gate) && status === 'approved';
     decide.mutate({
       ...(isMerge && { ticketId: ticket.id }),
       gateId: gate.id,
-      body: { status, ...(comment && { comment }) },
+      body: { status, ...(split !== undefined && { split }), ...(comment && { comment }) },
     });
   };
 
@@ -434,16 +444,17 @@ const SURE: Record<GateKind, string> = {
 };
 
 /** What the button on the right says: the way back from a rejection, but the approval itself. */
-function rightLabel(kind: GateKind, armed?: Armed): string {
+function rightLabel(kind: GateKind, { armed, split }: Pick<ArmedState, 'armed' | 'split'>): string {
   if (!armed) return 'Reject';
-  const label: string = isApproved(armed) ? SURE[kind] : 'Keep it';
+  const sure: string = split === undefined ? SURE[kind] : taskChoice(split).sure;
+  const label: string = isApproved(armed) ? sure : 'Keep it';
 
   return label;
 }
 
 /** What the main button says for each decision; an approval names what it is for. */
-const sendLabels = (kind: GateKind): Record<GateDecision, string> => ({
-  approved: APPROVE[kind],
+const sendLabels = (kind: GateKind, splits: boolean): Record<GateDecision, string> => ({
+  approved: splits ? taskChoice(true).label : APPROVE[kind],
   changes_requested: 'Send',
   rejected: 'Yes, reject',
 });
@@ -457,20 +468,25 @@ const isIncomplete = (asking: boolean, changes: string, { isPending }: Unsent): 
 
 interface ArmedState {
   armed?: Armed;
-  setArmed: (next?: Armed) => void;
+  /** Which approval of a plan with tasks was pressed. */
+  split?: boolean;
+  setArmed: (next?: Armed, split?: boolean) => void;
   isApproving: boolean;
   asksTwice: boolean;
 }
 
 /** What the first of two presses armed. */
 function useArmed(gate: OpenGate, unsent: Unsent): ArmedState {
-  const [armed, setArmed] = useState<Armed>();
+  const [{ armed, split }, setPressed] = useState<Pick<ArmedState, 'armed' | 'split'>>({});
+  const setArmed = (next?: Armed, nextSplit?: boolean): void =>
+    setPressed({ armed: next, split: nextSplit });
+
   const isApproving: boolean = isApproved(armed);
   const asksTwice: boolean = merges(gate) || !!approveWarning(unsent);
   // NOTE: what was armed goes when there is nothing left to warn about.
   if (isApproving && !asksTwice) setArmed(undefined);
 
-  return { armed, setArmed, isApproving, asksTwice };
+  return { armed, split, setArmed, isApproving, asksTwice };
 }
 
 function ChangesField({
@@ -508,7 +524,10 @@ function Decision({
 }: Deciding & { ticket: TicketSummary; gate: OpenGate; isUnread: boolean }) {
   const { send, problem, pending } = useDecision(ticket, gate, onDecided);
   const unsent: Unsent = useUnsent(ticket);
-  const { armed, setArmed, isApproving, asksTwice }: ArmedState = useArmed(gate, unsent);
+  const pressed: ArmedState = useArmed(gate, unsent);
+  const { armed, setArmed, isApproving, asksTwice }: ArmedState = pressed;
+  const left: RefObject<HTMLButtonElement | null> = useRef<HTMLButtonElement>(null);
+  const splits: boolean = Board.hasTasks(ticket);
   // NOTE: a refusal was about the choice before this one, unless this one was sent too.
   const [isRefusalOld, setRefusalOld] = useState(false);
   const [asking, setAsking] = useState(!!changes);
@@ -525,8 +544,8 @@ function Decision({
 
   const tip: string = isUnread ? PLAN_UNREAD : doing;
 
-  const arm = (next?: Armed) => {
-    setArmed(next);
+  const arm = (next?: Armed, split?: boolean) => {
+    setArmed(next, split);
     setRefusalOld(true);
   };
 
@@ -535,21 +554,34 @@ function Decision({
     setRefusalOld(true);
   };
 
-  const decide = () => {
+  const decide = (split?: boolean) => {
     // NOTE: a merge that fails can be tried again, and then asks twice again.
     if (isApproving) setArmed(undefined);
     setRefusalOld(false);
-    send(status, status === 'changes_requested' ? changes.trim() : undefined);
+    const comment: string | undefined = status === 'changes_requested' ? changes.trim() : undefined;
+
+    send(status, { comment, split });
+  };
+
+  const approve = (split?: boolean): void => {
+    if (asksTwice) arm('approved', split);
+    else decide(split);
+  };
+
+  const onAsOne = (): void => {
+    approve(false);
+    // NOTE: this button leaves the page once it asks, so the focus goes to the way back.
+    if (asksTwice) left.current?.focus();
   };
 
   const onLeft = () => {
     if (isApproving) arm();
-    else if (isApproved(status) && asksTwice) arm('approved');
+    else if (isApproved(status)) approve(splits || undefined);
     else decide();
   };
 
   const onRight = () => {
-    if (isApproving) decide();
+    if (isApproving) decide(pressed.split);
     else arm(isRejecting ? undefined : 'rejected');
   };
 
@@ -567,13 +599,24 @@ function Decision({
       )}
       <div className="flex flex-wrap items-center gap-1.5">
         <button
+          ref={left}
           type="button"
           disabled={isOff || cannotSend}
           className={cx('tk-btn', isApproving ? 'tk-line' : 'tk-pri')}
           onClick={(e) => !isRepeat(e) && onLeft()}
         >
-          {isApproving ? 'Not yet' : sendLabels(gate.kind)[status]}
+          {isApproving ? 'Not yet' : sendLabels(gate.kind, splits)[status]}
         </button>
+        {splits && !armed && !asking && (
+          <button
+            type="button"
+            disabled={isOff || cannotSend}
+            className="tk-btn tk-line"
+            onClick={(e) => !isRepeat(e) && onAsOne()}
+          >
+            {taskChoice(false).label}
+          </button>
+        )}
         {!armed && canAskChanges(gate) && (
           <button
             type="button"
@@ -589,7 +632,7 @@ function Decision({
           className={cx('tk-btn ml-auto', isApproving ? 'tk-pri' : 'text-muted px-2.5')}
           onClick={(e) => !isRepeat(e) && onRight()}
         >
-          {rightLabel(gate.kind, armed)}
+          {rightLabel(gate.kind, pressed)}
         </button>
       </div>
     </div>
@@ -786,6 +829,11 @@ export function TicketPanel({
       </header>
       <div className="mx-5 min-h-0 flex-auto overflow-x-hidden overflow-y-auto border-t border-dashed border-(--tk-faint) pb-3">
         <ReadProblem {...read} />
+        {Board.hasTasks(ticket) && (
+          <Cut title="Tasks">
+            <ProposedTasks tasks={ticket.proposed_parts} />
+          </Cut>
+        )}
         <Cut title="Ticket">
           <Markdown className="text-body leading-[1.5] text-(--tk-text)">
             {ticket.description}
