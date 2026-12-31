@@ -2,6 +2,7 @@ import { Fragment, useRef, useState, type ReactNode, type RefObject } from 'reac
 import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
 import { GATE_LABEL, RISK_MEANS, isUiCheck } from '../lib/pipeline';
 import { CHOICES, GateDialog, doneOf, taskChoice } from './GateDialog';
+import type { DecideGate, ProposedPart } from '../api/types';
 import { isRepeat } from '../lib/shortcut';
 import { Link } from 'react-router';
 import {
@@ -25,7 +26,6 @@ import type {
   Ticket,
   TicketSummary,
 } from '../api/types';
-import type { DecideGate, ProposedPart } from '../api/types';
 import { openable } from '../lib/artifacts';
 import * as Board from '../lib/board';
 import { ago, capital, cx, dateTime, money, plural, shortDay } from '../lib/format';
@@ -625,7 +625,7 @@ function LeftButtons(props: ButtonsProps): ReactNode {
   const { ticket, gate, changes, isUnread, state }: ButtonsProps = props;
   const { pressed, unsent, status, asking, pending }: DecisionState = state;
   const { armed, isApproving }: ArmedState = pressed;
-  const { left, onLeft, onAsOne } = useApprovals(props);
+  const { left, onLeft, onAsOne }: ReturnType<typeof useApprovals> = useApprovals(props);
   const splits: boolean = Board.hasTasks(ticket);
   const cannotSend: boolean = !armed && isIncomplete(asking, changes, unsent);
   const isOff: boolean = pending || isUnread || cannotSend;

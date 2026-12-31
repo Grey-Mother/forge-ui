@@ -12,8 +12,8 @@ import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
 import type { CreateTicket, LinkedTicket, Page, PlanComment } from '../api/types';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toCreateTicket } from '../components/NewTicketDialog';
-import { proposedTasks } from '../test/helpers';
 import { Component as BoardPage } from './BoardPage';
+import { proposedTasks } from '../test/helpers';
 
 const ticket = (over: Partial<TicketSummary>): TicketSummary => ({
   id: over.key ?? 't',

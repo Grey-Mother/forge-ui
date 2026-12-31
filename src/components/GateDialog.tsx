@@ -9,8 +9,8 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { useDecideGate, useUnsent } from '../api/queries';
 import { Field, invalidIf, useProblems } from './Field';
 import type { PlanVersion } from '../lib/planVersions';
-import type { OpenGate } from '../api/types';
 import { UiCheckDialog } from './UiCheckDialog';
+import type { OpenGate } from '../api/types';
 import { isRepeat } from '../lib/shortcut';
 import { Link } from 'react-router';
 import { GATE_DECISIONS } from '../api/types';
@@ -552,7 +552,7 @@ function useSend(ticket: Decided, onClose: () => void): { send: Send; isSending:
 
 // NOTE: sends from here, as this stays when the gate goes, and the toast must still come.
 function DecisionDialog({ ticket, onClose }: { ticket: Decided; onClose: () => void }): ReactNode {
-  const { send, isSending } = useSend(ticket, onClose);
+  const { send, isSending }: ReturnType<typeof useSend> = useSend(ticket, onClose);
   const { gate }: Decided = ticket;
   if (!gate) return null;
 
@@ -699,7 +699,7 @@ function DecisionForm({ ticket, gate, send, isSending, onClose }: FormProps): Re
   const chosen: Chosen = useChosen(ticket, gate);
   const { options, option, merge, at, choose }: Chosen = chosen;
   const submit: Submit = submitOf(chosen, setProblems, send);
-  const { form: problem } = problems;
+  const { form: problem }: Problems['problems'] = problems;
 
   return (
     <Dialog

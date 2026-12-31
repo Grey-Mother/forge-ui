@@ -1,6 +1,6 @@
 import { planComment, stubPlanComments, type ForgeComments } from '../test/helpers';
-import type { OpenGate, PlanComment, Station } from '../api/types';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import type { OpenGate, PlanComment, Station } from '../api/types';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { UNSENT_UNREAD } from '../lib/planComments';
@@ -24,8 +24,8 @@ import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toUpdateTicket } from '../components/EditTicketDialog';
 import type { LinkedTicket, Page } from '../api/types';
-import { proposedTasks } from '../test/helpers';
 import { Component as TicketPage } from './TicketPage';
+import { proposedTasks } from '../test/helpers';
 
 const TICKET: Ticket = {
   id: 't1',
