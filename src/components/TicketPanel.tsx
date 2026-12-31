@@ -591,6 +591,10 @@ function FootButton({ ref, isOff, className, onPress, children }: FootButtonProp
 
 type ButtonsProps = AtGate & { state: DecisionState };
 
+// NOTE: a plan with tasks has too many buttons for one row, so they share two rows evenly.
+const isEven = ({ ticket, state }: Pick<ButtonsProps, 'ticket' | 'state'>): boolean =>
+  Board.hasTasks(ticket) && !state.asking;
+
 /** What the main button does, and "Build as one" beside it. */
 function useApprovals({ ticket, state }: ButtonsProps): {
   left: RefObject<HTMLButtonElement | null>;
@@ -658,10 +662,11 @@ function ChangesButton({ ticket, gate, onPlan, state }: ButtonsProps): ReactNode
   );
 }
 
-function RightButton({ gate, isUnread, state }: ButtonsProps): ReactNode {
+function RightButton({ ticket, gate, isUnread, state }: ButtonsProps): ReactNode {
   const { pressed, pending, arm, decide }: DecisionState = state;
   const { armed, split, isApproving }: ArmedState = pressed;
-  const look: string = isApproving ? 'tk-pri' : 'text-muted px-2.5';
+  const quiet: string = cx('text-muted px-2.5', isEven({ ticket, state }) && 'tk-line');
+  const look: string = isApproving ? 'tk-pri' : quiet;
   const onRight = (): void => {
     if (isApproving) decide(split);
     else arm(isRejected(armed) ? undefined : 'rejected');
@@ -679,10 +684,11 @@ function RightButton({ gate, isUnread, state }: ButtonsProps): ReactNode {
  * and the second press is always on the other side of the footer. Changes to the code take a comment here.
  */
 function Decision(props: AtGate): ReactNode {
-  const { changes, onChanges }: AtGate = props;
+  const { ticket, changes, onChanges }: AtGate = props;
   const state: DecisionState = useDecisionState(props);
   const { pressed, asking, pending, wrong }: DecisionState = state;
   const { armed }: ArmedState = pressed;
+  const even: string | false = isEven({ ticket, state }) && '*:grow *:basis-[45%]';
 
   return (
     <div className={cx(FOOTER, 'bg-(--tk-ask-bg)')}>
@@ -696,7 +702,7 @@ function Decision(props: AtGate): ReactNode {
       {asking && !armed && (
         <ChangesField changes={changes} pending={pending} onChanges={onChanges} />
       )}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className={cx('flex flex-wrap items-center gap-1.5', even)}>
         <LeftButtons {...props} state={state} />
         <ChangesButton {...props} state={state} />
         <RightButton {...props} state={state} />
