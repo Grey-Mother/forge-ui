@@ -17,6 +17,7 @@ import type {
   Run,
   RunSummary,
   Ticket,
+  TicketPart,
 } from '../api/types';
 import { ToastProbe, meAs, screenshot, signedIn, toastText, writes } from '../test/helpers';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
@@ -1222,6 +1223,70 @@ describe('the decision on a plan with comments', () => {
     expect(dialog.getByRole('alert')).toBeEmptyDOMElement();
     await user.click(dialog.getByRole('radio', { name: /changes/ }));
     expect(dialog.getByRole('textbox', { name: 'What to change' })).toBeRequired();
+  });
+});
+
+describe('the approved gate of a plan', () => {
+  const WROTE_TASKS: Partial<Run> = { result: { parts: proposedTasks() } };
+  const ASKED: string = 'The build agent was asked to start.';
+  const PLAN_RUN: RunSummary = TICKET.runs[0]!;
+  const BUILD: RunSummary = { ...TICKET.runs[1]!, created: '2026-12-08T11:00:00.000Z' };
+  const APPROVED: Gate = {
+    id: 'g1',
+    kind: 'plan_approval',
+    status: 'approved',
+    created: '2026-12-08T10:15:00.000Z',
+    decided: '2026-12-08T10:50:00.000Z',
+    decided_by: 'dana',
+  };
+
+  const PART: TicketPart = {
+    ...proposedTasks()[0]!,
+    id: 't2',
+    key: 'GM-008',
+    status: 'ready',
+    station: 'intake',
+    needs_person: false,
+  };
+
+  it.each<{ name: string; over: Partial<Ticket>; planRun: Partial<Run> | number; says: string }>([
+    {
+      name: 'it was split',
+      over: { runs: [PLAN_RUN], parts: [PART] },
+      planRun: WROTE_TASKS,
+      says: 'The ticket was split into tasks.',
+    },
+    {
+      name: 'it was sent to build as one',
+      over: { runs: [PLAN_RUN, BUILD] },
+      planRun: WROTE_TASKS,
+      says: 'It was sent to build as one.',
+    },
+    {
+      name: 'only the approval when its tasks are gone',
+      over: { runs: [PLAN_RUN] },
+      planRun: WROTE_TASKS,
+      says: 'The plan was approved.',
+    },
+    {
+      name: 'as before without tasks',
+      over: { runs: [PLAN_RUN, BUILD] },
+      planRun: {},
+      says: ASKED,
+    },
+    {
+      name: 'as before when the run cannot be read',
+      over: { runs: [PLAN_RUN, BUILD] },
+      planRun: 404,
+      says: ASKED,
+    },
+  ])('says $name', async ({ over, planRun, says }) => {
+    const user = userEvent.setup();
+    const running: Partial<Ticket> = { status: 'in_progress', gates: [APPROVED] };
+    renderTicket({ ...running, ...over }, { runs: { [PLAN_RUN.id]: planRun } });
+    await user.click(await screen.findByRole('button', { name: /^Plan approval: approved by/ }));
+    const region: HTMLElement = screen.getByRole('region', { name: 'Plan approval' });
+    await waitFor(() => expect(region).toHaveTextContent(says));
   });
 });
 

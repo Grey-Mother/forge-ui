@@ -1,12 +1,14 @@
 import type { Gate, GateDecision, PullRequest, PullRequestKey, Ticket } from '../api/types';
+import { planOutcome, wroteTasks, type PlanOutcome } from '../lib/planOutcome';
 import { GATE_AFTER, type PassNode } from '../lib/passes';
 import { ago, dateTime, duration } from '../lib/format';
 import { GATE_LABEL, isUiCheck } from '../lib/pipeline';
 import { isSamePull, pullName } from '../lib/board';
 import { Detail, OutLink } from './RunDetail';
-import { useNameOf } from '../api/queries';
+import { useNameOf, useRuns } from '../api/queries';
 import { Markdown } from './Markdown';
 import { Fragment } from 'react';
+import type { Run, RunSummary } from '../api/types';
 import { Avatar } from './ui';
 
 /** How a gate stands, in words and in its colour. */
@@ -40,8 +42,21 @@ function isMergedBy(ticket: Ticket, { pull_requests }: Gate, next: Gate): boolea
 const findPull = (ticket: Ticket, key: PullRequestKey): PullRequest | undefined =>
   ticket.pull_requests?.find((pull) => isSamePull(pull, key));
 
+const BECAME: Record<PlanOutcome, string> = {
+  split: 'The ticket was split into tasks.',
+  as_one: 'It was sent to build as one.',
+};
+
+/** What an approved plan led to. `run`: the one that wrote the plan, once it is read. */
+function planSays(ticket: Ticket, gate: Gate, run?: Run): string {
+  const became: PlanOutcome | undefined = planOutcome(ticket, gate, run);
+  if (became) return BECAME[became];
+
+  return wroteTasks(run) ? 'The plan was approved.' : 'The build agent was asked to start.';
+}
+
 /** What forge did on the decision. `next`: the gate that followed on the same work. */
-function outcome(ticket: Ticket, gate: Gate, next?: Gate): string {
+function outcome(ticket: Ticket, gate: Gate, next?: Gate, run?: Run): string {
   const { kind, status }: Gate = gate;
   const isPlan: boolean = kind === 'plan_approval';
   if (status === 'changes_requested') return `Went back to ${isPlan ? 'Plan' : 'Build'}.`;
@@ -49,7 +64,7 @@ function outcome(ticket: Ticket, gate: Gate, next?: Gate): string {
     return isPlan
       ? 'The ticket was cancelled.'
       : 'The ticket was cancelled and its unmerged pull requests were closed.';
-  if (isPlan) return 'The build agent was asked to start.';
+  if (isPlan) return planSays(ticket, gate, run);
   if (isUiCheck(kind)) return 'Review was asked to start.';
   if (next && isMergedBy(ticket, gate, next))
     return 'Forge merged them, and the ticket waited for a decision on the rest.';
@@ -76,7 +91,14 @@ function ApprovedPulls({ ticket, keys }: { ticket: Ticket; keys: PullRequestKey[
   );
 }
 
-function Decision({ ticket, gate, next }: { ticket: Ticket; gate: Gate; next?: Gate }) {
+interface DecisionProps {
+  ticket: Ticket;
+  gate: Gate;
+  next?: Gate;
+  run?: Run;
+}
+
+function Decision({ ticket, gate, next, run }: DecisionProps) {
   const nameOf = useNameOf();
   const { status, decided, decided_by, comment, pull_requests } = gate;
   const decider: string | undefined = decided_by && nameOf(decided_by);
@@ -103,7 +125,7 @@ function Decision({ ticket, gate, next }: { ticket: Ticket; gate: Gate; next?: G
           </blockquote>
         )}
         {pull_requests && <ApprovedPulls ticket={ticket} keys={pull_requests} />}
-        <p>{outcome(ticket, gate, next)}</p>
+        <p>{outcome(ticket, gate, next, run)}</p>
         <p className="text-muted text-caption">
           <time dateTime={decided}>{dateTime(decided)}</time>, {ago(decided)}. Waited{' '}
           {duration(Date.parse(decided) - Date.parse(gate.created))} for a decision.
@@ -113,9 +135,22 @@ function Decision({ ticket, gate, next }: { ticket: Ticket; gate: Gate; next?: G
   );
 }
 
+const isApprovedPlan = ({ kind, status }: Gate): boolean =>
+  kind === 'plan_approval' && status === 'approved';
+
+/** The run before an approved plan gate, read only when the ticket's own tasks do not tell. */
+function usePlanRun(ticket: Ticket, { run, gates }: PassNode): Run | undefined {
+  const isAsked: boolean = !ticket.parts?.length && gates.some(isApprovedPlan);
+  const wanted: RunSummary[] = run && isAsked ? [run] : [];
+  const reads: ReturnType<typeof useRuns> = useRuns(ticket.id, wanted);
+
+  return run && reads.get(run.id)?.run;
+}
+
 /** The picked gate: who decided what on the work before it, when, and what came of it. */
 export function GateDetail({ ticket, node }: { ticket: Ticket; node: PassNode }) {
   const label: string = GATE_LABEL[GATE_AFTER[node.station]!];
+  const run: Run | undefined = usePlanRun(ticket, node);
   const { says, color } = GATE_STATUS[node.gates.at(-1)!.status];
   return (
     <Detail
@@ -126,7 +161,7 @@ export function GateDetail({ ticket, node }: { ticket: Ticket; node: PassNode })
     >
       <ol className="grid grid-cols-1 gap-5">
         {node.gates.map((gate, i) => (
-          <Decision key={gate.id} ticket={ticket} gate={gate} next={node.gates[i + 1]} />
+          <Decision key={gate.id} ticket={ticket} gate={gate} next={node.gates[i + 1]} run={run} />
         ))}
       </ol>
     </Detail>
