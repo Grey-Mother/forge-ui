@@ -1,6 +1,7 @@
 import type { LinkedTicket, Me, Permission, Role, TicketSummary } from '../api/types';
 import { screen, type BoundFunctions, type queries } from '@testing-library/react';
 import type { ArtifactImage, ArtifactSummary, PlanComment } from '../api/types';
+import type { ProposedPart } from '../api/types';
 import type { QueryClient } from '@tanstack/react-query';
 import { createQueryClient } from '../api/queries';
 import { useToast } from '../lib/toast';
@@ -66,6 +67,33 @@ export const linkedTicket = (over: Partial<LinkedTicket> = {}): LinkedTicket => 
   status: 'in_progress',
   ...over,
 });
+
+/** A task that a plan proposes, which starts at once. */
+export const proposedTask = (over: Partial<ProposedPart> = {}): ProposedPart => ({
+  number: 1,
+  title: 'Store the retries',
+  repositories: ['example/api'],
+  waits_for: [],
+  start_by_hand: false,
+  ...over,
+});
+
+/** The three tasks of a plan, not in their order. */
+export const proposedTasks = (): ProposedPart[] => [
+  proposedTask({
+    number: 3,
+    title: 'Turn it on for everyone',
+    repositories: ['example/api', 'example/web'],
+    start_by_hand: true,
+  }),
+  proposedTask(),
+  proposedTask({
+    number: 2,
+    title: 'Show the retries',
+    repositories: ['example/web'],
+    waits_for: [1],
+  }),
+];
 
 /** An image of the board at desktop size, as a ticket has it. */
 export const screenshot = (

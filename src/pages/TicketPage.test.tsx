@@ -20,6 +20,7 @@ import type {
 } from '../api/types';
 import { ToastProbe, meAs, screenshot, signedIn, toastText, writes } from '../test/helpers';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
+import { proposedTasks } from '../test/helpers';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toUpdateTicket } from '../components/EditTicketDialog';
 import type { LinkedTicket, Page } from '../api/types';
@@ -1924,6 +1925,14 @@ describe('the ••• menu', () => {
     const user = userEvent.setup();
     renderTicket();
     await openMenu(user);
+    expect(screen.queryByRole('button', { name: /Move to/ })).not.toBeInTheDocument();
+  });
+
+  it('offers no Move to Build for a plan with tasks', async () => {
+    const user = userEvent.setup();
+    renderTicket({ station: 'plan', gate: GATE, proposed_parts: proposedTasks() });
+    await openMenu(user);
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Move to/ })).not.toBeInTheDocument();
   });
 

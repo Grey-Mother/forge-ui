@@ -9,6 +9,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-rou
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArtifactSummary, Gate, Role, Ticket, TicketSummary } from '../api/types';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
+import { proposedTasks } from '../test/helpers';
 import type { CreateTicket, LinkedTicket, Page } from '../api/types';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toCreateTicket } from '../components/NewTicketDialog';
@@ -2061,6 +2062,24 @@ describe('dragging by keyboard', () => {
     await user.keyboard('{ArrowRight}');
     expect(spoken()).toHaveTextContent(/is over Review.*Forge moves it when the code is ready/);
     await user.keyboard('{Escape}');
+  });
+
+  it('approves nothing on a drop of a plan with tasks on Build, and says to open it', async () => {
+    const gate = { id: 'g2', kind: 'plan_approval', created: TICKETS[1]!.created } as const;
+    const over: Partial<TicketSummary> = { gate, proposed_parts: proposedTasks() };
+    const data = TICKETS.map((t) => (t.key === 'GM-002' ? { ...t, ...over } : t));
+    vi.mocked(fetch).mockImplementation((url) =>
+      Promise.resolve(new Response(JSON.stringify(isList(url) ? { ...LIST, data } : reply))),
+    );
+    stubPlanComments();
+    await drag('Plan', /Retry webhooks/, '{ArrowRight}');
+    await waitFor(() =>
+      expect(toastText()).toBe(
+        'GM-002 went back. Its plan has tasks. Open it to choose how to build it.',
+      ),
+    );
+    expect((await column('Plan')).getByText('Retry webhooks')).toBeInTheDocument();
+    expect(writes()).toEqual([]);
   });
 
   it.each([

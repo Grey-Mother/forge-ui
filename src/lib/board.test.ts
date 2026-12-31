@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Station, RunSummary, TicketStatus, TicketSummary } from '../api/types';
 import type { ChecksStatus, GateKind, PullRequest, RiskLevel } from '../api/types';
 import type { LinkedTicket, UpdateTicket, Ticket, Gate } from '../api/types';
-import { linkedTicket } from '../test/helpers';
+import { linkedTicket, proposedTasks } from '../test/helpers';
 import * as Board from './board';
 import { doingOf, stationSteps } from './pipeline';
 
@@ -311,6 +311,36 @@ describe('moving a ticket', () => {
     const takes: Board.ColumnId[] = [...(row.to ? [row.to] : []), ...plan];
     const holds = Board.COLUMNS.map((c) => c.id).filter((c) => Board.canHold(t, c));
     expect(holds.sort()).toEqual([...new Set([Board.columnOf(t), ...takes])].sort());
+  });
+
+  describe('at the gate of a plan with tasks', () => {
+    const atPlanGate = (over: Partial<TicketSummary> = {}): TicketSummary =>
+      ticket({ station: 'plan', status: 'waiting', gate: gate('plan_approval'), ...over });
+
+    it('has no move, and says to open the ticket', () => {
+      const split: TicketSummary = atPlanGate({ proposed_parts: proposedTasks() });
+      expect(Board.moveOf(split)).toBeUndefined();
+      expect(Board.canHold(split, 'build')).toBe(false);
+      expect(Board.dropHint(split, 'build')).toBe(
+        'Its plan has tasks. Open it to choose how to build it',
+      );
+      expect(Board.dropSaid(split, 'build')).toBe(
+        'Its plan has tasks. Open it to choose how to build it',
+      );
+    });
+
+    it('says only who it waits for to someone who cannot decide', () => {
+      const split: TicketSummary = atPlanGate({ proposed_parts: proposedTasks() });
+      expect(Board.dropHint(Board.withoutGate(split), 'build')).toBe(
+        'It waits for a person who can approve it',
+      );
+    });
+
+    it('moves as before when the list of tasks is empty', () => {
+      const whole: TicketSummary = atPlanGate({ proposed_parts: [] });
+      expect(Board.moveOf(whole)?.to).toBe('build');
+      expect(Board.dropHint(whole, 'build')).toBe('Drop to approve the plan');
+    });
   });
 
   it('says what a drop does, and why it is refused', () => {
