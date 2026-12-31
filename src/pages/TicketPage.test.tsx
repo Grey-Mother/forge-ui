@@ -409,6 +409,7 @@ describe('the pipeline', () => {
     /** From the top of a stop with all four lines to the end of who paid. */
     const STOP: number = 102;
     const HALF_MARK: number = 15;
+    const HALF_DOT: number = 11;
     const PLAN: RunSummary = {
       id: 'p1',
       station: 'plan',
@@ -479,7 +480,7 @@ describe('the pipeline', () => {
       expect(pixels(flow.style.height)).toBeGreaterThanOrEqual(stopOf(last) + STOP);
     });
 
-    it('keeps the avatar of who asked for changes clear of the run, and opens the decision', async () => {
+    it('leaves from the gate where a person asked for changes, which stays on the line and opens', async () => {
       const user = userEvent.setup();
       renderTicket(ASKED_ON_PLAN);
       const pipeline: Within = await pipelineOf();
@@ -489,7 +490,12 @@ describe('the pipeline', () => {
       const mark: HTMLElement = pipeline.getByRole('button', {
         name: /^Plan approval: changes requested by \u2068jonas\u2069, /,
       });
-      expect(topOf(mark.parentElement!) - HALF_MARK).toBeGreaterThanOrEqual(stopOf(first) + STOP);
+      const gate: HTMLElement = mark.closest('li')!;
+      expect(gate.style.left).toBe('40%');
+      expect(topOf(gate)).toBe(stopOf(first) + HALF_DOT);
+      expect(pipeline.getAllByText('↺')).toEqual([mark]);
+      expect(pipeline.getByText('Changes requested')).toBeInTheDocument();
+      expect(document.querySelector('.flow path[d="M228 24H304"]')).toBeInTheDocument();
       await user.click(mark);
       expect(pipeline.getByRole('region', { name: 'Plan approval' })).toHaveTextContent(
         'jonas asked for changes',
@@ -506,6 +512,11 @@ describe('the pipeline', () => {
         name: 'an earlier station',
         ticket: REVIEW_TO_BUILD,
         way: 'M532 24H580A45 45 0 0 1 625 69V99A45 45 0 0 1 580 144H332A45 45 0 0 0 287 189V219A45 45 0 0 0 332 264H380',
+      },
+      {
+        name: 'the same station from a gate',
+        ticket: ASKED_ON_PLAN,
+        way: 'M304 24H316A45 45 0 0 1 361 69V99A45 45 0 0 1 316 144H180A45 45 0 0 0 135 189V219A45 45 0 0 0 180 264H228',
       },
     ])('goes from stop to stop with round turns, to $name', async ({ ticket, way }) => {
       renderTicket(ticket);
