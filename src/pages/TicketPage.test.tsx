@@ -1225,6 +1225,124 @@ describe('the decision on a plan with comments', () => {
   });
 });
 
+describe('the decision on a plan with tasks', () => {
+  const GATE: OpenGate = { id: 'g1', kind: 'plan_approval', created: TICKET.created };
+  const URL: string = '/api/v1/gates/g1';
+  const SPLIT: string = 'Approve and split';
+  const AS_ONE: string = 'Build as one';
+
+  interface Opened {
+    user: ReturnType<typeof userEvent.setup>;
+    dialog: Within;
+  }
+
+  const openDialog = async (
+    over: Partial<Ticket> = { proposed_parts: proposedTasks() },
+    options: Parameters<typeof renderTicket>[1] = {},
+  ): Promise<Opened> => {
+    const user = userEvent.setup();
+    renderTicket({ station: 'plan', gate: GATE, ...over }, options);
+    await user.click(await screen.findByRole('button', { name: 'Decide' }));
+    const dialog: Within = within(screen.getByRole('dialog'));
+    const approve: RegExp = /^Approve (plan|and split)$/;
+    await waitFor(() => expect(dialog.getByRole('button', { name: approve })).toBeEnabled());
+
+    return { user, dialog };
+  };
+
+  const optionsIn = (dialog: Within): (string | null | undefined)[] =>
+    dialog.getAllByRole('radio').map(({ firstChild }) => firstChild?.textContent);
+
+  it('lists the tasks in order, and offers to split first', async () => {
+    const { dialog } = await openDialog();
+    const list: Within = within(dialog.getByRole('list', { name: 'Tasks' }));
+    expect(list.getAllByRole('listitem').map(({ textContent }) => textContent)).toEqual([
+      '1apiStore the retriesstarts now',
+      '2webShow the retrieswaits for 1',
+      '3api, webTurn it on for everyonestart by hand',
+    ]);
+    expect(optionsIn(dialog)).toEqual([SPLIT, AS_ONE, 'Request changes', 'Reject']);
+    expect(dialog.getByRole('radio', { name: /^Approve and split/ })).toBeChecked();
+  });
+
+  it.each([
+    { label: SPLIT, split: true, said: 'plan approved and split into tasks' },
+    { label: AS_ONE, split: false, said: 'plan approved, to build as one' },
+  ])('sends $label, by keyboard alone', async ({ label, split, said }) => {
+    const { user, dialog } = await openDialog();
+    act(() => dialog.getByRole('radio', { name: new RegExp(`^${label}`) }).focus());
+    await user.keyboard(' ');
+    act(() => dialog.getByRole('button', { name: label }).focus());
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(toastText()).toBe(`GM-007: ${said}.`));
+    expect(writes()).toEqual([{ url: URL, method: 'PATCH', body: { status: 'approved', split } }]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each([
+    { pick: 'Request changes', body: { status: 'changes_requested', comment: 'Shorter' } },
+    { pick: 'Reject', body: { status: 'rejected', comment: 'Shorter' } },
+  ])('sends no split with $pick', async ({ pick, body }) => {
+    const { user, dialog } = await openDialog();
+    await user.click(dialog.getByRole('radio', { name: new RegExp(`^${pick}`) }));
+    await user.type(dialog.getByRole('textbox'), 'Shorter');
+    await user.click(dialog.getByRole('button', { name: pick }));
+    await waitFor(() => expect(writes()).toEqual([{ url: URL, method: 'PATCH', body }]));
+  });
+
+  it('asks twice with comments unsent, and one approval never confirms the other', async () => {
+    const { user, dialog } = await openDialog(undefined, { comments: [planComment()] });
+    await user.click(dialog.getByRole('button', { name: SPLIT }));
+    expect(dialog.getByRole('button', { name: 'Yes, split' })).toBeEnabled();
+    await user.click(dialog.getByRole('radio', { name: /^Build as one/ }));
+    await user.click(dialog.getByRole('button', { name: AS_ONE }));
+    expect(writes()).toEqual([]);
+    fireEvent.click(dialog.getByRole('button', { name: 'Yes, build as one' }), { detail: 2 });
+    expect(writes()).toEqual([]);
+    await user.click(dialog.getByRole('button', { name: 'Yes, build as one' }));
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        { url: URL, method: 'PATCH', body: { status: 'approved', split: false } },
+      ]),
+    );
+  });
+
+  it.each([
+    { status: 400, description: 'split is required' },
+    { status: 409, description: 'Gate g1 was already decided' },
+  ])('stays open with the reason of a $status, to be sent again', async (refusal) => {
+    const { user, dialog } = await openDialog(undefined, { refusal });
+    await user.click(dialog.getByRole('button', { name: SPLIT }));
+    await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent(refusal.description));
+    expect(toastText()).toBe('');
+    expect(dialog.getByRole('button', { name: SPLIT })).toBeEnabled();
+  });
+
+  it('does not say it was split when forge gives no answer', async () => {
+    const { user, dialog } = await openDialog();
+    const rest: typeof fetch = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url, init) =>
+      init?.method ? Promise.reject(new DOMException('Too late', 'TimeoutError')) : rest(url, init),
+    );
+
+    await user.click(dialog.getByRole('button', { name: SPLIT }));
+    await waitFor(() => expect(dialog.getByRole('alert')).not.toBeEmptyDOMElement());
+    expect(toastText()).toBe('');
+  });
+
+  it.each<{ name: string; over: Partial<Ticket> }>([
+    { name: 'from an older forge', over: {} },
+    { name: 'with an empty list', over: { proposed_parts: [] } },
+  ])('is as before on a plan without tasks, $name', async ({ over }) => {
+    const { user, dialog } = await openDialog(over);
+    expect(optionsIn(dialog)).toEqual(['Approve plan', 'Request changes', 'Reject']);
+    expect(dialog.queryByRole('list', { name: 'Tasks' })).toBeNull();
+    await user.click(dialog.getByRole('button', { name: 'Approve plan' }));
+    await waitFor(() => expect(toastText()).toBe('GM-007: plan approved.'));
+    expect(writes()).toEqual([{ url: URL, method: 'PATCH', body: { status: 'approved' } }]);
+  });
+});
+
 it('lists what the runs of the ticket made, and shows one when clicked', async () => {
   const user = userEvent.setup();
   const at = TICKET.created;

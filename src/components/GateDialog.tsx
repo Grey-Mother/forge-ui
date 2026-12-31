@@ -1,7 +1,7 @@
 import type { ArtifactSummary, Gate, GateDecision, GateKind, TicketSummary } from '../api/types';
 import type { DecideGate, PullRequest, PullRequestKey, RunSummary, Ticket } from '../api/types';
 import { hasOlder, isAgentPlan, isPlan, planVersionsOf } from '../lib/planVersions';
-import { moveOutcome, partialOutcome, plainReason, pullName } from '../lib/board';
+import { hasTasks, moveOutcome, partialOutcome, plainReason, pullName } from '../lib/board';
 import { GATE_LABEL, GATE_NAME, STATION_LABEL, isUiCheck } from '../lib/pipeline';
 import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
 import { ArtifactList, PullList, type PullChoice } from './RunDetail';
@@ -17,6 +17,7 @@ import { ago, cx, money } from '../lib/format';
 import { nudge } from '../lib/nudge';
 import { isScreenshot } from '../lib/screenshots';
 import { PlanVersions } from './PlanVersions';
+import { ProposedTasks } from './TaskList';
 import { toast } from '../lib/toast';
 import { Dialog } from './Dialog';
 import { Screenshots } from './Screenshots';
@@ -90,6 +91,46 @@ export const CHOICES: Record<GateKind, Partial<Record<GateDecision, Choice>>> = 
   },
 };
 
+type TaskChoice = 'split' | 'as_one';
+
+/** The two ways to approve a plan with tasks. */
+export const TASK_CHOICES: Record<TaskChoice, Choice & { sure: string }> = {
+  split: {
+    label: 'Approve and split',
+    does: 'Each task becomes its own ticket.',
+    done: 'plan approved and split into tasks',
+    sure: 'Yes, split',
+  },
+  as_one: {
+    label: 'Build as one',
+    does: 'One build agent does the whole plan.',
+    done: 'plan approved, to build as one',
+    sure: 'Yes, build as one',
+  },
+};
+
+/** What a toast says once forge took the decision. */
+export function doneOf(kind: GateKind, { status, split }: DecideGate): string | undefined {
+  if (split === undefined) return CHOICES[kind][status]?.done;
+  const { done }: Choice = TASK_CHOICES[split ? 'split' : 'as_one'];
+
+  return done;
+}
+
+/** One of the decisions to pick from, with what it sends. */
+interface Option extends Choice {
+  key: GateDecision | TaskChoice;
+  status: GateDecision;
+  split?: boolean;
+  /** What a second press says, where the first one only asks. */
+  sure: string;
+}
+
+const TASK_OPTIONS: Option[] = [
+  { key: 'split', status: 'approved', split: true, ...TASK_CHOICES.split },
+  { key: 'as_one', status: 'approved', split: false, ...TASK_CHOICES.as_one },
+];
+
 const REVIEWED: Record<GateKind, string> = {
   plan_approval: 'The plan',
   ui_check: 'Screenshots',
@@ -99,7 +140,7 @@ const REVIEWED: Record<GateKind, string> = {
 
 export type Decided = Pick<
   TicketSummary,
-  'id' | 'key' | 'title' | 'gate' | 'pull_requests' | 'station' | 'cost_usd'
+  'id' | 'key' | 'title' | 'gate' | 'pull_requests' | 'station' | 'cost_usd' | 'proposed_parts'
 > & {
   artifacts?: ArtifactSummary[];
   // NOTE: its builds tell which images belong together.
@@ -162,6 +203,20 @@ const isCodeReview = (kind?: GateKind): boolean => kind === 'code_review';
 
 const isApproval = (decision: GateDecision): boolean => decision === 'approved';
 
+/** What a person can decide at the gate, in the order to show it. */
+function optionsOf(kind: GateKind, ticket: Decided): Option[] {
+  const options: Option[] = GATE_DECISIONS.flatMap((status) => {
+    const choice: Choice | undefined = CHOICES[kind][status];
+
+    return choice ? [{ key: status, status, sure: 'Yes, approve', ...choice }] : [];
+  });
+
+  if (!hasTasks(ticket)) return options;
+  const others: Option[] = options.filter(({ status }) => !isApproval(status));
+
+  return [...TASK_OPTIONS, ...others];
+}
+
 const hasSeveral = (pulls: PullRequest[]): boolean => pulls.length > 1;
 
 // NOTE: undefined when there is nothing to choose: another decision, or fewer than two left to merge.
@@ -211,10 +266,15 @@ const keysOf = (merge?: Merge): PullRequestKey[] | undefined =>
     ? merge.chosen.map(({ repository, number }) => ({ repository, number }))
     : undefined;
 
-function toDecision(status: GateDecision, comment: string, merge?: Merge): DecideGate {
+function toDecision(
+  { status, split }: Pick<Option, 'status' | 'split'>,
+  comment: string,
+  merge?: Merge,
+): DecideGate {
   const pull_requests: PullRequestKey[] | undefined = keysOf(merge);
   const decision: DecideGate = {
     status,
+    ...(split !== undefined && { split }),
     ...(comment && { comment }),
     ...(pull_requests && { pull_requests }),
   };
@@ -223,11 +283,8 @@ function toDecision(status: GateDecision, comment: string, merge?: Merge): Decid
 }
 
 /** What to say once forge took the decision; without `now`, the ticket was not read after it. */
-function outcomeOf(
-  { key, gate }: Decided,
-  { status, pull_requests }: DecideGate,
-  now?: Ticket,
-): string {
+function outcomeOf({ key, gate }: Decided, body: DecideGate, now?: Ticket): string {
+  const { pull_requests }: DecideGate = body;
   if (now && pull_requests) {
     const outcome: string = partialOutcome(now, pull_requests);
 
@@ -241,7 +298,7 @@ function outcomeOf(
   }
 
   if (pull_requests) return `${key}: approved, forge is merging what you chose.`;
-  return `${key}: ${gate && CHOICES[gate.kind][status]?.done}.`;
+  return `${key}: ${gate && doneOf(gate.kind, body)}.`;
 }
 
 const isUnknownChoice = (message: string): boolean =>
@@ -288,7 +345,12 @@ function UnderReview({ ticket, kind, merge }: { ticket: Decided; kind: GateKind;
       </p>
     );
   if (kind === 'code_review') return <CodeUnderReview ticket={ticket} merge={merge} />;
-  return <PlansUnderReview ticket={ticket} />;
+  return (
+    <div className="grid grid-cols-1 gap-3">
+      <PlansUnderReview ticket={ticket} />
+      {hasTasks(ticket) && <ProposedTasks tasks={ticket.proposed_parts} />}
+    </div>
+  );
 }
 
 /**
@@ -375,6 +437,67 @@ function problemsOf(comment: string, needsComment: boolean): ReturnType<typeof i
   return problems;
 }
 
+function OptionCard({
+  option,
+  isChosen,
+  onChoose,
+}: {
+  option: Option;
+  isChosen: boolean;
+  onChoose: () => void;
+}): ReactNode {
+  const isBad: boolean = isRejection(option.status);
+  const chosen: string = isBad
+    ? 'bg-bad/8 [box-shadow:inset_0_0_0_1.5px_var(--color-bad)]'
+    : 'bg-panel2 [box-shadow:inset_0_0_0_1.5px_var(--color-ink)]';
+
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={isChosen}
+      onClick={onChoose}
+      className={cx(
+        'rounded-[10px] px-3 py-2.5 text-left transition-[box-shadow,background-color]',
+        isChosen ? chosen : 'hover:bg-panel2 [box-shadow:inset_0_0_0_1px_var(--color-line)]',
+      )}
+    >
+      <span className={cx('block font-semibold', isBad && 'text-bad')}>{option.label}</span>
+      <span className="text-muted text-caption block">{option.does}</span>
+    </button>
+  );
+}
+
+function Options({
+  options,
+  chosen,
+  onChoose,
+}: {
+  options: Option[];
+  chosen?: Option;
+  onChoose: (option: Option) => void;
+}): ReactNode {
+  return (
+    <fieldset className="grid gap-1.5">
+      <legend className="label mb-1.5">Your decision</legend>
+      <div
+        role="radiogroup"
+        aria-label="Your decision"
+        className={cx('grid gap-2', options.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}
+      >
+        {options.map((option) => (
+          <OptionCard
+            key={option.key}
+            option={option}
+            isChosen={option.key === chosen?.key}
+            onChoose={() => onChoose(option)}
+          />
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 /** A person's decision at the ticket's open gate: approve, reject, or ask for changes where it can. */
 export function GateDialog({
   ticket,
@@ -393,18 +516,23 @@ export function GateDialog({
 function DecisionDialog({ ticket, onClose }: { ticket: Decided; onClose: () => void }): ReactNode {
   const decide = useDecideGate();
   const { problems, setProblems, onInput } = useProblems();
-  const [choice, setChoice] = useState<GateDecision>('approved');
+  const gate = ticket.gate;
+  const options: Option[] = gate ? optionsOf(gate.kind, ticket) : [];
+  const [picked, setPicked] = useState<Option['key']>();
+  const option: Option | undefined = options.find(({ key }) => key === picked) ?? options[0];
+  const choice: GateDecision = option?.status ?? 'approved';
   const merge: Merge | undefined = useMergeChoice(ticket, choice);
   const { warning, isSure, setSure, isPending, needsComment } = useUnsentAt(ticket, choice);
-  const gate = ticket.gate;
-  if (!gate) return null;
-  const choices = CHOICES[gate.kind];
-  const offered: GateDecision[] = GATE_DECISIONS.filter((d) => choices[d]);
+  if (!gate || !option) return null;
 
   const isBlocked: boolean = isPending || (!!merge && isNoneChosen(merge));
-  const label: string | undefined = choices[choice]?.label;
-  const action: string | undefined = merge ? `${label} ${countOf(merge)}` : label;
-  const sendLabel: string | undefined = isSure ? 'Yes, approve' : action;
+  const action: string = merge ? `${option.label} ${countOf(merge)}` : option.label;
+  const sendLabel: string = isSure ? option.sure : action;
+  // NOTE: a first press on one approval never confirms the other.
+  const choose = ({ key }: Option): void => {
+    setPicked(key);
+    setSure(false);
+  };
 
   const submit = (e: FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
@@ -423,7 +551,7 @@ function DecisionDialog({ ticket, onClose }: { ticket: Decided; onClose: () => v
     }
     // NOTE: forge takes an approve even when the merge then fails, so ask where the ticket is.
     const merges: boolean = isCodeReview(gate.kind) && isApproval(choice);
-    const body: DecideGate = toDecision(choice, comment, merge);
+    const body: DecideGate = toDecision(option, comment, merge);
     decide.mutate(
       { ...(merges && { ticketId: ticket.id }), gateId: gate.id, body },
       {
@@ -459,40 +587,7 @@ function DecisionDialog({ ticket, onClose }: { ticket: Decided; onClose: () => v
             <span className="label">{REVIEWED[gate.kind]}</span>
             <UnderReview ticket={ticket} kind={gate.kind} merge={merge} />
           </div>
-          <fieldset className="grid gap-1.5">
-            <legend className="label mb-1.5">Your decision</legend>
-            <div
-              role="radiogroup"
-              aria-label="Your decision"
-              className={cx(
-                'grid gap-2',
-                offered.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2',
-              )}
-            >
-              {offered.map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  role="radio"
-                  aria-checked={choice === d}
-                  onClick={() => setChoice(d)}
-                  className={cx(
-                    'rounded-[10px] px-3 py-2.5 text-left transition-[box-shadow,background-color]',
-                    choice === d
-                      ? d === 'rejected'
-                        ? 'bg-bad/8 [box-shadow:inset_0_0_0_1.5px_var(--color-bad)]'
-                        : 'bg-panel2 [box-shadow:inset_0_0_0_1.5px_var(--color-ink)]'
-                      : 'hover:bg-panel2 [box-shadow:inset_0_0_0_1px_var(--color-line)]',
-                  )}
-                >
-                  <span className={cx('block font-semibold', d === 'rejected' && 'text-bad')}>
-                    {choices[d]?.label}
-                  </span>
-                  <span className="text-muted text-caption block">{choices[d]?.does}</span>
-                </button>
-              ))}
-            </div>
-          </fieldset>
+          <Options options={options} chosen={option} onChoose={choose} />
           <Field
             name="comment"
             label={needsComment ? 'What to change' : 'Comment (optional)'}
