@@ -98,6 +98,35 @@ The browser calls `/api` on its own origin, and a proxy passes that to forge, so
 
 All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new UUID). Forge knows who is asking from the session cookie it sets at sign-in, which scripts cannot read. The UI hides what your role cannot do; forge is what refuses it. The board and the ticket page ask forge again every 5 seconds, so a move by the orchestrator shows up without a reload.
 
+## The office
+
+`/office` shows forge as a 3D office. Every person in it is real data: a worker at a desk is a run, the line at your desk is the tickets that wait for you, the crates on the belt wait for GitHub's checks. `src/office/cast.ts` decides who is where, `director.ts` walks them there, and `world.ts` draws it with three.js, which only this page loads. A click on a person opens what they do; a click on their computer opens the log over the whole page. `B`, or a click on your chair, sits you down at your desk: the five oldest decisions lie on it as papers (`desk.ts`), and each opens the ticket's own panel to decide it.
+
+The board on top of the wall shows forge's `GET /v1/stats` (`numbers.ts`). A ticket that ships puts a crate on the pallet. The eighth fills it: then the crates go into the truck (`Director.load`), and `party.ts` throws the confetti, shuts the truck's doors and sends it off; then whoever is free at the dock sweeps up (`Director.clean`). The whiteboard by the sofas has the newest 12 artifacts (`library.ts`). `sound.ts` makes the footsteps in the browser. All else is a recording from Freesound, all [CC0](https://creativecommons.org/publicdomain/zero/1.0/): [161042](https://freesound.org/people/jmmcdona04/sounds/161042/) (`slap1`, `slap4`), [380698](https://freesound.org/people/vckhaze/sounds/380698/) (`slap2`), [232928](https://freesound.org/people/bmusic92/sounds/232928/) (`slap3`), [539163](https://freesound.org/people/khenshom/sounds/539163/) (`slap5`), [389590](https://freesound.org/people/Jofae/sounds/389590/) (`swish`, for a miss), [139971](https://freesound.org/people/jessepash/sounds/139971/) (`cheer1`), [182571](https://freesound.org/people/qubodup/sounds/182571/) (`cheer2`), [393402](https://freesound.org/people/Stevedrums/sounds/393402/) (`cheer3`), [26349](https://freesound.org/people/Streety/sounds/26349/) (`popper`), [669211](https://freesound.org/people/duanegordon/sounds/669211/) (`truck`), [445516](https://freesound.org/people/180007/sounds/445516/) (`sweep1` to `sweep3`), [331656](https://freesound.org/people/Trollarch2/sounds/331656/) (`typing1` to `typing4`), [683099](https://freesound.org/people/florianreichelt/sounds/683099/) (`click1`), [213004](https://freesound.org/people/abstraktgeneriert/sounds/213004/) (`click2`), [272037](https://freesound.org/people/aldenroth2/sounds/272037/) (`sip1`), [470710](https://freesound.org/people/I.fekry/sounds/470710/) (`stamp`) and [554704](https://freesound.org/people/cbmontes/sounds/554704/) (`sip2`).
+
+There are three ways to watch without walking. Each has its own address, so a screen can open one directly:
+
+- `/office?mode=tour`, "What did I miss?": goes from stop to stop since your last visit (`tour.ts`) and ends at what needs you.
+- `/office?mode=replay`: the last day in a minute, or one ticket from the backlog to the truck. `history.ts` works out where each ticket was from the runs and gates that forge keeps.
+- `/office?mode=tv`: for a TV. It cuts to what happens, and else goes round (`tv.ts`). The browser on the TV must be signed in, and everyone in the room can read the ticket titles.
+
+The tour speaks with [Kokoro](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) (Apache-2.0), a voice model that runs in the browser (`src/lib/voice.worker.ts`), so what it says never leaves the computer. The first tour downloads the model from Hugging Face, about 330 MB, or 90 MB on a computer without a usable graphics chip; then the browser keeps it. On a phone, muted or offline, the tour shows its words only.
+
+The models are made by scripts, not by hand: `models/office.py` and `models/people.py` run in Blender 5 and write to `src/office/assets`, with the light already baked in. After a change to the office:
+
+```bash
+blender --background --python models/office.py -- --check   # only looks for surfaces so close that they would flicker
+blender --background --python models/office.py -- --draft   # a quick bake, with pictures in models/.preview
+blender --background --python models/office.py --           # the one to commit, about ten minutes
+```
+
+To see it busy without a real agent or GitHub, let `pnpm play` act both, against a forge on this computer:
+
+```bash
+GITHUB_API_URL=http://host.docker.internal:4599 RUN_SWEEP_INTERVAL=5000 pnpm devstack
+pnpm play   # add --busy for a working day: colleagues approve most of it, and new tickets keep coming
+```
+
 ## Importing a board
 
 `pnpm import:board` writes tickets, runs and gates straight into forge's Postgres through `docker exec`, in one transaction. It is for a local forge only, newer than 1.5.0 (it writes the single `runs` table, forge's migration `0009_single_runs_table`), and forge must be running with sign-in off (`AUTH_DISABLED=true`, as the devstack's does): each ticket gets a copy of forge's pipeline (`GET /v1/pipeline`), as a ticket made in forge does.

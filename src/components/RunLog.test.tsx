@@ -9,7 +9,7 @@ import type { PassNode } from '../lib/passes';
 import type { ReactElement } from 'react';
 import { StopDetail } from './RunDetail';
 import { setPref } from '../lib/prefs';
-import { RunLog } from './RunLog';
+import { RunLog, RunLogDialog } from './RunLog';
 
 describe('the log of a run', () => {
   const NOW: number = Date.parse('2026-12-28T14:20:00.000Z');
@@ -299,6 +299,21 @@ describe('the log of a run', () => {
   });
 
   // NOTE: a browser resets the scroll of a node that moves, which jsdom does not.
+  it('opens straight over the page where there is no smaller log', async () => {
+    forge = { has_events: true, events: [event(1, 'tool', 'read a.ts')] };
+    const onClose = vi.fn();
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <RunLogDialog ticketId="t1" run={runAs('running')} onClose={onClose} />
+      </QueryClientProvider>,
+    );
+
+    const big: HTMLElement = screen.getByRole('dialog', { name: 'Log · Build, attempt 3' });
+    expect(await within(big).findByRole('listitem')).toHaveTextContent('1 file read');
+    fireEvent.click(within(big).getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalled();
+  });
+
   it('keeps the log where it is in the page when the run fails', async () => {
     forge = { has_events: true, events: [event(1, 'step', 'First')] };
     const client: QueryClient = createQueryClient();

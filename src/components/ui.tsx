@@ -29,6 +29,10 @@ type IconName =
   | 'people'
   | 'person'
   | 'home'
+  | 'office'
+  | 'sound'
+  | 'muted'
+  | 'tv'
   | 'crown'
   | 'shield'
   | 'down'
@@ -47,6 +51,27 @@ const PATHS: Record<IconName, ReactNode> = {
   home: (
     <path
       d="M2.6 7 8 2.5 13.4 7v5.4a1.2 1.2 0 0 1-1.2 1.2H3.8a1.2 1.2 0 0 1-1.2-1.2ZM6.4 13.6v-3.4a1.6 1.6 0 0 1 3.2 0v3.4"
+      strokeLinejoin="round"
+    />
+  ),
+  // A room seen from above, with a desk and who sits at it.
+  office: (
+    <>
+      <path d="M8 1.8 14.2 5v6L8 14.2 1.8 11V5Z" strokeLinejoin="round" />
+      <path d="M1.8 5 8 8.2 14.2 5M8 8.2v6" strokeLinejoin="round" />
+      <circle cx="8" cy="5" r=".9" fill="currentColor" />
+    </>
+  ),
+  sound: (
+    <path
+      d="M2.2 6v4h2.6L8.4 13V3L4.8 6ZM10.8 5.8a3.2 3.2 0 0 1 0 4.4M12.7 3.9a5.8 5.8 0 0 1 0 8.2"
+      strokeLinejoin="round"
+    />
+  ),
+  tv: <path d="M2 3.5h12v8H2ZM5.5 14h5" strokeLinejoin="round" />,
+  muted: (
+    <path
+      d="M2.2 6v4h2.6L8.4 13V3L4.8 6ZM10.9 6.2l3.6 3.6M14.5 6.2l-3.6 3.6"
       strokeLinejoin="round"
     />
   ),

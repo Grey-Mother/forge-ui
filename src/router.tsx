@@ -48,6 +48,7 @@ export const router = createBrowserRouter([
             lazy: () => import('./pages/HomePage'),
           },
           { path: 'tickets', lazy: () => import('./pages/BoardPage') },
+          { path: 'office', lazy: () => import('./pages/OfficePage') },
           // The pipeline is a view of the board.
           { path: 'pipeline', element: <Navigate to="/tickets?view=pipeline" replace /> },
           { path: 'tickets/:id', lazy: () => import('./pages/TicketPage') },

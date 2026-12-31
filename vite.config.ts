@@ -47,6 +47,8 @@ export default defineConfig(({ mode }) => {
         ],
       },
     },
+    // The voice of the tour (src/lib/voice.worker.ts) is an ES module.
+    worker: { format: 'es' },
     server: {
       port: 5173,
       strictPort: true,

@@ -1,3 +1,7 @@
 # Build scripts are blocked by default; esbuild ships its binary in a platform package.
 allowBuilds:
   esbuild: false
+  # Only for Node; the voice runs in the browser.
+  onnxruntime-node: false
+  protobufjs: false
+  sharp: false

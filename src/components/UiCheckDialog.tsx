@@ -61,7 +61,7 @@ interface Sending {
 
 // NOTE: on the hook, not on `mutate`, so that both also run when the page has gone on meanwhile.
 function useSending(
-  { ticket, gate, onClose }: DialogProps,
+  { ticket, gate, onUiChecked, onClose }: DialogProps,
   onRefused: (problem: string) => void,
 ): Sending {
   const { mutate, isPending } = useDecideGate({
@@ -69,6 +69,7 @@ function useSending(
       dropScreensDraft(gate.id);
       toast(`${ticket.key}: ${CHOICES.ui_check[status]?.done}.`);
       onClose();
+      onUiChecked?.(status);
     },
     onError: ({ message }) => {
       const reason: string = plainReason(message, ticket);
@@ -277,6 +278,7 @@ function Buttons({ deciding }: { deciding: Deciding }): ReactNode {
 interface DialogProps {
   ticket: Decided;
   gate: OpenGate;
+  onUiChecked?: (decision: GateDecision) => void;
   onClose: () => void;
 }
 
@@ -308,9 +310,9 @@ function Checked({
   );
 }
 
-export function UiCheckDialog({ ticket, gate, onClose }: DialogProps): ReactNode {
+export function UiCheckDialog({ ticket, gate, onUiChecked, onClose }: DialogProps): ReactNode {
   const captions: string[] = captionsOf(ticket);
-  const deciding: Deciding = useDeciding({ ticket, gate, onClose }, captions);
+  const deciding: Deciding = useDeciding({ ticket, gate, onUiChecked, onClose }, captions);
   const title: string = `${GATE_LABEL[gate.kind]} · ${ticket.key}`;
   const ignore = (e: FormEvent): void => e.preventDefault();
 

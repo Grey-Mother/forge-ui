@@ -1896,6 +1896,81 @@ dialog.orbit-sheet::backdrop {
     background: var(--color-panel2);
   }
 }
+/* The Office page: the words over someone's head. From afar only which ticket; near by, or asked,
+   also what they do. src/office/world.ts places them. */
+.of-label {
+  @apply pointer-events-auto absolute top-0 left-0 flex h-[22px] max-w-[260px] items-center gap-1.5 rounded-md px-1.5 text-micro whitespace-nowrap will-change-transform;
+  background: var(--tk-card);
+  box-shadow:
+    var(--tk-ring),
+    0 4px 10px -5px rgb(0 0 0 / 0.35);
+}
+.of-label[hidden] {
+  display: none;
+}
+/* Nobody asked for it: there for the keyboard and a screen reader. */
+.of-label[data-quiet]:not(:focus-visible) {
+  @apply pointer-events-none opacity-0;
+}
+.of-label i,
+.of-you i {
+  @apply size-[7px] shrink-0 rounded-full;
+  background: var(--color-soft);
+}
+.of-label b {
+  @apply font-mono font-medium;
+}
+.of-label span {
+  @apply text-muted hidden overflow-hidden text-ellipsis;
+}
+.of-label:is([data-near='true'], [aria-pressed='true'], [data-tone='idle'], :hover, :focus-visible)
+  span {
+  display: block;
+}
+.of-label[data-tone='work'] i {
+  background: var(--color-claude);
+}
+.of-label[data-tone='done'] i {
+  background: var(--color-ok);
+}
+.of-label[data-tone='wait'] {
+  @apply text-bg;
+  background: var(--tk-ask);
+}
+.of-label[data-tone='wait'] span {
+  color: inherit;
+}
+.of-label[data-tone='wait'] i,
+.of-you i {
+  background: currentColor;
+}
+.of-label[data-tone='stuck'] i {
+  background: var(--color-bad);
+}
+.of-label[aria-pressed='true'] {
+  outline: 2px solid var(--color-ink);
+}
+.of-you {
+  @apply text-bg;
+  background: var(--tk-ask);
+}
+.of-you:not(:disabled):hover {
+  background: var(--tk-ask);
+  opacity: 0.88;
+}
+/* The timeline of a replay. */
+.of-time {
+  accent-color: var(--color-ink);
+}
+/* What a click takes while the mouse turns the view. */
+.of-aim {
+  @apply pointer-events-none absolute top-1/2 left-1/2 z-10 size-2 -translate-1/2 rounded-full transition-transform;
+  background: white;
+  box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.45);
+}
+.of-aim[data-on='true'] {
+  scale: 2;
+}
 /* The agent at work, and the words beside it. */
 .tk-blob {
   display: block;
