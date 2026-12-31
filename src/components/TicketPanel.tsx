@@ -561,6 +561,12 @@ function Decision({
       >
         {wrong ?? tip}
       </p>
+      {Board.waitsForPlanApproval(ticket) && onPlan && (
+        <button type="button" className="tk-btn tk-line justify-center" onClick={onPlan}>
+          <Icon name="plan" size={14} className="text-plan" />
+          Review plan
+        </button>
+      )}
       {asking && !armed && (
         <ChangesField changes={changes} pending={pending} onChanges={onChanges} />
       )}
@@ -645,7 +651,7 @@ function UiCheckFooter({
 }: {
   ticket: PanelTicket;
   read: TicketRead;
-  onCheck: (ticket?: Ticket) => void;
+  onCheck: () => void;
 }): ReactNode {
   // NOTE: the screenshots come from another read than the gate, and may still be the ones before it.
   const isRead: boolean = Board.isAtSameGate(ticket, read.ticket);
@@ -657,7 +663,7 @@ function UiCheckFooter({
         type="button"
         disabled={!isRead}
         className="tk-btn tk-pri self-start"
-        onClick={() => onCheck(read.ticket)}
+        onClick={onCheck}
       >
         {GATE_LABEL.ui_check}
       </button>
@@ -668,7 +674,7 @@ function UiCheckFooter({
 interface FooterProps extends Deciding {
   ticket: PanelTicket;
   read: TicketRead;
-  onCheck: (ticket?: Ticket) => void;
+  onCheck: () => void;
 }
 
 /** What this person can do at the ticket's open gate. */
@@ -727,6 +733,8 @@ const DOT = 'mt-[7px] size-[5px] flex-none rounded-full bg-(--tk-faint)';
 export function TicketPanel({
   ticket: listed,
   read,
+  gateId,
+  onGate,
   onUiChecked,
   onClose,
   children,
@@ -736,6 +744,9 @@ export function TicketPanel({
   ticket: TicketSummary;
   /** The same one read on its own, with its plan and its runs. */
   read: TicketRead;
+  /** The gate whose decision is open over the page, if one is. */
+  gateId?: string;
+  onGate: (gateId?: string) => void;
   onPlan: () => void;
   /** Forge took the decision of a UI check. */
   onUiChecked?: (decision: GateDecision) => void;
@@ -743,9 +754,13 @@ export function TicketPanel({
   /** What a page adds, on top. */
   children?: ReactNode;
 }) {
+  const canDecide: boolean = useCan('gates:decide');
   const full: Ticket | undefined = read.ticket;
   // NOTE: kept here as it was when opened, so that a decision by someone else does not take what is typed off the screen.
   const [checked, setChecked] = useState<Ticket>();
+  const isGateRead: boolean = listed.gate?.id === gateId && Board.isAtSameGate(listed, full);
+  if (gateId && !checked && canDecide && isGateRead) setChecked(full);
+  if (!gateId && checked) setChecked(undefined);
   // NOTE: the board's copy leads, since a change shows there first.
   const ticket: PanelTicket = { ...listed, gates: full?.gates, runs: full?.runs };
   const column = Board.COLUMNS.find((c) => c.id === Board.columnOf(ticket));
@@ -824,17 +839,13 @@ export function TicketPanel({
       <Footer
         ticket={ticket}
         read={read}
-        onCheck={setChecked}
+        onCheck={() => onGate(ticket.gate?.id)}
         {...deciding}
         // NOTE: without a plan to open, its changes are asked for right here.
         onPlan={plan && deciding.onPlan}
       />
-      {checked && (
-        <GateDialog
-          ticket={checked}
-          onUiChecked={onUiChecked}
-          onClose={() => setChecked(undefined)}
-        />
+      {gateId && checked && (
+        <GateDialog ticket={checked} onUiChecked={onUiChecked} onClose={() => onGate()} />
       )}
       <span className="sr-only">Modified {dateTime(ticket.modified)}</span>
     </Receipt>
