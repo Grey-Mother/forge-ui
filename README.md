@@ -4,7 +4,7 @@ The web UI of Forge, a software factory: tickets go in, agents plan, build and r
 
 The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API serves, and stores nothing of its own.
 
-- **Home** (`/`): the board as one stream, wide where the tickets are and squeezed at a gate where they wait for a person; what needs you, the longest wait first; and what 14 days cost, where a ticket's time goes (`GET /v1/stats`) and what shipped this week; who works now; how runs end; and a live feed. The last three read the last 50 tickets one by one.
+- **Home** (`/`): the board as one stream, wide where the tickets are and squeezed at a gate where they wait for a person; what needs you, the longest wait first, where the title opens the ticket and the orange words open its plan or decision; and what 14 days cost, where a ticket's time goes (`GET /v1/stats`) and what shipped this week; who works now; how runs end; and a live feed. The last three read the last 50 tickets one by one.
 - **Board** (`/tickets`): Backlog, Plan, Build, Review and Done. A ticket's column comes from its station and status in forge. Dragging a ticket does only what forge can really do:
   - Backlog → Plan starts it (Build for an `R0` ticket that already has repositories).
   - Plan → Build approves its open `plan_approval` gate. A plan with tasks (`proposed_parts`) cannot be moved: open the ticket to choose how to build it.
@@ -14,7 +14,7 @@ The UI shows exactly what the [forge](https://github.com/Grey-Mother/forge) API 
   - Inside a column it sets the ticket's `rank`, the order everyone sees.
   - Every other column is no drop target, and says why when a card is over it. When forge refuses (a stale move is a `409`) the ticket goes back and a toast gives forge's reason.
   - By keyboard: Space picks a card up, the arrows move it along its column or to the next one, Space drops it. A screen reader hears what the drop would do. Or use "Move to…" in the ticket's `•••` menu.
-  - A click opens the ticket beside the board: what it is, what it made, and the decision it waits for. A merge and a rejection ask twice. When its plan has tasks, it lists them in order, each with when it starts, and offers "Approve and split" (each task becomes its own ticket) and "Build as one" (one build agent does the whole plan) in place of "Approve"; the open plan offers the same, with "Request changes" in place of "Send". Its plan opens at full size, where picked words or a whole line take a comment. "Done" saves it in forge, where everyone who opens the plan sees it within seconds, and agents do over MCP; only its author can change or delete it, until it is sent. "Send" saves what is still being typed and asks for changes: forge adds every unsent comment, whoever wrote it, to the agent's task. Approving with anything unsent asks twice, and a drop on Build then opens the ticket instead. When a newer plan arrives, the comments on the one before stay readable under "Earlier versions", each with its quote. A plan that is a link or cannot be read takes a comment on the whole of it. A comment still being typed, the one on the whole plan and a half-written new ticket last, on other pages too, until the page is reloaded or you sign out.
+  - A click opens the ticket beside the board: what it is, what it made, and the decision it waits for. The orange line at the bottom of a card ("Review plan", "Check the UI", "Review code") opens that itself: the plan, ready for comments, or the decision with its screenshots or pull requests. A merge and a rejection ask twice. When its plan has tasks, it lists them in order, each with when it starts, and offers "Approve and split" (each task becomes its own ticket) and "Build as one" (one build agent does the whole plan) in place of "Approve"; the open plan offers the same, with "Request changes" in place of "Send". Its plan opens at full size, where picked words or a whole line take a comment. "Done" saves it in forge, where everyone who opens the plan sees it within seconds, and agents do over MCP; only its author can change or delete it, until it is sent. "Send" saves what is still being typed and asks for changes: forge adds every unsent comment, whoever wrote it, to the agent's task. Approving with anything unsent asks twice, and a drop on Build then opens the ticket instead. When a newer plan arrives, the comments on the one before stay readable under "Earlier versions", each with its quote. A plan that is a link or cannot be read takes a comment on the whole of it. A comment still being typed, the one on the whole plan and a half-written new ticket last, on other pages too, until the page is reloaded or you sign out.
   - By touch, rest a finger on a card to pick it up; a swipe scrolls. On a phone one column shows at a time, and a card moves from its ticket, not by dragging.
   - The rows icon (`V`) shows the same tickets as a pipeline: one row each, by station (`intake → plan → build → review → deploy`).
   - After a build, forge waits for the CI checks of its pull requests before the review: the card, the row and the open ticket then say "Waiting for checks", and the open ticket links each failed one.
@@ -97,6 +97,35 @@ The browser calls `/api` on its own origin, and a proxy passes that to forge, so
 `COMPANY_NAME`, in the same two places, is whose forge this is. It is written into the page's `<meta name="company">` tag; the UI does not show it today. Use only letters, digits, spaces and `. _ -`. The Helm chart refuses anything else; the container itself refuses a quote, `<`, `>`, `&`, `$`, `\`, `` ` ``, `;`, `{`, `}` or a line break, and does not start.
 
 All requests go through `src/api/index.ts`. Each carries `X-Request-Id` (a new UUID). Forge knows who is asking from the session cookie it sets at sign-in, which scripts cannot read. The UI hides what your role cannot do; forge is what refuses it. The board and the ticket page ask forge again every 5 seconds, so a move by the orchestrator shows up without a reload.
+
+## The office
+
+`/office` shows forge as a 3D office. Every person in it is real data: a worker at a desk is a run, the line at your desk is the tickets that wait for you, the crates on the belt wait for GitHub's checks. `src/office/cast.ts` decides who is where, `director.ts` walks them there, and `world.ts` draws it with three.js, which only this page loads. A click on a person opens what they do; a click on their computer opens the log over the whole page. `B`, or a click on your chair, sits you down at your desk: the five oldest decisions lie on it as papers (`desk.ts`), and each opens the ticket's own panel to decide it.
+
+The board on top of the wall shows forge's `GET /v1/stats` (`numbers.ts`). A ticket that ships puts a crate on the pallet. The eighth fills it: then the crates go into the truck (`Director.load`), and `party.ts` throws the confetti, shuts the truck's doors and sends it off; then whoever is free at the dock sweeps up (`Director.clean`). The whiteboard by the sofas has the newest 12 artifacts (`library.ts`). `sound.ts` makes the footsteps in the browser. All else is a recording from Freesound, all [CC0](https://creativecommons.org/publicdomain/zero/1.0/): [161042](https://freesound.org/people/jmmcdona04/sounds/161042/) (`slap1`, `slap4`), [380698](https://freesound.org/people/vckhaze/sounds/380698/) (`slap2`), [232928](https://freesound.org/people/bmusic92/sounds/232928/) (`slap3`), [539163](https://freesound.org/people/khenshom/sounds/539163/) (`slap5`), [389590](https://freesound.org/people/Jofae/sounds/389590/) (`swish`, for a miss), [139971](https://freesound.org/people/jessepash/sounds/139971/) (`cheer1`), [182571](https://freesound.org/people/qubodup/sounds/182571/) (`cheer2`), [393402](https://freesound.org/people/Stevedrums/sounds/393402/) (`cheer3`), [26349](https://freesound.org/people/Streety/sounds/26349/) (`popper`), [669211](https://freesound.org/people/duanegordon/sounds/669211/) (`truck`), [445516](https://freesound.org/people/180007/sounds/445516/) (`sweep1` to `sweep3`), [331656](https://freesound.org/people/Trollarch2/sounds/331656/) (`typing1` to `typing4`), [683099](https://freesound.org/people/florianreichelt/sounds/683099/) (`click1`), [213004](https://freesound.org/people/abstraktgeneriert/sounds/213004/) (`click2`), [272037](https://freesound.org/people/aldenroth2/sounds/272037/) (`sip1`), [470710](https://freesound.org/people/I.fekry/sounds/470710/) (`stamp`) and [554704](https://freesound.org/people/cbmontes/sounds/554704/) (`sip2`).
+
+There are three ways to watch without walking. Each has its own address, so a screen can open one directly:
+
+- `/office?mode=tour`, "What did I miss?": goes from stop to stop since your last visit (`tour.ts`) and ends at what needs you.
+- `/office?mode=replay`: the last day in a minute, or one ticket from the backlog to the truck. `history.ts` works out where each ticket was from the runs and gates that forge keeps.
+- `/office?mode=tv`: for a TV. It cuts to what happens, and else goes round (`tv.ts`). The browser on the TV must be signed in, and everyone in the room can read the ticket titles.
+
+The tour speaks with [Kokoro](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) (Apache-2.0), a voice model that runs in the browser (`src/lib/voice.worker.ts`), so what it says never leaves the computer. The first tour downloads the model from Hugging Face, about 330 MB, or 90 MB on a computer without a usable graphics chip; then the browser keeps it. On a phone, muted or offline, the tour shows its words only.
+
+The models are made by scripts, not by hand: `models/office.py` and `models/people.py` run in Blender 5 and write to `src/office/assets`, with the light already baked in. After a change to the office:
+
+```bash
+blender --background --python models/office.py -- --check   # only looks for surfaces so close that they would flicker
+blender --background --python models/office.py -- --draft   # a quick bake, with pictures in models/.preview
+blender --background --python models/office.py --           # the one to commit, about ten minutes
+```
+
+To see it busy without a real agent or GitHub, let `pnpm play` act both, against a forge on this computer:
+
+```bash
+GITHUB_API_URL=http://host.docker.internal:4599 RUN_SWEEP_INTERVAL=5000 pnpm devstack
+pnpm play   # add --busy for a working day: colleagues approve most of it, and new tickets keep coming
+```
 
 ## Importing a board
 

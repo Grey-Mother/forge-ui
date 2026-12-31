@@ -92,20 +92,19 @@ const FOOT = 'mx-[-14px] mt-0.5 mb-[-13px] flex h-[43px] items-center gap-2 px-3
 
 const NOTE: string = 'border-line mt-0.5 border-t pt-2.5 text-[12.5px] font-medium';
 
-/** What the ticket waits for. The card itself opens it, so for a person this is the same press. */
-function CardAsk({ ticket }: { ticket: TicketSummary }) {
+/** Opens what the ticket's gate asks a person to look at. */
+export type OpenAsk = (ticket: TicketSummary) => void;
+
+const ASK: string = 'border-line text-(--tk-ask) rounded-b-lg border-t bg-(--tk-ask-bg)';
+
+/** What the ticket waits for. For who can decide it is a button of its own, straight to it. */
+function CardAsk({ ticket, onAsk }: { ticket: TicketSummary; onAsk?: OpenAsk }) {
   const canDecide: boolean = useCan('gates:decide');
-  return (
-    <div
-      className={cx(
-        FOOT,
-        'border-line group/ask text-(--tk-ask) rounded-b-lg border-t bg-(--tk-ask-bg)',
-      )}
-    >
+  const ask: string | undefined = canDecide && ticket.gate ? REVIEW[ticket.gate.kind] : undefined;
+  const content: ReactNode = (
+    <>
       <Icon name="person" size={16} />
-      <span className="min-w-0 flex-1 truncate">
-        {canDecide && ticket.gate ? REVIEW[ticket.gate.kind] : doingOf(ticket)}
-      </span>
+      <span className="min-w-0 flex-1 truncate">{ask ?? doingOf(ticket)}</span>
       {canDecide && (
         <Icon
           name="right"
@@ -113,7 +112,24 @@ function CardAsk({ ticket }: { ticket: TicketSummary }) {
           className="transition-transform duration-160 group-hover/ask:translate-x-0.5"
         />
       )}
-    </div>
+    </>
+  );
+
+  if (!ask || !onAsk) return <div className={cx(FOOT, ASK)}>{content}</div>;
+
+  return (
+    <button
+      type="button"
+      aria-label={`${ask} of ${ticket.key}`}
+      // NOTE: only the click is kept from the card, so a drag can still start here.
+      onClick={(e) => {
+        e.stopPropagation();
+        onAsk(ticket);
+      }}
+      className={cx(FOOT, ASK, 'group/ask hover:bg-human/15 text-left transition-colors')}
+    >
+      {content}
+    </button>
   );
 }
 
@@ -141,7 +157,7 @@ function CardWork({ ticket }: { ticket: TicketSummary }) {
   );
 }
 
-function CardFoot({ ticket }: { ticket: TicketSummary }) {
+function CardFoot({ ticket, onAsk }: { ticket: TicketSummary; onAsk?: OpenAsk }) {
   if (isWorking(ticket)) return <CardWork ticket={ticket} />;
   if (isStopped(ticket))
     return (
@@ -150,7 +166,7 @@ function CardFoot({ ticket }: { ticket: TicketSummary }) {
         Stopped
       </div>
     );
-  if (isWaiting(ticket)) return <CardAsk ticket={ticket} />;
+  if (isWaiting(ticket)) return <CardAsk ticket={ticket} onAsk={onAsk} />;
   if (isReadyToStart(ticket))
     return <div className={cx(NOTE, 'text-ok')}>{standingOf(ticket)}</div>;
   // NOTE: no agent to show while the checks run.
@@ -158,7 +174,7 @@ function CardFoot({ ticket }: { ticket: TicketSummary }) {
   return <div className={cx(NOTE, 'text-muted')}>{doingOf(ticket)}</div>;
 }
 
-// NOTE: plain text: the card is a button, and the one link in it is its own key.
+// NOTE: plain text: the card is a button, so these are not links.
 function CardLinks({ ticket }: { ticket: TicketSummary }): ReactNode {
   const texts: (string | undefined)[] = [waitsText(ticket), waitedText(ticket)];
   const notes: ReactNode[] = texts.map(
@@ -187,7 +203,16 @@ function aboutOf({ key, title, description, status }: TicketSummary, q: string):
 }
 
 /** The card's content. The board wraps it in a sortable element that opens the ticket. */
-export function TicketCard({ ticket, q = '' }: { ticket: TicketSummary; q?: string }) {
+export function TicketCard({
+  ticket,
+  q = '',
+  onAsk,
+}: {
+  ticket: TicketSummary;
+  q?: string;
+  /** Without it, as on a card being dragged, what the ticket waits for is only text. */
+  onAsk?: OpenAsk;
+}) {
   const nameOf = useNameOf();
   const about: string = aboutOf(ticket, q);
   // NOTE: with one organization every card would say the same, so it shows only once forge has several.
@@ -219,7 +244,7 @@ export function TicketCard({ ticket, q = '' }: { ticket: TicketSummary; q?: stri
           <span className="ml-auto truncate font-mono text-[11.5px]">{organization}</span>
         )}
       </span>
-      <CardFoot ticket={ticket} />
+      <CardFoot ticket={ticket} onAsk={onAsk} />
     </>
   );
 }

@@ -1,5 +1,5 @@
 import type { CreatePlanComment, OpenGate, PlanComment, TicketSummary } from '../api/types';
-import { PLAN_UNREAD, ReadProblem, tasksTip, useDecision } from './TicketPanel';
+import { PLAN_UNREAD, ReadProblem, tasksTip, useDecision, type OnDecided } from './TicketPanel';
 import { CHANGES_TIP, SMALL_BUTTON, WORDLESS_NOTE } from '../lib/constants';
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { hasTasks, waitsForPlanApproval } from '../lib/board';
@@ -336,7 +336,7 @@ export interface Judged {
   whyNot?: string;
   draft: Plan.PlanDraft;
   onDraft: Plan.EditDraft;
-  onDecided: () => void;
+  onDecided: OnDecided;
 }
 
 interface Judging extends Judged {

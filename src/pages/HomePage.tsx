@@ -9,6 +9,7 @@ import * as Board from '../lib/board';
 import { useDismiss } from '../lib/dismiss';
 import { cx, DAY_MS, duration, money, plural } from '../lib/format';
 import { isFirstTry } from '../lib/insights';
+import { askOf } from '../lib/links';
 import { isStill, useMedia } from '../lib/media';
 import { useNow } from '../lib/now';
 import { nameOf } from '../lib/people';
@@ -25,6 +26,8 @@ const MINUTE_MS: number = 60_000;
 const COFFEE_USD: number = 4;
 
 const openTicket = (t: TicketSummary): string => `/tickets?ticket=${t.id}`;
+const openAsk = (t: TicketSummary): string =>
+  `/tickets?${new URLSearchParams(askOf(t)).toString()}`;
 /** How long since a time, without "ago": `2h`. */
 const since = (iso: string): string => duration(Date.now() - Date.parse(iso)).split(' ')[0]!;
 
@@ -266,21 +269,32 @@ function NeedsYou({ tickets }: { tickets: TicketSummary[] }) {
       <ul className="mt-1">
         {needs.slice(0, NEEDS_SHOWN).map((t) => (
           <li key={t.id}>
-            <Link
-              to={openTicket(t)}
-              className="hover:bg-panel2 -mx-3 flex min-h-9.5 items-center gap-3.5 rounded-[10px] px-3 py-1 transition-colors"
-            >
+            <div className="hover:bg-panel2 relative -mx-3 flex min-h-9.5 items-center gap-3.5 rounded-[10px] px-3 py-1 transition-colors">
               <i className="border-human size-2 flex-none rounded-full border-2" />
               <span className="flex min-w-0 flex-1 items-baseline gap-x-4 max-sm:flex-col">
-                <span className="max-w-full min-w-0 flex-1 truncate font-medium">{t.title}</span>
-                <span className="text-muted flex-none">
-                  {t.gate ? ASKS[t.gate.kind] : 'It stopped. Try again'}
-                </span>
+                {/* NOTE: its press is the whole row's, but for the ask that lies over it. */}
+                <Link
+                  to={openTicket(t)}
+                  className="max-w-full min-w-0 flex-1 truncate font-medium before:absolute before:inset-0 before:rounded-[10px]"
+                >
+                  {t.title}
+                </Link>
+                {t.gate ? (
+                  <Link
+                    to={openAsk(t)}
+                    aria-label={`${ASKS[t.gate.kind]}: ${t.title}`}
+                    className="relative flex-none text-(--tk-ask) underline-offset-2 before:absolute before:-inset-x-2 before:-inset-y-1.5 hover:underline"
+                  >
+                    {ASKS[t.gate.kind]}
+                  </Link>
+                ) : (
+                  <span className="text-muted flex-none">It stopped. Try again</span>
+                )}
               </span>
               <span className="text-muted w-12 flex-none text-right tabular-nums">
                 {since(from(t))}
               </span>
-            </Link>
+            </div>
           </li>
         ))}
       </ul>

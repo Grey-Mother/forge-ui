@@ -4,6 +4,7 @@ import {
   skipToken,
   useSuspenseQuery,
   useQueryClient,
+  keepPreviousData,
   useIsMutating,
   useMutationState,
   type UseQueryResult,
@@ -15,7 +16,13 @@ import {
   useQueries,
   useQuery,
 } from '@tanstack/react-query';
-import { moveOutcome, plainReason, startedAnyway, waitsForPlanApproval } from '../lib/board';
+import {
+  isOver,
+  moveOutcome,
+  plainReason,
+  startedAnyway,
+  waitsForPlanApproval,
+} from '../lib/board';
 import { planDraftOf, settleArtifact, useDrafts, type ArtifactEdit } from '../lib/drafts';
 import { NO_DRAFT, toUnsent, type PlanDraft, type Unsent } from '../lib/planComments';
 import { withSettings, type ModelChange } from '../lib/agentSettings';
@@ -31,6 +38,8 @@ import * as api from './index';
 import type {
   AiProvider,
   AnswerInteraction,
+  Artifact,
+  ArtifactSummary,
   ArtifactTicket,
   CreateTicket,
   CreateToken,
@@ -698,6 +707,55 @@ export function useTicketsInFull(list: TicketSummary[]) {
   };
 }
 
+const HISTORY_MOST = 200;
+const HISTORY_AT_ONCE = 4;
+const HOUR_MS = 3_600_000;
+
+/**
+ * Every ticket that moved since `since`, or is not over yet, with all its runs and gates. Reads a
+ * ticket again only once it changed.
+ */
+export function useHistory(tickets: TicketSummary[], since: number, isOn: boolean) {
+  const qc: QueryClient = useQueryClient();
+  const wanted = tickets
+    .filter((t) => !isOver(t) || Date.parse(t.modified) >= since)
+    .toSorted((a, b) => b.modified.localeCompare(a.modified))
+    .slice(0, HISTORY_MOST);
+  const read = async ({ id, modified }: TicketSummary): Promise<Ticket> => {
+    const queryKey = ['tickets', id];
+    const known: Ticket | undefined = qc.getQueryData(queryKey);
+    if (known && known.modified >= modified) return known;
+
+    // NOTE: the copy is known to be old, so it must not be given back for having been read just now.
+    return qc.fetchQuery({
+      queryKey,
+      queryFn: () => api.getTicket(id),
+      staleTime: 0,
+      gcTime: HOUR_MS,
+    });
+  };
+
+  return useQuery({
+    queryKey: ['history', wanted.map(({ id, modified }) => `${id}${modified}`).join()],
+    enabled: isOn,
+    staleTime: Infinity,
+    gcTime: 0,
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
+      const answers: PromiseSettledResult<Ticket>[] = [];
+      // A few at a time: forge has other things to do.
+      for (let i = 0; i < wanted.length; i += HISTORY_AT_ONCE)
+        answers.push(...(await Promise.allSettled(wanted.slice(i, i + HISTORY_AT_ONCE).map(read))));
+      const full: Ticket[] = answers.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      const [first] = answers;
+      // One that can't be read is left out; none at all is an error.
+      if (!full.length && first?.status === 'rejected') throw first.reason;
+
+      return full;
+    },
+  });
+}
+
 const say = (error: Error) => toast(error.message);
 
 /**
@@ -1174,6 +1232,12 @@ const artifactQuery = (id: string, modified?: string) => ({
  * was last read, an edited one is read again at once.
  */
 export const useArtifact = (id: string, modified?: string) => useQuery(artifactQuery(id, modified));
+
+/** The contents of a few artifacts, as far as they are read. */
+export const useArtifactsInFull = (list: ArtifactSummary[]): Artifact[] =>
+  useQueries({ queries: list.map(({ id, modified }) => artifactQuery(id, modified)) }).flatMap(
+    ({ data }) => data ?? [],
+  );
 
 export function useCreateArtifact() {
   const qc = useQueryClient();

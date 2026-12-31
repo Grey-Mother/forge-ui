@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-type Pref = 'theme' | 'log' | 'artifact';
+type Pref = 'theme' | 'log' | 'artifact' | 'sound' | 'visit';
 const key = (p: Pref) => `forge-ui:${p}`;
 const listeners = new Set<() => void>();
 /** What storage did not take: it lasts until reload. */

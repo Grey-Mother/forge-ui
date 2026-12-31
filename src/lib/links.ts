@@ -1,8 +1,20 @@
-import { isDone, isOver, unfinishedWaits, wordsOf } from './board';
+import { isDone, isOver, unfinishedWaits, waitsForPlanApproval, wordsOf } from './board';
 import type { LinkedTicket, TicketSummary } from '../api/types';
 import { FOUND_MAX, FOUND_PLACE } from './constants';
 
 export const keysOf = (tickets: LinkedTicket[]): string[] => tickets.map((t) => t.key);
+
+/** What the board's URL says to open what the ticket's gate asks about: its plan, or its decision. */
+export function askOf(ticket: Pick<TicketSummary, 'id' | 'gate'>): Record<string, string> {
+  const { id, gate } = ticket;
+  if (!gate) return { ticket: id };
+  const over: Record<string, string> = waitsForPlanApproval(ticket)
+    ? { plan: '1' }
+    : { gate: gate.id };
+
+  return { ticket: id, ...over };
+}
+
 export const isSingle = (keys: string[]): boolean => keys.length === 1;
 
 type Waiting = Pick<TicketSummary, 'status' | 'waits_for'>;

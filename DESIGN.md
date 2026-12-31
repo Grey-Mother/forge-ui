@@ -21,6 +21,8 @@ The source is the team's "Forge UI - Design System" canvas on claude.ai. This fi
 | [search](design/search.png), [search-states](design/search-states.png) | A window over the page: every state, dark mode and phone          |
 | [sign-in](design/sign-in.png), [not-found](design/not-found.png)       | The two playful pages                                             |
 
+The app differs from the ticket-runs picture on purpose: where a person asked for changes, the way back leaves from their gate, which stays on the line. It has no avatar on it.
+
 ## The idea
 
 A white page, near-black words, hairlines and a lot of air. Colour is never decoration: it says who has to act.
@@ -104,6 +106,18 @@ Look here before you make a new one. Icons and shared parts are in `src/componen
 | Choice of a few | A segmented switch: grey track, the chosen one white                                                 |
 
 The older `btn` classes are for screens that already use them. In one screen, do not mix the two.
+
+## The office
+
+- `/office` is the one page with a picture in it. The rules above hold for all that lies over the picture: labels, bars and panels.
+- The colours keep their meaning there: an orange folder waits for you, everything else in an agent's hands is blue. Rooms and clothes have colours of their own, as they only say which department: everyone in one wears the same.
+- Nobody is made up: no person works or walks unless forge says so. Who has no ticket is shown as free. Four things are only for show: the slap (who gets one sulks and types faster for a while, and the panel says that the real agent does not), how people react to you (they look up, wave, flinch after a slap, and stare back when you read along behind them), the coffee, and the party when a full pallet of eight ships, where people cheer, the truck drives off and the one at the dock sweeps up the confetti. The crates are real tickets, so a party stands for eight that shipped, and there is never more than one in 45 seconds.
+- Trouble shows from afar, and only when it is real: the test machine smokes and flashes red while checks have failed, and a ticket that takes more than twice as long as usual puts a red folder on its department's pile and its agent on their feet (`trouble.ts`).
+- The papers on your desk are real gates, and they are decided in the ticket's own panel, with the same words and the same second question before a merge. The stamp comes only after forge took the decision. It is a picture of a rubber stamp, so it alone may be in capitals.
+- While the models load, the page says so in words: a scene has no grey shape to stand in for it.
+- A replay shows only what forge recorded. Nothing can be decided in it, and it says what time it shows.
+- Sound never tells anything that the picture does not. It starts after the first click or key, and `M` mutes it for good.
+- By day and by night is the theme. With reduced motion people do not walk, and nothing moves by itself.
 
 ## Messages
 

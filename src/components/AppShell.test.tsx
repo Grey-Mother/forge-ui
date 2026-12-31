@@ -52,6 +52,7 @@ it('names every icon of the rail, marks the open page and counts who waits', asy
   expect(nav.getAllByRole('link').map((a) => a.textContent)).toEqual([
     'Home',
     expect.stringContaining('Board'),
+    'Office',
     'Artifacts',
     'Agents',
     'Members',

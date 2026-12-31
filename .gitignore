@@ -11,3 +11,6 @@ npm-cache
 
 # Local snapshot of a real board: team content, never committed
 src/seed/board.local.json
+
+models/.preview/
+__pycache__/

@@ -38,7 +38,7 @@ import { BoardToolbar, type EditFilter } from '../components/BoardToolbar';
 import { NewTicketPanel, useCreate } from '../components/NewTicketPanel';
 import { PipelineTable } from '../components/PipelineTable';
 import { PlanReader } from '../components/PlanReader';
-import { TicketCard } from '../components/TicketCard';
+import { TicketCard, type OpenAsk } from '../components/TicketCard';
 import { TicketPanel, latestPlan } from '../components/TicketPanel';
 import { ColumnIcon, Icon } from '../components/ui';
 import * as Board from '../lib/board';
@@ -47,7 +47,7 @@ import { editPlanDraft, editTicketDraft, useDrafts, writeChanges } from '../lib/
 import { ago, cx } from '../lib/format';
 import { useHighlight } from '../lib/highlight';
 import { closestInLane, laneCoordinates } from '../lib/laneKeys';
-import { waitedText, waitsText } from '../lib/links';
+import { askOf, waitedText, waitsText } from '../lib/links';
 import { isStill, useMedia } from '../lib/media';
 import { useEscape, useShortcut } from '../lib/shortcut';
 import { useStaysTrue } from '../lib/staysTrue';
@@ -105,12 +105,14 @@ function SortableCard({
   q,
   selected,
   onOpen,
+  onAsk,
   canDrag,
 }: {
   ticket: TicketSummary;
   q: string;
   selected: boolean;
   onOpen: (id: string) => void;
+  onAsk: OpenAsk;
   canDrag: boolean;
 }) {
   const context: Dnd.DndContextDescriptor = Dnd.useDndContext();
@@ -142,7 +144,7 @@ function SortableCard({
         sortable.isDragging && 'opacity-30',
       )}
     >
-      <TicketCard ticket={ticket} q={q} />
+      <TicketCard ticket={ticket} q={q} onAsk={onAsk} />
     </div>
   );
 }
@@ -611,6 +613,7 @@ interface LanesView {
   /** The ticket open beside the board. */
   selected?: string;
   onOpen: (id: string) => void;
+  onAsk: OpenAsk;
   /** Left out for someone who can only read. */
   onNew?: () => void;
   canDrag: boolean;
@@ -628,6 +631,7 @@ function LaneCards({
   counts,
   selected,
   onOpen,
+  onAsk,
   onNew,
   canDrag,
   hint,
@@ -663,6 +667,7 @@ function LaneCards({
                 q={filter.q}
                 selected={id === selected}
                 onOpen={onOpen}
+                onAsk={onAsk}
                 canDrag={canDrag}
               />
             )
@@ -892,13 +897,13 @@ function Lanes({ openColumn, ...view }: LanesView & { openColumn?: Board.ColumnI
 }
 
 /** What can be open beside the board or over it. */
-const BESIDE = ['ticket', 'plan', 'new'] as const;
+const BESIDE = ['ticket', 'plan', 'gate', 'new'] as const;
 /** What stands for a new ticket where another would be named by its id. */
 const NEW = 'new' as const;
 
 type Opened = Partial<Record<(typeof BESIDE)[number], string>>;
 
-/** The URL with `beside` in it, and the rest of `ticket`, `plan` and `new` taken away. */
+/** The URL with `beside` in it, and the rest of `ticket`, `plan`, `gate` and `new` taken away. */
 function withBeside(params: URLSearchParams, beside: Opened): URLSearchParams {
   const next: URLSearchParams = new URLSearchParams(params);
   for (const key of BESIDE) next.delete(key);
@@ -916,7 +921,7 @@ function withPipeline(params: URLSearchParams, on: boolean): URLSearchParams {
   return next;
 }
 
-/** How much is open: a ticket over the board is one, and a plan over its ticket two. */
+/** How much is open: a ticket over the board is one, and a plan or a decision over its ticket two. */
 const depthOf = (params: URLSearchParams): number => BESIDE.filter((key) => params.has(key)).length;
 
 /** Whether that ticket, or `new`, is what the URL has beside the board. */
@@ -928,6 +933,7 @@ const viewIn = (params: URLSearchParams) => ({
   pipeline: params.get('view') === 'pipeline',
   ticketId: params.get('ticket') ?? undefined,
   isReading: params.has('plan'),
+  gateId: params.get('gate') ?? undefined,
   isNew: params.has(NEW),
 });
 
@@ -1198,13 +1204,17 @@ function useAnswers(
     if (rejected) tear(page.current, sky.current);
     view.show();
   };
+  /** Opens the decision of that gate over its ticket, or closes the one that is open. */
+  const onGate = (id: string, gate?: string) => {
+    if (gate || isStillOpen(id)) view.show({ ticket: id, ...(gate && { gate }) });
+  };
 
   const creating = useCreate({ draft, onDraft: editTicketDraft }, () => {
     editTicketDraft(() => BLANK_DRAFT);
     if (isStillOpen(NEW)) view.show();
   });
 
-  return { onDecided, creating };
+  return { onDecided, onGate, creating };
 }
 
 type Answers = ReturnType<typeof useAnswers>;
@@ -1212,12 +1222,14 @@ type Answers = ReturnType<typeof useAnswers>;
 /** The open ticket or the new one being written, in its place beside the board. */
 function SidePanel({
   beside: { beside, lingering, panel, read },
-  answers: { onDecided, creating },
+  answers: { onDecided, onGate, creating },
+  gateId,
   show,
   onClose,
 }: {
   beside: Beside;
   answers: Answers;
+  gateId?: string;
   show: BoardView['show'];
   onClose: () => void;
 }) {
@@ -1233,6 +1245,8 @@ function SidePanel({
           read={read}
           changes={changes[panel.gate?.id ?? ''] ?? ''}
           onChanges={(text) => panel.gate && writeChanges(panel.gate.id, text)}
+          gateId={gateId}
+          onGate={(gate) => onGate(panel.id, gate)}
           onPlan={() => show({ ticket: panel.id, plan: '1' })}
           onDecided={(rejected) => onDecided(panel.id, rejected)}
           onClose={onClose}
@@ -1284,6 +1298,8 @@ function TicketBoard() {
   const { open, plan, isReaderOpen } = beside;
   const answers: Answers = useAnswers(page, sky, view, drafts.ticket);
   const toggle = (id: string) => (id === view.ticketId ? show() : show({ ticket: id }));
+  // NOTE: a ticket without a plan to read stays open beside the board, which says so.
+  const openAsk: OpenAsk = (ticket) => show(askOf(ticket));
   const openDropped: OpenTicket = useOpenDropped(page, view);
   const drag = useBoardDrag(movable, movable.filter(isShown), openDropped);
   // NOTE: the drag works on tickets without the gates this person cannot decide; the cards show all.
@@ -1329,12 +1345,19 @@ function TicketBoard() {
                 selected={open?.id}
                 openColumn={beside.isWriting ? NEW : open && Board.columnOf(open)}
                 onOpen={toggle}
+                onAsk={openAsk}
                 onNew={onNew}
                 canDrag={canWrite}
               />
             )}
           </div>
-          <SidePanel beside={beside} answers={answers} show={show} onClose={close} />
+          <SidePanel
+            beside={beside}
+            answers={answers}
+            gateId={view.gateId}
+            show={show}
+            onClose={close}
+          />
         </div>
       </div>
       {isReaderOpen && open && plan && (

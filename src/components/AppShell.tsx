@@ -16,6 +16,7 @@ import { Icon, RAIL_ITEM, RailLabel } from './ui';
 const NAV = [
   { to: '/', label: 'Home', icon: 'home' },
   { to: '/tickets', label: 'Board', icon: 'ticket' },
+  { to: '/office', label: 'Office', icon: 'office' },
   { to: '/artifacts', label: 'Artifacts', icon: 'artifact' },
   { to: '/agents', label: 'Agents', icon: 'agent' },
   { to: '/members', label: 'Members', icon: 'people', needs: 'users:manage' },

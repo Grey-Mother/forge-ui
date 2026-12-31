@@ -374,6 +374,66 @@ describe('a ticket at Check the UI', () => {
     expect(screen.getByRole('textbox', { name })).toHaveValue('Too wide');
   });
 
+  it('opens its screenshots straight from the card, and Back returns to the board', async () => {
+    const user: User = userEvent.setup();
+    reply = { ...waiting, runs: [], artifacts: [screenshot('after')] };
+    serve(list);
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: 'Check the UI of GM-003' }));
+    await screen.findByRole('dialog', { name: 'Check the UI · GM-003' });
+    expect(address()).toBe('?ticket=GM-003&gate=g3');
+    await user.click(screen.getByRole('button', { name: 'Back in the browser', hidden: true }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(address()).toBe('');
+  });
+
+  it('stays on the board when forge answers after Back', async () => {
+    const user: User = userEvent.setup();
+    reply = { ...waiting, runs: [], artifacts: [screenshot('after')] };
+    let answer: (response: Response) => void = () => undefined;
+    const held = new Promise<Response>((resolve) => (answer = resolve));
+    vi.mocked(fetch).mockImplementation((url, init) =>
+      init?.method === 'PATCH'
+        ? held
+        : Promise.resolve(new Response(JSON.stringify(isList(url) ? list : reply))),
+    );
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: 'Check the UI of GM-003' }));
+    const dialog: Within = within(await screen.findByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Approve' }));
+    await user.click(screen.getByRole('button', { name: 'Back in the browser', hidden: true }));
+    await waitFor(() => expect(address()).toBe(''));
+    answer(new Response(JSON.stringify({ ...gate, status: 'approved' })));
+    // NOTE: the toast comes with the answer, so by then it could have opened the ticket again.
+    expect(await screen.findByText(/^GM-003: /)).toBeInTheDocument();
+    expect(address()).toBe('');
+  });
+
+  it('opens the ticket, and no decision, from the rest of the card', async () => {
+    const user: User = userEvent.setup();
+    reply = { ...waiting, runs: [], artifacts: [screenshot('after')] };
+    serve(list);
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: /Warm workers/ }));
+    const panel: Within = await openTicket();
+    await waitFor(() => expect(panel.getByRole('button', { name: 'Check the UI' })).toBeEnabled());
+    expect(address()).toBe('?ticket=GM-003');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each([
+    { what: 'a gate decided since', url: '/?ticket=GM-003&gate=g2', role: undefined },
+    { what: 'someone who cannot decide', url: '/?ticket=GM-003&gate=g3', role: 'member' as const },
+  ])('opens no decision by a link for $what', async ({ url, role }) => {
+    reply = { ...waiting, runs: [], artifacts: [screenshot('after')] };
+    serve(list);
+    renderBoard(url, role);
+    const panel: Within = await openTicket();
+    // NOTE: the ticket itself is read by then, so a decision would have opened.
+    await panel.findByRole('region', { name: 'Artifacts' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('waits for the ticket of the open gate', async () => {
     reply = { ...waiting, runs: [], gate: { ...gate, id: 'g2' } };
     show();
@@ -1612,6 +1672,35 @@ describe('while forge has yet to answer', () => {
         { body: { status: 'changes_requested', comment: 'Shorter' } },
       ]),
     );
+  });
+
+  it.each([
+    { from: 'its card', url: '/', name: 'Review plan of GM-002' },
+    { from: 'the ticket beside the board', url: '/?ticket=GM-002', name: 'Review plan' },
+  ])('opens the plan to comment on from $from', async ({ url, name }) => {
+    const user = userEvent.setup();
+    answering((asked) => {
+      if (isList(asked)) return listOf(PLANNED);
+
+      return isTicket(asked, 'GM-002') ? json(READ_PLANNED) : undefined;
+    });
+
+    renderBoard(url);
+    await user.click(await screen.findByRole('button', { name }));
+    const reader = within(await screen.findByRole('region', { name: 'Plan for GM-002' }));
+    expect(
+      await reader.findByRole('textbox', { name: 'Comment on the whole plan' }),
+    ).toBeInTheDocument();
+    expect(address()).toBe('?ticket=GM-002&plan=1');
+  });
+
+  it('opens the code review from its card', async () => {
+    const user = userEvent.setup();
+    reply = { ...TICKETS[3]!, artifacts: [], gates: [], runs: [] };
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: 'Review code of GM-004' }));
+    expect(await screen.findByRole('dialog', { name: /GM-004/ })).toBeInTheDocument();
+    expect(writes()).toEqual([]);
   });
 
   it('says a ticket cannot be read, with a retry, and offers no decision on its plan', async () => {

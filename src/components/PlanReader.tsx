@@ -11,7 +11,7 @@ import { useArtifact, useCan, usePlanComments, useSentDecision } from '../api/qu
 import { PlanCommentsRail, useWriter, type Judged, type Writer } from './PlanComments';
 import type { PlanCommentsRead, TicketRead } from '../api/queries';
 import type { ArtifactSummary, TicketSummary } from '../api/types';
-import { ReadProblem, isPlanCurrent } from './TicketPanel';
+import { ReadProblem, isPlanCurrent, type OnDecided } from './TicketPanel';
 import { waitsForPlanApproval } from '../lib/board';
 import { isLink } from '../lib/artifacts';
 import { isStill, useMedia } from '../lib/media';
@@ -592,7 +592,7 @@ export function PlanReader({
   artifact: ArtifactSummary;
   draft: Plan.PlanDraft;
   onDraft: Plan.EditDraft;
-  onDecided: () => void;
+  onDecided: OnDecided;
   onClose: () => void;
 }) {
   const canDecide: boolean = useCan('gates:decide');

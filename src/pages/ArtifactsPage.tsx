@@ -37,6 +37,7 @@ import { ArtifactContent, ArtifactDialog, ContentSkeleton } from '../components/
 import { isInvalid, type Invalid } from '../components/Field';
 import { Avatar, ColumnIcon, Icon } from '../components/ui';
 import {
+  ARTIFACT_COLOR,
   ARTIFACT_LABEL,
   MAX_CONTENT,
   authorOf,
@@ -65,30 +66,25 @@ const UNDO_MS = 7000;
 /** How long the side's card takes to go. */
 const LEAVE_MS = 450;
 
-const TYPE_LOOK: Record<ArtifactType, { many: string; color: string; icon: string }> = {
+const TYPE_LOOK: Record<ArtifactType, { many: string; icon: string }> = {
   plan: {
     many: 'Plans',
-    color: 'var(--color-plan)',
     icon: 'M2 4.4l1.3 1.3L5.6 3M8.2 4.4H14M2 11.4l1.3 1.3L5.6 10M8.2 11.4H14',
   },
   design: {
     many: 'Designs',
-    color: 'var(--artifact-design)',
     icon: 'M3.75 1.75h5.25L12.25 5v9.25h-8.5zM8.75 1.75V5.25h3.5M6 8.5h4M6 11h2.75',
   },
   data: {
     many: 'Data',
-    color: 'var(--color-ok)',
     icon: 'M2.5 13.5h11M4.5 11V8M8 11V3M11.5 11V5.8',
   },
   link: {
     many: 'Links',
-    color: 'var(--artifact-link)',
     icon: 'M6.67 8.67a3.33 3.33 0 0 0 5.03.36l2-2a3.33 3.33 0 0 0-4.71-4.71l-1.15 1.14M9.33 7.33a3.33 3.33 0 0 0-5.03-.36l-2 2a3.33 3.33 0 0 0 4.71 4.71l1.14-1.14',
   },
   image: {
     many: 'Images',
-    color: 'var(--color-claude)',
     icon: 'M2.5 3h11v10h-11zM2.5 11l3-3 2.5 2.5 2-2 3.5 3M10.2 6h.1',
   },
 };
@@ -145,7 +141,7 @@ function Row({
   delay: number;
   onPick: () => void;
 }) {
-  const { color, icon } = TYPE_LOOK[artifact.type];
+  const { icon } = TYPE_LOOK[artifact.type];
   const author: string = authorOf(artifact, useNameOf());
   return (
     <div className="art-rise" style={{ animationDelay: `${delay}ms` }}>
@@ -163,7 +159,7 @@ function Row({
         <span
           title={ARTIFACT_LABEL[artifact.type]}
           className="grid size-7 shrink-0 place-items-center"
-          style={{ color }}
+          style={{ color: ARTIFACT_COLOR[artifact.type] }}
         >
           <Glyph d={icon} size={17} />
           <span className="sr-only">{ARTIFACT_LABEL[artifact.type]}</span>

@@ -54,10 +54,12 @@ services:
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/forge
       KAFKA_HOST: kafka:9092
       PIPELINE_CONFIG_PATH: /etc/forge/pipeline.yaml
-      # Fake, so nothing here can reach the real GitHub. An approved merge fails.
+      # Fake, so nothing here can reach the real GitHub. An approved merge fails, unless
+      # scripts/play-tickets.mjs plays GitHub.
       CLUSTER: local # allows the plain http URL, and AUTH_DISABLED
       AUTH_DISABLED: 'true' # everyone is an admin, so there is no Google client to set up
-      GITHUB_API_URL: http://localhost:1
+      GITHUB_API_URL: ${GITHUB_API_URL:-http://localhost:1}
+      RUN_SWEEP_INTERVAL: ${RUN_SWEEP_INTERVAL:-60000}
       GITHUB_APP_ID: 1
       # The owner of the integration tests' repositories: forge refuses a ticket for any other.
       GITHUB_ORG: Grey-Mother

@@ -24,7 +24,7 @@ import { rem } from '../lib/scale';
 import { CostSummary, StationCosts } from './Costs';
 import { GATE_STATUS, GateDetail } from './GateDetail';
 import { Detail, PASS_COLOR, runTime, StopDetail } from './RunDetail';
-import { Avatar, Icon } from './ui';
+import { Icon } from './ui';
 
 /** Where things are: stations in percent of the width, passes in pixels from the top. */
 const COLUMN: number = 100 / STATIONS.length;
@@ -34,6 +34,8 @@ const xOf = ({ station }: PassNode): number => (STATIONS.indexOf(station) + 0.5)
 const yOf = ({ pass }: PassNode): number => TOP + pass * ROW;
 /** The way back leaves a stop to the right, clear of its name, and turns in quarter circles. */
 const OUT: number = 48;
+/** The same from a gate, which has no name under it. */
+const GATE_OUT: number = 12;
 // NOTE: `ROW` must stay at least four of these, or the way back folds over itself.
 const TURN: number = 45;
 // NOTE: from a dot's centre to the end of its text: name, how it ended, time and cost, who paid.
@@ -210,6 +212,8 @@ function useGateTitle(node: PassNode, says: string): string {
   return `${GATE_LABEL[GATE_AFTER[node.station]!]}: ${says}${by}${when}`;
 }
 
+const gateX = (node: PassNode): number => xOf(node) + COLUMN / 2;
+
 /** The circle after a stop. A click shows who decided what and when, or why nobody had to. */
 function GateMark({
   node,
@@ -227,7 +231,7 @@ function GateMark({
   return (
     <li
       className="absolute -translate-1/2"
-      style={{ left: `${xOf(node) + COLUMN / 2}%`, top: rem(yOf(node)) }}
+      style={{ left: `${gateX(node)}%`, top: rem(yOf(node)) }}
     >
       <button
         type="button"
@@ -260,69 +264,45 @@ function GateMark({
 
 const isAsked = (node: PassNode): boolean => node.gates.at(-1)?.status === 'changes_requested';
 
-/** On the way back: who sent the ticket back, and why. A person's decision opens on a click. */
-function LoopTag({
-  from,
-  to,
-  error,
-  on,
-  onSelect,
-}: {
-  from: PassNode;
-  to: PassNode;
-  error?: string;
-  on: boolean;
-  onSelect: (gate: Gate) => void;
-}) {
-  const nameOf = useNameOf();
+/** Where the way back leaves from: the gate a person sent the ticket back at, or else the run. */
+function leavesFrom(from: PassNode): { x: number; out: number } {
+  const start = isAsked(from) ? { x: gateX(from), out: GATE_OUT } : { x: xOf(from), out: OUT };
+
+  return start;
+}
+
+/** On the way back: why the ticket went back. Where a person asked for it, their gate has the mark. */
+function LoopTag({ from, to, error }: { from: PassNode; to: PassNode; error?: string }) {
   const reason: string = loopReason(from, to, error);
-  const gate = isAsked(from) ? from.gates.at(-1) : undefined;
-  const title: string = useGateTitle(from, GATE_STATUS.changes_requested.says);
+  const { x, out } = leavesFrom(from);
+  const asked: boolean = isAsked(from);
   const middle: number = yOf(from) + ROW / 2;
   const bend: number = yOf(from) + ROW / 4;
-  const badge = (
-    <span className="bg-bg text-claude absolute -right-[3px] -bottom-[3px] grid size-3.5 place-items-center rounded-full text-micro leading-none shadow-[inset_0_0_0_1px_var(--color-line)]">
-      ↺
-    </span>
-  );
-  const look: string =
-    'flow-pop bg-bg relative grid size-7.5 place-items-center rounded-full shadow-[0_0_0_1px_var(--color-line)]';
   return (
     <li>
-      <span
-        className="absolute -translate-1/2"
-        style={{ left: `${(xOf(from) + xOf(to)) / 2}%`, top: rem(middle) }}
-      >
-        {gate ? (
-          <button
-            type="button"
-            aria-pressed={on}
-            aria-label={title}
-            title={title}
-            onClick={() => onSelect(gate)}
-            className={look}
-            style={on ? { boxShadow: '0 0 0 2px var(--color-claude)' } : undefined}
-          >
-            <Avatar
-              name={gate.decided_by}
-              label={gate.decided_by && nameOf(gate.decided_by)}
-              size={22}
-            />
-            {badge}
-          </button>
-        ) : (
-          <span className={look}>
+      {!asked && (
+        <span
+          className="absolute -translate-1/2"
+          style={{ left: `${(xOf(from) + xOf(to)) / 2}%`, top: rem(middle) }}
+        >
+          <span className="flow-pop bg-bg relative grid size-7.5 place-items-center rounded-full shadow-[0_0_0_1px_var(--color-line)]">
             <i className="bg-claude size-4 rounded-full" />
-            {badge}
+            <span className="bg-bg text-claude absolute -right-[3px] -bottom-[3px] grid size-3.5 place-items-center rounded-full text-micro leading-none shadow-[inset_0_0_0_1px_var(--color-line)]">
+              ↺
+            </span>
           </span>
-        )}
-      </span>
+        </span>
+      )}
       {/* NOTE: right of the line, where this row is always empty, so no line crosses it. */}
       <span
         title={reason}
-        className="text-muted absolute -translate-y-1/2 truncate text-caption"
+        className={cx(
+          'text-muted absolute -translate-y-1/2 text-caption',
+          // NOTE: after the review gate there is room for one word a line.
+          !asked && 'truncate',
+        )}
         style={{
-          left: `calc(${xOf(from)}% + ${rem(OUT + TURN + 10)})`,
+          left: `calc(${x}% + ${rem(out + TURN + 10)})`,
           right: 0,
           top: rem(bend),
         }}
@@ -340,12 +320,22 @@ function wayTo(from: PassNode, to: PassNode, width: number): string {
   const [y1, y2] = [yOf(from), yOf(to)];
   if (from.pass === to.pass) return `M${x1} ${y1}H${x2}`;
   const middle: number = (y1 + y2) / 2;
-  const right: number = x1 + OUT;
+  const { x, out: clear } = leavesFrom(from);
+  const start: number = (x / 100) * width;
+  const right: number = start + clear;
   const left: number = x2 - OUT;
   const turn: string = `A${TURN} ${TURN} 0 0`;
-  const out: string = `M${x1} ${y1}H${right}${turn} 1 ${right + TURN} ${y1 + TURN}V${middle - TURN}${turn} 1 ${right} ${middle}`;
+  const out: string = `M${start} ${y1}H${right}${turn} 1 ${right + TURN} ${y1 + TURN}V${middle - TURN}${turn} 1 ${right} ${middle}`;
   const back: string = `H${left}${turn} 0 ${left - TURN} ${middle + TURN}V${y2 - TURN}${turn} 0 ${left} ${y2}H${x2}`;
   const way: string = `${out}${back}`;
+
+  return way;
+}
+
+/** From a run to the gate a person sent it back at. */
+function wayToGate(from: PassNode, width: number): string {
+  const [x1, x2] = [xOf(from), gateX(from)].map((x) => (x / 100) * width) as [number, number];
+  const way: string = `M${x1} ${yOf(from)}H${x2}`;
 
   return way;
 }
@@ -380,6 +370,18 @@ function Lines({ nodes, height }: { nodes: PassNode[]; height: number }) {
           opacity="0.6"
         />
       ))}
+      {nodes
+        .filter((from, i) => isAsked(from) && nodes[i + 1] && nodes[i + 1]!.pass !== from.pass)
+        .map((from) => (
+          <path
+            key={`gate-${from.key}`}
+            d={wayToGate(from, width)}
+            fill="none"
+            stroke="var(--color-dim)"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          />
+        ))}
       {nodes.slice(1).map((to, i) => {
         const from: PassNode = nodes[i]!;
         const back: boolean = from.pass !== to.pass;
@@ -680,11 +682,8 @@ export function PipelineFlow({
                     const before: PassNode | undefined = nodes[i - 1];
                     const after: PassNode | undefined = nodes[i + 1];
                     const onward = after?.pass === node.pass ? after : undefined;
-                    const looped: boolean = !!after && !onward && isAsked(node);
-                    const gate = looped ? undefined : gateAfter(node);
+                    const gate = gateAfter(node);
                     const startsPass: boolean = before?.pass !== node.pass;
-                    const isGateOn: boolean = node === gateAt;
-                    const pickGate = ({ id }: Gate) => onPick({ gate: id });
                     return [
                       startsPass && (
                         <li
@@ -714,7 +713,7 @@ export function PipelineFlow({
                           key={`gate-${node.key}`}
                           node={node}
                           state={gate}
-                          on={isGateOn}
+                          on={node === gateAt}
                           onSelect={() => onPick({ gate: node.gates.at(-1)?.id ?? node.key })}
                         />
                       ),
@@ -724,8 +723,6 @@ export function PipelineFlow({
                           from={node}
                           to={after}
                           error={node.run && reads.get(node.run.id)?.run?.error}
-                          on={isGateOn}
-                          onSelect={pickGate}
                         />
                       ),
                     ];

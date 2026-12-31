@@ -114,13 +114,20 @@ const block = async (name: string) => within(await screen.findByRole('region', {
 
 it('lists what needs you, the longest wait first, and links to each', async () => {
   renderHome();
-  const links = (await block('Needs you')).getAllByRole('link');
-  expect(links.map((a) => a.textContent)).toEqual([
+  const needs = await block('Needs you');
+  expect(needs.getAllByRole('listitem').map((row) => row.textContent)).toEqual([
     'Ticket 2Approve the plan1d',
     'Ticket 3It stopped. Try again3h',
     'Ticket 1Approve the code2h',
   ]);
-  expect(links[0]).toHaveAttribute('href', '/tickets?ticket=t2');
+  const links = needs.getAllByRole('link');
+  expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+    ['Ticket 2', '/tickets?ticket=t2'],
+    ['Approve the plan', '/tickets?ticket=t2&plan=1'],
+    ['Ticket 3', '/tickets?ticket=t3'],
+    ['Ticket 1', '/tickets?ticket=t1'],
+    ['Approve the code', '/tickets?ticket=t1&gate=g'],
+  ]);
 });
 
 it('asks nothing of someone who can neither decide nor retry', async () => {
@@ -193,7 +200,7 @@ it('still opens with a forge that has no such numbers', async () => {
   await block('Cost');
   await vi.advanceTimersByTimeAsync(10_000);
   expect(await (await block('Cost')).findByText('Forge could not say.')).toBeInTheDocument();
-  expect((await block('Needs you')).getAllByRole('link')).toHaveLength(3);
+  expect((await block('Needs you')).getAllByRole('listitem')).toHaveLength(3);
 });
 
 it('shows which agents work now, for how long, and what shipped on the first try', async () => {

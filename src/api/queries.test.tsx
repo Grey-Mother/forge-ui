@@ -13,6 +13,7 @@ import {
   createQueryClient,
   useArtifacts,
   useDeleteTicket,
+  useHistory,
   useLinkArtifact,
   useModels,
   usePipeline,
@@ -411,6 +412,27 @@ describe('the tickets of each artifact', () => {
     attached = false;
     await act(async () => answers[0]!(new Response(null, { status: 204 })));
     await waitFor(() => expect(hook.current.list.data).toEqual(listed(false)));
+  });
+});
+
+describe('useHistory', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reads a ticket again that changed just after it was read', async () => {
+    const was = { id: 't1', status: 'in_progress', modified: '2026-12-31T10:00:00Z' };
+    const now = { ...was, status: 'done', modified: '2026-12-31T10:00:01Z' };
+    const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(new Response(JSON.stringify(now))));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createQueryClient();
+    client.setQueryData(['tickets', 't1'], was);
+    const { result } = renderHook(() => useHistory([now as TicketSummary], 0, true), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+
+    await waitFor(() => expect(result.current.data?.[0]?.status).toBe('done'));
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 });
 

@@ -12,6 +12,14 @@ export const ARTIFACT_LABEL: Record<ArtifactType, string> = {
   image: 'Image',
 };
 
+export const ARTIFACT_COLOR: Record<ArtifactType, string> = {
+  plan: 'var(--color-plan)',
+  design: 'var(--artifact-design)',
+  data: 'var(--color-ok)',
+  link: 'var(--artifact-link)',
+  image: 'var(--color-claude)',
+};
+
 export const isArtifactType = (v: unknown): v is ArtifactType =>
   (ARTIFACT_TYPES as readonly unknown[]).includes(v);
 
