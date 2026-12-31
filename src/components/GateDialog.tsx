@@ -477,6 +477,8 @@ function OptionCard({
   );
 }
 
+const isThree = ({ length }: Option[]): boolean => length === 3;
+
 function Options({
   options,
   chosen,
@@ -492,7 +494,7 @@ function Options({
       <div
         role="radiogroup"
         aria-label="Your decision"
-        className={cx('grid gap-2', options.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}
+        className={cx('grid gap-2', isThree(options) ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}
       >
         {options.map((option) => (
           <OptionCard
@@ -600,7 +602,9 @@ function useChosen(ticket: Decided, gate: OpenGate): Chosen {
 }
 
 function commentIn(form: HTMLFormElement): string {
-  const comment: string = String(new FormData(form).get('comment') ?? '').trim();
+  const value: FormDataEntryValue | null = new FormData(form).get('comment');
+  const text: string = String(value ?? '');
+  const comment: string = text.trim();
 
   return comment;
 }

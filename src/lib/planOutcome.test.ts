@@ -18,7 +18,7 @@ describe('what an approved plan became', () => {
   };
 
   const run = (station: RunSummary['station'], created: string): RunSummary => ({
-    id: `${station}-${created}`,
+    id: crypto.randomUUID(),
     station,
     created,
     status: 'running',

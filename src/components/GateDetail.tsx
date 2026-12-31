@@ -6,9 +6,9 @@ import { GATE_LABEL, isUiCheck } from '../lib/pipeline';
 import { useNameOf, useRuns } from '../api/queries';
 import type { Run, RunSummary } from '../api/types';
 import { isSamePull, pullName } from '../lib/board';
+import { Fragment, type ReactNode } from 'react';
 import { Detail, OutLink } from './RunDetail';
 import { Markdown } from './Markdown';
-import { Fragment } from 'react';
 import { Avatar } from './ui';
 
 /** How a gate stands, in words and in its colour. */
@@ -68,6 +68,7 @@ function outcome(ticket: Ticket, gate: Gate, next?: Gate, run?: Run): string {
     return isPlan
       ? 'The ticket was cancelled.'
       : 'The ticket was cancelled and its unmerged pull requests were closed.';
+
   if (isPlan) {
     const said: string = planSays(ticket, gate, run);
 
@@ -107,7 +108,7 @@ interface DecisionProps {
   run?: Run;
 }
 
-function Decision({ ticket, gate, next, run }: DecisionProps) {
+function Decision({ ticket, gate, next, run }: DecisionProps): ReactNode {
   const nameOf = useNameOf();
   const { status, decided, decided_by, comment, pull_requests } = gate;
   const decider: string | undefined = decided_by && nameOf(decided_by);

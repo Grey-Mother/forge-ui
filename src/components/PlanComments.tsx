@@ -685,8 +685,8 @@ const railClass = (isTall: boolean): string =>
 
 const listClass = (isTall: boolean): string =>
   cx(
-    'flex-auto overflow-x-hidden max-[899px]:overflow-y-auto min-[900px]:overflow-clip',
-    isTall ? 'min-h-0 max-[899px]:min-h-[80px]' : 'min-h-0',
+    'min-h-0 flex-auto overflow-x-hidden max-[899px]:overflow-y-auto min-[900px]:overflow-clip',
+    isTall && 'max-[899px]:min-h-[80px]',
   );
 
 export function PlanCommentsRail(props: RailProps): ReactNode {

@@ -401,9 +401,10 @@ export function useDecision(ticket: TicketSummary, gate: OpenGate, onDecided: On
   const decide = useDecideGate({
     onSuccess: (now, { body }) => {
       const said: string = `${ticket.key}: ${doneOf(gate.kind, body)}.`;
+      const hasRejected: boolean = isRejected(body.status);
       toast(now ? Board.moveOutcome(now, 'done') : said);
       // NOTE: a failed merge can be tried again, so its ticket stays open.
-      if (!now || !Board.mergeErrorOf(now)) onDecided(isRejected(body.status), body.status);
+      if (!now || !Board.mergeErrorOf(now)) onDecided(hasRejected, body.status);
     },
     onError: ({ message }) => toast(`${ticket.key}: ${Board.plainReason(message, ticket)}`),
   });
@@ -671,9 +672,10 @@ function RightButton({ ticket, gate, isUnread, state }: ButtonsProps): ReactNode
   const { armed, split, isApproving }: ArmedState = pressed;
   const quiet: string = cx('text-muted px-2.5', isEven({ ticket, state }) && 'tk-line');
   const look: string = isApproving ? 'tk-pri' : quiet;
+  const next: ArmedState['armed'] = isRejected(armed) ? undefined : 'rejected';
   const onRight = (): void => {
     if (isApproving) decide(split);
-    else arm(isRejected(armed) ? undefined : 'rejected');
+    else arm(next);
   };
 
   return (
