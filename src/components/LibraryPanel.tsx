@@ -49,7 +49,7 @@ export function LibraryPanel({
           onChange={(e) => setText(e.target.value)}
           aria-label="Search plans and designs"
           placeholder="Search by name or ticket"
-          className="field w-full"
+          className="tk-field h-8 w-full px-2.5 py-0 text-body"
         />
         {types.length > 1 && (
           <div role="group" aria-label="Type" className="flex flex-wrap gap-1">
@@ -68,10 +68,20 @@ export function LibraryPanel({
         )}
       </header>
       <div className="mx-5 min-h-0 flex-auto overflow-x-hidden overflow-y-auto border-t border-dashed border-(--tk-faint) py-2">
-        {!artifacts && (
+        {!artifacts && problem && (
           <p role="status" className="text-muted py-3 text-body">
-            {problem ?? 'Reading them…'}
+            {problem}
           </p>
+        )}
+        {!artifacts && !problem && (
+          <div role="status" aria-label="Loading plans and designs">
+            {['82%', '58%', '74%', '66%', '90%'].map((width) => (
+              <div key={width} className="flex flex-col gap-2 px-2 py-2.5">
+                <span className="orbit-sk h-3 rounded-md" style={{ width }} />
+                <span className="orbit-sk h-2.5 w-1/3 rounded-md" />
+              </div>
+            ))}
+          </div>
         )}
         {artifacts && !found.length && (
           <p role="status" className="text-muted py-3 text-body">

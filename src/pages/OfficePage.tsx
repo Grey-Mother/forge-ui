@@ -12,6 +12,7 @@ import { useSearchParams } from 'react-router';
 import {
   useArtifacts,
   useArtifactsInFull,
+  useCan,
   useHistory,
   usePipeline,
   useRunLog,
@@ -32,20 +33,22 @@ import type {
 } from '../api/types';
 import { ArtifactDialog, OpenInArtifacts } from '../components/ArtifactLink';
 import { LibraryPanel } from '../components/LibraryPanel';
-import { Replay, Tour, Tv, Ways, type Past } from '../components/OfficeModes';
+import { ModeBar, Replay, Tour, Tv, Ways, type Past } from '../components/OfficeModes';
 import { PlanReader } from '../components/PlanReader';
 import { RunLog, RunLogDialog } from '../components/RunLog';
 import { Cut, latestPlan, Receipt, ReceiptTop, TicketPanel } from '../components/TicketPanel';
 import { Icon } from '../components/ui';
 import { COLUMNS, isStopped, isWaiting, isWorking, standingOf } from '../lib/board';
 import { editPlanDraft, useDrafts, writeChanges } from '../lib/drafts';
-import { cx } from '../lib/format';
+import { cx, plural } from '../lib/format';
 import { isStill, useMedia } from '../lib/media';
 import { NO_DRAFT } from '../lib/planComments';
-import { GATE_LABEL } from '../lib/pipeline';
+import { GATE_LABEL, STATION_LABEL } from '../lib/pipeline';
 import { getPref, setPref, usePref } from '../lib/prefs';
 import { useEscape, useShortcut } from '../lib/shortcut';
 import {
+  LOAD,
+  ROOMS,
   castOf,
   doingIn,
   reportsIn,
@@ -62,17 +65,11 @@ import { honoursOf } from '../office/honours';
 import { tourOf } from '../office/tour';
 import { failedChecks, lateOf } from '../office/trouble';
 import { SHEETS, sheetsOf } from '../office/library';
+import type { Corner } from '../office/looking';
 import { numbersOf } from '../office/numbers';
 import type { Row, Tone } from '../office/screens';
 import type { Pick, World } from '../office/world';
 
-const ROOMS = ['plan', 'build', 'review'] as const;
-const ROOM_NAME: Record<Room, string> = {
-  plan: 'Plan',
-  build: 'Build',
-  review: 'Review',
-  deploy: 'Deploy',
-};
 /** How far back a check's answer is still news when it is first read. */
 const NEWS_MS = 20_000;
 /** In place of a replay's cut. */
@@ -99,7 +96,6 @@ const toneOf = (t: TicketSummary): Tone => {
 };
 
 const rowOf = (t: TicketSummary): Row => ({ name: t.key, text: t.title, tone: toneOf(t) });
-const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 /** The agent's name as a person says it, also for one that left the pipeline since. */
 function titlesOf({ stations }: Pipeline): (name: string) => string {
@@ -193,7 +189,7 @@ function Watcher({
   run: RunSummary;
   onEvents: (events: RunEvent[]) => void;
 }): ReactNode {
-  const events: RunEvent[] | undefined = useRunLog(ticketId, run, true).log?.data;
+  const events: RunEvent[] | undefined = useRunLog(ticketId, run, false).log?.data;
   const tell = useEffectEvent(onEvents);
   useEffect(() => {
     if (events) tell(events);
@@ -278,7 +274,7 @@ function useWorld(
 }
 
 /** The boards on the walls: each department, how much it has, and which tickets. */
-function useBoards(world: World | undefined, stage: Stage, cast: Cast, tickets: TicketSummary[]) {
+function useBoards(world: World | undefined, stage: Stage, cast: Cast, waiting: number) {
   useEffect(() => {
     if (!world || stage !== 'ready') return;
     for (const room of ROOMS) {
@@ -294,7 +290,7 @@ function useBoards(world: World | undefined, stage: Stage, cast: Cast, tickets: 
       ].filter(Boolean);
       const order: Tone[] = ['wait', 'stuck', 'work'];
       world.setBoard(room, {
-        title: ROOM_NAME[room],
+        title: STATION_LABEL[room],
         count: here.length,
         note: parts.join('\n') || 'Nothing here now',
         rows: here
@@ -316,13 +312,13 @@ function useBoards(world: World | undefined, stage: Stage, cast: Cast, tickets: 
       rows: [],
     });
     world.setBoard('checks', small('Checks', belt.length, 'Waiting for GitHub'));
-    world.setBoard('done', small('Shipped', shipped.length, 'Merged'));
-    const waiting: number = tickets.filter(isWaiting).length;
+    const toGo: number = LOAD - (shipped.length % LOAD);
+    world.setBoard('done', small('Shipped', shipped.length, `Truck leaves\nin ${toGo} more`));
     if (waiting) world.setSaying('you', String(waiting), 'waiting for you', 'wait');
     else world.setSaying('you', '✓', 'nothing waits for you', 'done');
     if (belt.length) world.setSaying('checks', String(belt.length), 'in checks', 'wait');
     else world.setSaying('checks', 'Idle', 'no pull requests', 'idle');
-  }, [world, stage, cast, tickets]);
+  }, [world, stage, cast, waiting]);
 }
 
 /** Forge's numbers of the last days, for the wall. */
@@ -391,6 +387,7 @@ function Label({
   name,
   text,
   isOpen,
+  isQuiet = false,
   onOpen,
   onPoint,
   describe,
@@ -401,6 +398,8 @@ function Label({
   name: string;
   text: string;
   isOpen: boolean;
+  /** Seen only once the keyboard is on it. */
+  isQuiet?: boolean;
   onOpen: () => void;
   /** The mouse is on it, or left it. */
   onPoint: (isOn: boolean) => void;
@@ -423,6 +422,7 @@ function Label({
       type="button"
       hidden
       data-tone={tone}
+      data-quiet={isQuiet || undefined}
       aria-label={describe}
       aria-pressed={isOpen}
       onClick={onOpen}
@@ -465,8 +465,6 @@ function Labels({
         const { key, agent, ticket, mood } = member;
         const pick: Pick = { kind: 'member', key };
         const isOpen: boolean = open.agent === key || (!!ticket && open.ticketId === ticket.id);
-        // Who has no ticket says their name only when asked.
-        if (!ticket && !isOpen && !isHovered(pick)) return null;
         const text: string =
           mood === 'work'
             ? isPast
@@ -484,6 +482,8 @@ function Labels({
             name={ticket ? ticket.key : agent.title}
             text={text}
             isOpen={isOpen}
+            // Who has no ticket says their name only when asked.
+            isQuiet={!ticket && !isOpen && !isHovered(pick)}
             onOpen={() => onOpen(pick)}
             onPoint={(isOn) => onHover(isOn ? pick : undefined)}
             describe={`${agent.title}${ticket ? `, ${ticket.key} ${ticket.title}` : ''}: ${text}`}
@@ -535,8 +535,8 @@ function Logs({ ticket }: { ticket: Ticket }) {
     <Cut title="What the agents did">
       <div className="flex flex-col gap-2.5">
         {runs.map((run, i) => (
-          <section key={run.id} aria-label={ROOM_NAME[run.station as Room]}>
-            <h4 className="text-muted mb-1 text-caption">{ROOM_NAME[run.station as Room]}</h4>
+          <section key={run.id} aria-label={STATION_LABEL[run.station]}>
+            <h4 className="text-muted mb-1 text-caption">{STATION_LABEL[run.station]}</h4>
             <RunLog
               ticketId={ticket.id}
               run={run}
@@ -575,7 +575,7 @@ function AgentPanel({
     <Receipt>
       <header className="flex flex-none flex-col gap-1.5 pt-4 pr-3.5 pb-3 pl-5">
         <ReceiptTop onClose={onClose}>
-          <span className="text-[12.5px] font-medium text-(--tk-text)">{ROOM_NAME[room]}</span>
+          <span className="text-[12.5px] font-medium text-(--tk-text)">{STATION_LABEL[room]}</span>
           {agent.model && (
             <>
               <i className="bg-muted size-[3px] rounded-full" />
@@ -652,7 +652,7 @@ function Bar({
   cast: Cast;
   waiting: TicketSummary[];
   isWalking: boolean;
-  onRoom: (room: string) => void;
+  onRoom: (room: Corner) => void;
   onLibrary: () => void;
   onYou: () => void;
   onAll: () => void;
@@ -660,11 +660,11 @@ function Bar({
   const inRoom = (room: Room): number =>
     cast.members.filter((m) => m.room === room && m.ticket && m.mood !== 'wait').length +
     cast.unseated.filter((t) => t.station === room).length;
-  const rooms: [id: string, name: string, count: number, does: string][] = [
+  const rooms: [id: Corner, name: string, count: number, does: string][] = [
     ['intake', 'Backlog', cast.shelf.length, 'Waiting to start.'],
-    ...ROOMS.map((room): [string, string, number, string] => [
+    ...ROOMS.map((room): [Corner, string, number, string] => [
       room,
-      ROOM_NAME[room],
+      STATION_LABEL[room],
       inRoom(room),
       COLUMNS.find((c) => c.id === room)?.does ?? '',
     ]),
@@ -862,7 +862,9 @@ function Office() {
     if (pick.kind === 'artifact') return openArtifact(pick.id);
     const member: Member | undefined =
       pick.kind === 'ticket' ? undefined : cast.members.find(({ key }) => key === pick.key);
-    if (pick.kind === 'computer' && member?.ticket)
+    // Before its first run there is no log: then the agent's own panel says so.
+    const working: Ticket | undefined = inFull.find(({ id }) => id === member?.ticket?.id);
+    if (pick.kind === 'computer' && member?.ticket && runOf(working, member.room))
       return show({ log: member.ticket.id, room: member.room });
     // Who waits for you, or stands still, needs the ticket's own panel: that has the buttons.
     const needsYou: boolean = member?.mood === 'wait' || member?.mood === 'stuck';
@@ -892,9 +894,12 @@ function Office() {
   /** A tour and a replay have their words at the bottom. */
   const hasBar: boolean = mode === 'tour' || mode === 'replay';
   const isReaderOpen: boolean = isReading && !!ticket && !!plan;
+  const canDecide: boolean = useCan('gates:decide');
+  const canRetry: boolean = useCan('tickets:write');
+  const needsYou = (t: TicketSummary): boolean => isWaiting(t) && (t.gate ? canDecide : canRetry);
   // As the board counts them: what stopped needs a person too, after what waits for a decision.
   const waiting: TicketSummary[] = tickets
-    .filter(isWaiting)
+    .filter(needsYou)
     .toSorted((a, b) => (a.gate?.created ?? '9').localeCompare(b.gate?.created ?? '9'));
 
   useEffect(() => world?.setDark(isDark), [world, isDark]);
@@ -918,7 +923,7 @@ function Office() {
           [],
         );
   }, [world, cast, cut]);
-  useBoards(world, stage, cast, shown);
+  useBoards(world, stage, cast, shown.filter(needsYou).length);
   useNumbers(world, stage);
   const papers: Paper[] = past
     ? []
@@ -940,7 +945,7 @@ function Office() {
   useEffect(() => {
     if (world && stage === 'ready') world.setPapers(papers);
   });
-  const history = useHistory(tickets, weekAgo, stage === 'ready').data;
+  const { data: history, error: historyError } = useHistory(tickets, weekAgo, stage === 'ready');
   const trouble = useTrouble(world, stage, tickets, inFull, !!past, now);
   useEffect(() => {
     if (world && stage === 'ready') world.setHonours(honoursOf(tickets, history, now));
@@ -992,9 +997,18 @@ function Office() {
     reported.current.set(key, events.at(-1)?.seq ?? -1);
   };
 
+  const current = useRef<string>(undefined);
+  useEffect(() => {
+    current.current = ticketId;
+    return () => {
+      current.current = undefined;
+    };
+  }, [ticketId]);
   // The panel closes, so that the ticket can be seen being carried on.
   const onDecided = (id: string, decision?: GateDecision) => {
     if (decision) world?.stamp(id, decision);
+    // NOTE: forge can answer long after you went on, to another ticket or off the page.
+    if (current.current !== id) return;
     show();
     setTimeout(() => world?.watch(id), 400);
   };
@@ -1020,10 +1034,12 @@ function Office() {
     show();
     if (mode) world?.lookOver();
   };
-  useShortcut('f', toggleWalk);
-  useShortcut('b', toggleSeat);
+  // Under the open plan the office stands still.
+  const inOffice = (run: () => void) => () => (isReaderOpen ? undefined : run());
+  useShortcut('f', inOffice(toggleWalk));
+  useShortcut('b', inOffice(toggleSeat));
   const toggleSound = () => setPref('sound', isMuted ? '' : 'off');
-  useShortcut('m', toggleSound);
+  useShortcut('m', inOffice(toggleSound));
   const holderOf = (id?: string): string | undefined =>
     id ? cast.members.find((m) => m.ticket?.id === id)?.key : undefined;
   // Who is pointed at, be it by the papers in their hands.
@@ -1033,8 +1049,11 @@ function Office() {
       : holderOf(hovered?.kind === 'ticket' ? hovered.id : undefined);
   const sheet: ListedArtifact | undefined = library.listed?.find(({ id }) => id === pointed);
   const openPerson: string | undefined = openKey ?? holderOf(openTicketId);
-  useShortcut('e', () =>
-    mode ? undefined : world?.slap(aimedAt ?? openPerson, !aimedAt && !!openPerson),
+  useShortcut(
+    'e',
+    inOffice(() => {
+      if (!mode) world?.slap(aimedAt ?? openPerson, !aimedAt && !!openPerson);
+    }),
   );
   useEscape(() => {
     if (isReaderOpen && ticketId) show({ ticket: ticketId });
@@ -1076,7 +1095,7 @@ function Office() {
             role="img"
             aria-label="The office from above, with every agent and ticket in it"
             className={cx(
-              'block size-full touch-none transition-opacity duration-[800ms]',
+              'block size-full touch-none transition-opacity duration-500',
               stage === 'loading' && 'opacity-0',
             )}
           />
@@ -1119,25 +1138,31 @@ function Office() {
                 }}
               />
             )}
-            {mode === 'replay' &&
-              (history ? (
-                <Replay
-                  world={world}
-                  history={history}
-                  tickets={tickets}
-                  followed={followed}
-                  onFollow={setFollowed}
-                  onPast={setPast}
-                  onClose={leaveMode}
-                />
-              ) : (
-                <p
-                  role="status"
-                  className="tk-pop text-muted absolute inset-x-0 bottom-6 z-20 mx-auto w-fit rounded-md px-3 py-2 text-body"
-                >
-                  Reading what happened…
-                </p>
-              ))}
+            {hasBar && !history && (
+              <ModeBar label="What happened">
+                <div className="flex items-center gap-4">
+                  <p role="status" className="text-muted flex-1 text-body">
+                    {historyError
+                      ? `Forge did not say what happened: ${historyError.message}`
+                      : 'Reading what happened…'}
+                  </p>
+                  <button type="button" className="tk-btn" onClick={leaveMode}>
+                    Back to now
+                  </button>
+                </div>
+              </ModeBar>
+            )}
+            {mode === 'replay' && history && (
+              <Replay
+                world={world}
+                history={history}
+                tickets={tickets}
+                followed={followed}
+                onFollow={setFollowed}
+                onPast={setPast}
+                onClose={leaveMode}
+              />
+            )}
             {mode === 'tour' && history && (
               <Tour
                 world={world}
@@ -1171,7 +1196,8 @@ function Office() {
                   <Icon name={isMuted ? 'muted' : 'sound'} size={15} />
                   <kbd className="tk-kbd">M</kbd>
                 </button>
-                {!isWalking && (
+                {/* Beside an open panel there is no room for them. */}
+                {!isWalking && !isOpen && (
                   <Ways
                     news={missed.filter(({ kind }) => kind === 'shipped' || kind === 'came').length}
                     onTour={history && (() => enter('tour'))}
@@ -1191,9 +1217,7 @@ function Office() {
             >
               {shipped.length > 0 && !mode && (
                 <span className="tk-pop animate-pop text-ink rounded-lg px-4 py-2.5 text-subtitle font-semibold">
-                  <span className="text-good font-mono">
-                    {shipped.map((t) => t.key).join(', ')}
-                  </span>{' '}
+                  <span className="text-ok font-mono">{shipped.map((t) => t.key).join(', ')}</span>{' '}
                   shipped{shipped.length === 1 && `: ${shipped[0]!.title}`}
                 </span>
               )}
@@ -1229,6 +1253,7 @@ function Office() {
                 onChanges={(text) => ticket.gate && writeChanges(ticket.gate.id, text)}
                 onPlan={() => show({ ticket: ticket.id, plan: '1' })}
                 onDecided={(_, decision) => onDecided(ticket.id, decision)}
+                onUiChecked={(decision) => onDecided(ticket.id, decision)}
                 onClose={() => show()}
               >
                 {read.ticket && <Logs ticket={read.ticket} />}

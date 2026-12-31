@@ -2,7 +2,7 @@
 // a worker who is done carries the ticket to the next one, and a check walks over with its findings.
 import { Matrix4, Object3D, Vector3 } from 'three';
 import type { TicketSummary } from '../api/types';
-import type { Act, Cast, Doing, Member, Room } from './cast';
+import { LOAD, type Act, type Cast, type Doing, type Member, type Room } from './cast';
 import { pathBetween, placesOf, standNear, type Place, type Point } from './floor';
 import { hashOf, lookOf } from './looks';
 import type { Late } from './trouble';
@@ -66,6 +66,11 @@ export interface Litter {
   /** All that is on the broom goes into the bin. */
   toss(): void;
 }
+
+/** One crate after the other: first to the open doors of the truck, and then in. */
+const LOADING = { next: 0.2, toDoors: 0.6, in: 0.5 };
+const DOORS = new Vector3(13.75, 0.75, 4.9);
+const INSIDE = new Vector3(13.75, 0.75, 6.6);
 
 /** The one at the dock while nothing is deployed. */
 const SWEEPER = 'free:deploy';
@@ -228,6 +233,11 @@ export class Director {
   /** The tickets on their way, as of the last cast. */
   private underWay = new Set<string>();
   private shipping: TicketSummary[] = [];
+  /** All that shipped, the oldest first, and how many of them the truck took. */
+  private shipped: TicketSummary[] = [];
+  private taken = 0;
+  /** The crates that go into the truck now, and since when. */
+  private loading?: { count: number; since: number };
   private cheers = -CHEER_S;
   private hasCast = false;
   private now = 0;
@@ -263,7 +273,13 @@ export class Director {
     const lying = new Map<string, Item>();
     this.lay(lying, cast.shelf, 'folder', 'shelf');
     this.lay(lying, cast.belt, 'crate', 'belt');
-    this.lay(lying, cast.shipped, 'crate', 'pallet');
+    this.shipped = cast.shipped.toReversed();
+    // What shipped before you came filled its pallets then.
+    if (!this.hasCast || this.shipped.length < this.taken) {
+      this.taken = this.shipped.length - (this.shipped.length % LOAD);
+      this.loading = undefined;
+    }
+    this.lay(lying, this.shipped.slice(this.taken), 'crate', 'pallet');
 
     for (const actor of gone) {
       this.actors.delete(actor.member.key);
@@ -306,6 +322,46 @@ export class Director {
     if (landed.length) this.shipping = this.shipping.filter((ticket) => !landed.includes(ticket));
 
     return landed;
+  }
+
+  /**
+   * Puts a full pallet into the truck, when that `isThere`. True once it is loaded. What ships in the
+   * meantime waits on the pallets for the next one.
+   */
+  load(isThere: boolean): boolean {
+    if (this.loading) {
+      const { count, since } = this.loading;
+      const lasts: number = count * LOADING.next + LOADING.toDoors + LOADING.in;
+      if (!this.isStill && this.now - since < lasts) return false;
+      this.loading = undefined;
+      this.taken += count;
+      const lying = new Map<string, Item>();
+      this.lay(lying, this.shipped.slice(this.taken), 'crate', 'pallet');
+      for (const { id } of this.shipped) this.items.delete(id);
+      lying.forEach((item, id) => this.items.set(id, item));
+
+      return true;
+    }
+    const waiting: TicketSummary[] = this.shipped.slice(this.taken);
+    const count: number = waiting.length - (waiting.length % LOAD);
+    const isLanded: boolean = waiting.slice(0, count).every(({ id }) => !this.carried.has(id));
+    if (isThere && count && isLanded) this.loading = { count, since: this.now };
+
+    return false;
+  }
+
+  /** Where a crate is on its way into the truck. Those on top go first. */
+  private wayIn(id: string): Vector3 | undefined {
+    if (!this.loading) return undefined;
+    const { count, since } = this.loading;
+    const index: number = this.shipped
+      .slice(this.taken, this.taken + count)
+      .findIndex((t) => t.id === id);
+    if (index < 0) return undefined;
+    const t: number = this.now - since - (count - 1 - index) * LOADING.next;
+    if (t < 0) return undefined;
+
+    return t < LOADING.toDoors ? DOORS : INSIDE;
   }
 
   /** Everyone who has no papers in hand and is not stuck. */
@@ -379,7 +435,7 @@ export class Director {
         ? 0
         : actor.move(this.now < actor.hurried ? step * 1.7 : step, this.now);
       this.act(actor, hosts, viewer);
-      actor.person.update(this.isStill ? 1 : this.now, this.isStill ? 1 : step, walked);
+      actor.person.update(this.isStill ? 1 : this.now, this.isStill ? 1 : step, walked, this.now);
       if (actor.isLeaving && !actor.errands.length) {
         this.leaving.delete(actor);
         this.crowd.people.delete(actor.person);
@@ -536,7 +592,7 @@ export class Director {
     const round: number = viewer
       ? Math.atan2(viewer.x - position.x, viewer.z - position.z) - home.yaw
       : 0;
-    const turn: number = Math.atan2(Math.sin(round), Math.cos(round));
+    const turn: number = angle(round);
     const isBehind: boolean =
       !!viewer &&
       Math.hypot(viewer.x - position.x, viewer.z - position.z) < BEHIND_M &&
@@ -626,7 +682,9 @@ export class Director {
     things.clear();
     for (const [id, { kind, place, at, ticket }] of this.items) {
       if (this.carried.has(id)) continue;
-      at.lerp(new Vector3(place.x, place.y, place.z), this.isStill ? 1 : 1 - Math.exp(-dt * 3));
+      const way: Vector3 | undefined = this.wayIn(id);
+      const to: Vector3 = way ?? new Vector3(place.x, place.y, place.z);
+      at.lerp(to, this.isStill ? 1 : 1 - Math.exp(-dt * (way ? 8 : 3)));
       const isOnShelf: boolean = kind === 'folder';
       this.pose.position.copy(at);
       // Pulled out a little, so that it shows from above.

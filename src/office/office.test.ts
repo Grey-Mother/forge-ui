@@ -1,3 +1,5 @@
+import { Director } from './director';
+import type { Crowd } from './people';
 import { placed } from './desk';
 import { describe, expect, it } from 'vitest';
 import type { Pipeline, PipelineAgent, RunEvent, TicketSummary } from '../api/types';
@@ -248,4 +250,40 @@ describe('your desk', () => {
     expect(ids(placed(['a', 'b'], papers.slice(1)))).toEqual(['c', 'b']);
     expect(ids(placed(['a', 'b'], papers.slice(2)))).toEqual(['c', undefined]);
   });
+});
+
+it('fills the pallet before the truck takes it, and keeps what ships meanwhile for the next', () => {
+  const crowd = { people: new Set(), things: new Map() } as unknown as Crowd;
+  const director = new Director(crowd, false, { human: '' });
+  const ship = (count: number) =>
+    director.setCast(
+      castOf(
+        Array.from({ length: count }, (_, i) =>
+          ticket(`s${i}`, {
+            station: 'deploy',
+            status: 'done',
+            modified: new Date(i * 1000).toISOString(),
+          }),
+        ),
+        PIPELINE,
+      ).cast,
+    );
+  const loadFor = (seconds: number, isThere = true): number => {
+    let left = 0;
+    for (let t = 0; t < seconds; t += 0.1) {
+      director.update(0.1);
+      if (director.load(isThere)) left += 1;
+    }
+    return left;
+  };
+  // The ten from before: one full pallet is long gone, and two crates are there.
+  ship(10);
+  expect([...director.items.keys()]).toEqual(['s8', 's9']);
+  ship(15);
+  expect(loadFor(5)).toBe(0);
+  ship(17);
+  expect(loadFor(5, false)).toBe(0);
+  expect(director.items.size).toBe(9);
+  expect(loadFor(5)).toBe(1);
+  expect([...director.items.keys()]).toEqual(['s16']);
 });

@@ -38,6 +38,8 @@ export function useShortcut(key: string, run: (e: KeyboardEvent) => void) {
     if (!isKey(e, key) || e.metaKey || e.ctrlKey || e.altKey) return;
     if (hasOpenDialog()) return;
     if (isTyping()) return;
+    // Space presses the button that has the focus.
+    if (key === ' ' && document.activeElement?.closest('button, a, summary')) return;
     e.preventDefault();
     run(e);
   });

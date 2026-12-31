@@ -3,7 +3,7 @@
 import type { Gate, OpenGate, RunSummary, Station, Ticket, TicketSummary } from '../api/types';
 import { isDone, isOver } from '../lib/board';
 
-export type MomentKind =
+type MomentKind =
   'came' | 'started' | 'asked' | 'approved' | 'sentBack' | 'rejected' | 'failed' | 'shipped';
 
 export interface Moment {
@@ -127,7 +127,7 @@ export function saysMoment({ kind, ticket: { key }, station }: Moment): string {
     approved: `got its ${what} approved`,
     sentBack: `was sent back with changes to its ${what}`,
     rejected: 'was rejected',
-    failed: `stopped at ${station}`,
+    failed: `had a failed run at ${station}`,
     shipped: 'shipped',
   };
 
@@ -135,7 +135,7 @@ export function saysMoment({ kind, ticket: { key }, station }: Moment): string {
 }
 
 /** A stretch of time played in a set number of seconds, with the quiet hours cut short. */
-export interface Timeline {
+interface Timeline {
   length: number;
   at: (seconds: number) => number;
   secondsAt: (time: number) => number;

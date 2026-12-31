@@ -36,8 +36,8 @@ import officeUrl from './assets/office.glb?url';
 import peopleUrl from './assets/people.glb?url';
 import type { GateDecision, TicketSummary } from '../api/types';
 import { getPref } from '../lib/prefs';
-import { isTyping } from '../lib/shortcut';
-import type { Cast, Doing } from './cast';
+import { hasOpenDialog, isTyping } from '../lib/shortcut';
+import { ROOMS, type Cast, type Doing } from './cast';
 import { Cups } from './cups';
 import { Desk, type Paper } from './desk';
 import { Director, type Actor } from './director';
@@ -46,7 +46,7 @@ import { DEPTH, WIDTH, placesOf } from './floor';
 import { Crowd, type Gesture, type Person } from './people';
 import { boxOf, sheetAt, type Box, type Sheet } from './library';
 import type { Honour } from './honours';
-import type { Look } from './looking';
+import type { Corner, Look } from './looking';
 import { Party } from './party';
 import { Smoke } from './smoke';
 import type { Late } from './trouble';
@@ -90,7 +90,7 @@ const LIGHT_CODE: string = ShaderChunk.lights_fragment_maps.replace(
 );
 
 /** Where to look for each department, and from how far. */
-const VIEWS: Partial<Record<string, { kind: string; far: number; z?: number; y?: number }>> = {
+const VIEWS: Record<Corner, { kind: string; far: number; z?: number; y?: number }> = {
   wall: { kind: 'board:wall', far: 15, y: 2.9 },
   intake: { kind: 'board:intake', far: 14, z: 4 },
   plan: { kind: 'board:plan', far: 15, z: 4.4 },
@@ -166,8 +166,8 @@ export class World {
       toneMapped: false,
     }),
   );
-  /** A panel is open, which needs the mouse. */
   private readonly backShade = this.shade.clone();
+  /** A panel is open, which needs the mouse. */
   private isCovered = false;
   private hovered?: Pick;
   private selected?: Pick;
@@ -243,6 +243,7 @@ export class World {
     this.night.value = this.isDark ? 1 : 0;
     this.resize();
     await this.renderer.compileAsync(this.scene, this.eye.camera);
+    if (this.cleanup.signal.aborted) return;
     this.renderer.setAnimationLoop(() => this.frame());
   }
 
@@ -365,8 +366,8 @@ export class World {
     this.eye.lookOver();
   }
 
-  lookAtRoom(room: string): void {
-    const { kind, far, z = 0, y } = VIEWS[room] ?? VIEWS.build!;
+  lookAtRoom(room: Corner): void {
+    const { kind, far, z = 0, y } = VIEWS[room];
     const [place] = placesOf(kind);
     if (!place) return;
     this.eye.follow = undefined;
@@ -447,7 +448,7 @@ export class World {
     if (isByHand) eye.lungeAt(actor.position, SWING_S);
   }
 
-  /** For the tests in the browser: where everyone is, and how fast it draws. */
+  /** For a look from the browser's console: where everyone is, and how fast it draws. */
   get state(): object {
     return {
       actors: [...(this.director?.actors.values() ?? [])].map(
@@ -573,7 +574,7 @@ export class World {
   }
 
   private addScreens(): void {
-    const kinds = ['plan', 'build', 'review'];
+    const kinds: string[] = [...ROOMS];
     const add = (kind: string, density: number): void => {
       const screens: Screen[] = placesOf(kind).map((place) => new Screen(place, density));
       for (const { mesh } of screens) {
@@ -584,7 +585,7 @@ export class World {
     };
     kinds.forEach((room) => add(`screen:${room}`, 620));
     ['you', 'checks'].forEach((name) => add(`screen:${name}`, 420));
-    ['intake', 'plan', 'build', 'review'].forEach((room) => add(`board:${room}`, 300));
+    ['intake', ...ROOMS].forEach((room) => add(`board:${room}`, 300));
     ['checks', 'done'].forEach((room) => add(`board:${room}`, 460));
     add('board:wall', 230);
     add('board:library', 900);
@@ -693,7 +694,11 @@ export class World {
     this.desk.update(dt, this.eye.camera, this.held, this.isStill);
     this.hand?.update(dt, this.eye.camera);
     const landed: TicketSummary[] = this.director?.landed() ?? [];
-    if (landed.length) this.celebrate(landed);
+    if (landed.length) this.events.onShipped(landed);
+    if (this.party && this.director?.load(this.party.isReady)) {
+      this.party.start(this.isStill);
+      this.director.cheer();
+    }
     this.party?.update(dt);
     if (this.party) this.director?.clean(this.party);
     this.hear();
@@ -800,16 +805,6 @@ export class World {
     this.sound.setOn(isOn);
   }
 
-  /** The party for what shipped. */
-  private celebrate(shipped: TicketSummary[]): void {
-    // In a replay one ships every second or so: one party at a time.
-    if (this.tempo === 1 || !this.party?.isLoud) {
-      this.party?.start(this.isStill);
-      this.director?.cheer();
-    }
-    this.events.onShipped(shipped);
-  }
-
   /** What the mouse is on now: you walk and they walk, while the mouse stays where it is. */
   private look(): void {
     if (this.pointer) return;
@@ -907,7 +902,7 @@ export class World {
           Math.abs(other.y - y) < (other.h + h) / 2 + 2
         )
           y = other.y - (other.h + h) / 2 - 2;
-      put.push({ x, y, w, h });
+      if (!el.dataset.quiet) put.push({ x, y, w, h });
       el.dataset.near = String(far < (this.eye.isWalking ? 5 : 19));
       el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
       el.style.zIndex = String(1000 - Math.round(far * 10));
@@ -920,7 +915,7 @@ export class World {
         ({ member: { spot } }) => `${spot.kind}:${spot.index}`,
       ),
     );
-    for (const room of ['plan', 'build', 'review'])
+    for (const room of ROOMS)
       this.screens
         .get(`screen:${room}`)
         ?.forEach((screen, index) => !busy.has(`seat:${room}:${index}`) && screen.blank());
@@ -960,7 +955,7 @@ export class World {
         const pick: Pick | undefined = this.isLocked
           ? (this.pickAt() ?? this.inReach())
           : this.pickAt(e);
-        const room: string | undefined = pick || eye.isWalking ? undefined : this.boardAt();
+        const room: Corner | undefined = pick || eye.isWalking ? undefined : this.boardAt();
         if (!pick && eye.isWalking) {
           if (this.isCovered) this.events.onPick();
           // NOTE: a finger has no keys to walk with.
@@ -998,7 +993,10 @@ export class World {
           e.metaKey ||
           e.ctrlKey ||
           e.altKey ||
-          document.querySelector('dialog[open]')
+          hasOpenDialog() ||
+          // An arrow scrolls what is open, and under the open plan nobody walks.
+          (this.isCovered && e.code.startsWith('Arrow')) ||
+          canvas.closest('[inert]')
         )
           return;
         const wasSeated: boolean = eye.isSeated;
@@ -1006,7 +1004,7 @@ export class World {
         e.preventDefault();
         if (wasSeated && !eye.isSeated) this.events.onStand();
         // Whoever walks on wants to look round again.
-        if (!e.repeat && !this.selected) this.lock();
+        if (!e.repeat && !this.isCovered) this.lock();
       },
       on,
     );
@@ -1122,11 +1120,11 @@ export class World {
   }
 
   /** The department whose board was just aimed at. */
-  private boardAt(): string | undefined {
+  private boardAt(): Corner | undefined {
     const boards: Mesh[] = [...this.screens.values()].flat().map(({ mesh }) => mesh);
     const [hit] = this.raycaster.intersectObjects(boards, false);
 
-    return hit?.object.userData.room as string | undefined;
+    return hit?.object.userData.room as Corner | undefined;
   }
 
   private hover(pick?: Pick): void {

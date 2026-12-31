@@ -18,8 +18,8 @@ const LIFE_S = 30;
 const PACE = 5;
 const TICK_S = 0.1;
 
-/** The black bar at the bottom of the picture that a tour and a replay have. */
-function ModeBar({ label, children }: { label: string; children: ReactNode }) {
+/** The bar at the bottom of the picture that a tour and a replay have. */
+export function ModeBar({ label, children }: { label: string; children: ReactNode }) {
   return (
     <section
       aria-label={label}
@@ -171,7 +171,11 @@ export function Replay({
             .map((m) => (
               <i
                 key={`${m.ticket.id}${m.kind}${m.at}`}
-                className="absolute top-0 h-1.5 w-0.5 rounded-full"
+                className={cx(
+                  'absolute top-0 -translate-x-1/2 rounded-full',
+                  // A dot for what shipped, a line for what went wrong.
+                  m.kind === 'shipped' ? 'size-1.5' : 'h-2.5 w-0.5',
+                )}
                 style={{
                   left: `${(line.secondsAt(m.at) / line.length) * 100}%`,
                   background: m.kind === 'shipped' ? 'var(--color-ok)' : 'var(--color-bad)',
@@ -189,7 +193,7 @@ export function Replay({
           <select
             value={hero?.id ?? ''}
             onChange={(e) => onFollow(e.target.value || undefined)}
-            className="field min-w-0 flex-1"
+            className="tk-field h-8 min-w-0 flex-1 px-2.5 py-0 text-body"
           >
             <option value="">Everyone</option>
             {full.map(({ id, key, title }) => (
@@ -407,7 +411,7 @@ export function Tv({
             [atWork, 'at work', ''],
             [inLine, inLine === 1 ? 'needs a person' : 'need a person', 'text-human'],
             [stuck, 'stopped', 'text-bad'],
-            [cast.shipped.length, 'shipped', 'text-good'],
+            [cast.shipped.length, 'shipped', 'text-ok'],
           ] as const
         ).map(
           ([count, word, color]) =>

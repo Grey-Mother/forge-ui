@@ -736,10 +736,14 @@ export function useHistory(tickets: TicketSummary[], since: number, isOn: boolea
     gcTime: 0,
     placeholderData: keepPreviousData,
     queryFn: async () => {
-      const full: Ticket[] = [];
+      const answers: PromiseSettledResult<Ticket>[] = [];
       // A few at a time: forge has other things to do.
       for (let i = 0; i < wanted.length; i += HISTORY_AT_ONCE)
-        full.push(...(await Promise.all(wanted.slice(i, i + HISTORY_AT_ONCE).map(read))));
+        answers.push(...(await Promise.allSettled(wanted.slice(i, i + HISTORY_AT_ONCE).map(read))));
+      const full: Ticket[] = answers.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      const [first] = answers;
+      // One that can't be read is left out; none at all is an error.
+      if (!full.length && first?.status === 'rejected') throw first.reason;
 
       return full;
     },

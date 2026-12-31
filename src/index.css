@@ -1908,6 +1908,10 @@ dialog.orbit-sheet::backdrop {
 .of-label[hidden] {
   display: none;
 }
+/* Nobody asked for it: there for the keyboard and a screen reader. */
+.of-label[data-quiet]:not(:focus-visible) {
+  @apply pointer-events-none opacity-0;
+}
 .of-label i,
 .of-you i {
   @apply size-[7px] shrink-0 rounded-full;

@@ -12,7 +12,7 @@ export interface Honour {
 
 const CUPS = [1, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000] as const;
 const DAY = 86_400_000;
-export const CLEAN_DAYS = 7;
+const CLEAN_DAYS = 7;
 
 /** `history` has the last week in full; left out until it is read. */
 export function honoursOf(

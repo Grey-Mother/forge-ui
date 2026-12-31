@@ -233,7 +233,9 @@ export class Screen {
     const loaded: string[] = sheets.flatMap(({ id }) =>
       this.pictures.get(id)?.complete ? [id] : [],
     );
-    this.draw(JSON.stringify([sheets, note, loaded]), (c, w) => {
+    // A picture is big, and `loaded` tells when it changed.
+    const brief = sheets.map((sheet) => ({ ...sheet, picture: undefined }));
+    this.draw(JSON.stringify([brief, note, loaded]), (c, w) => {
       const m: number = w / wide;
       c.fillStyle = WHITE;
       c.fillRect(0, 0, w, high * m);
@@ -247,7 +249,7 @@ export class Screen {
       sheets.forEach((sheet, i) => this.sheet(c, m, sheet, boxOf(i, wide, high)));
     });
     for (const { id, picture } of sheets) {
-      if (!picture || this.pictures.has(id)) continue;
+      if (!picture || this.pictures.get(id)?.src === picture) continue;
       const image = new Image();
       this.pictures.set(id, image);
       image.onload = () => this.library(sheets, note);

@@ -3,6 +3,7 @@
 import type { TicketSummary } from '../api/types';
 import { isStopped, isWaiting, isWorking } from '../lib/board';
 import { duration, plural } from '../lib/format';
+import { ROOMS } from './cast';
 import { ROOM_TITLE, type Look } from './looking';
 import type { Moment } from './history';
 import type { Late } from './trouble';
@@ -13,7 +14,7 @@ export interface Stop {
   says: string;
 }
 
-const MOST_SENT_BACK = 2;
+const MOST_NAMED = 2;
 const MOST_QUOTED = 160;
 
 /** By its name: nobody says a key aloud, and the title beside it shows it. */
@@ -82,7 +83,7 @@ export function tourOf(
       title: `${shipped.length} shipped`,
       says: `The last one out the door was ${name(latest!.ticket)}.${before ? ` Just before that, it was ${name(before.ticket)}.` : ''}`,
     });
-  for (const { ticket, station, comment } of sentBack.slice(0, MOST_SENT_BACK))
+  for (const { ticket, station, comment } of sentBack.slice(0, MOST_NAMED))
     stops.push({
       look: { ticket: ticket.id },
       title: `${ticket.key} was sent back`,
@@ -94,13 +95,13 @@ export function tourOf(
       title: `${plural(failed.length, 'ticket')} with failed checks`,
       says: `Uh-oh, see the smoke? The checks failed on ${name(failed[0]!)}${failed.length > 1 ? `, and on ${failed.length - 1} more` : ''}.`,
     });
-  for (const ticket of tickets.filter(isStopped).slice(0, MOST_SENT_BACK))
+  for (const ticket of tickets.filter(isStopped).slice(0, MOST_NAMED))
     stops.push({
       look: { ticket: ticket.id },
       title: `${ticket.key} is stuck`,
       says: `${name(ticket)} is stuck. It stopped at ${ticket.station}, and won't move until someone tries it again.`,
     });
-  for (const room of ['plan', 'build', 'review'] as const) {
+  for (const room of ROOMS) {
     const count: number = tickets.filter((t) => t.station === room && isWorking(t)).length;
     const [latest] = late.filter((l) => l.room === room);
     if (!count && !latest) continue;

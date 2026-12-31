@@ -1,4 +1,4 @@
-// A ticket shipped: people cheer, confetti flies, and the truck takes the work out into the world.
+// A full pallet ships: people cheer, confetti flies, and the truck takes the work out into the world.
 import {
   Color,
   DoubleSide,
@@ -26,6 +26,8 @@ export const DRIVE = {
   there: 16.1,
   open: 17.2,
 } as const;
+/** From one party to the next, however much ships. */
+const REST_S = 45;
 const DOOR_S = 0.55;
 /** The second door falls shut a little after the first. */
 const DOOR_GAP_S = 0.3;
@@ -77,7 +79,7 @@ export class Party implements Litter {
   private readonly hinges: Object3D[] = [];
   private readonly broom = new Vector3();
   private tossedAt = 0;
-  /** Since the cheer, and since the truck set off for this one: it finishes its round first. */
+  /** Since the cheer, and since the truck began its round. */
   private since = Infinity;
   private drive = Infinity;
 
@@ -110,9 +112,9 @@ export class Party implements Litter {
     scene.add(this.papers);
   }
 
-  /** The last one is still at its height. */
-  get isLoud(): boolean {
-    return this.since < 5;
+  /** The truck is back, and the last party is long over. */
+  get isReady(): boolean {
+    return this.since > REST_S && this.drive > DRIVE.open;
   }
 
   /** With reduced motion there is only the cheer. */
@@ -120,7 +122,7 @@ export class Party implements Litter {
     this.sound.cheer(this.home);
     if (isStill) return;
     this.since = 0;
-    if (this.drive > DRIVE.open) this.drive = 0;
+    this.drive = 0;
     const mouths: Point[] = [
       { x: 9.9, z: 7.2 },
       { x: 12.3, z: 2.8 },

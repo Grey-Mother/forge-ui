@@ -10,11 +10,14 @@ import type {
 } from '../api/types';
 import { isBacklog, isDone, isStopped, isWaitingForChecks, isWorking } from '../lib/board';
 import { placesOf } from './floor';
+import { shippedAt } from './history';
 
+/** The departments that work at desks. */
+export const ROOMS = ['plan', 'build', 'review'] as const;
 export type Room = PipelineStation['key'];
 
 /** `work`: at a run. `wait`: for a person's decision. `stuck`: stopped. `free`: has no ticket. */
-export type Mood = 'work' | 'wait' | 'stuck' | 'free';
+type Mood = 'work' | 'wait' | 'stuck' | 'free';
 
 export interface Spot {
   /** The kind of place in layout.json. */
@@ -75,6 +78,9 @@ function seat(keys: string[], before: Desks): Map<string, number> {
 
   return desks;
 }
+
+/** So many crates fill the pallet, and then the truck takes them all. */
+export const LOAD = 8;
 
 export function castOf(
   tickets: TicketSummary[],
@@ -145,13 +151,11 @@ export function castOf(
     });
   }
 
-  const latest = (a: TicketSummary, b: TicketSummary): number =>
-    b.modified.localeCompare(a.modified);
   const cast: Cast = {
     members,
     shelf: tickets.filter(isBacklog).sort((a, b) => a.rank - b.rank),
     belt: tickets.filter(isWaitingForChecks).sort(since),
-    shipped: tickets.filter(isDone).sort(latest),
+    shipped: tickets.filter(isDone).sort((a, b) => shippedAt(b) - shippedAt(a)),
     unseated,
   };
 
@@ -203,7 +207,7 @@ export function doingIn(events: RunEvent[], titleOf: (agent: string) => string):
 }
 
 /** A check or an advisor that gave the worker its answer. The log has only this, not when it began. */
-export interface Report {
+interface Report {
   agent: string;
   seq: number;
   time: string;

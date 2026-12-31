@@ -727,6 +727,7 @@ const DOT = 'mt-[7px] size-[5px] flex-none rounded-full bg-(--tk-faint)';
 export function TicketPanel({
   ticket: listed,
   read,
+  onUiChecked,
   onClose,
   children,
   ...deciding
@@ -736,6 +737,8 @@ export function TicketPanel({
   /** The same one read on its own, with its plan and its runs. */
   read: TicketRead;
   onPlan: () => void;
+  /** Forge took the decision of a UI check. */
+  onUiChecked?: (decision: GateDecision) => void;
   onClose: () => void;
   /** What a page adds, on top. */
   children?: ReactNode;
@@ -826,7 +829,13 @@ export function TicketPanel({
         // NOTE: without a plan to open, its changes are asked for right here.
         onPlan={plan && deciding.onPlan}
       />
-      {checked && <GateDialog ticket={checked} onClose={() => setChecked(undefined)} />}
+      {checked && (
+        <GateDialog
+          ticket={checked}
+          onUiChecked={onUiChecked}
+          onClose={() => setChecked(undefined)}
+        />
+      )}
       <span className="sr-only">Modified {dateTime(ticket.modified)}</span>
     </Receipt>
   );

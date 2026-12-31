@@ -644,7 +644,8 @@ export class Person {
   }
 
   /** `walked` is how far it went since the last frame. */
-  update(t: number, dt: number, walked: number): void {
+  /** `clock` goes on even where `t` stands still: the face also tells without motion. */
+  update(t: number, dt: number, walked: number, clock = t): void {
     const before: number = Math.floor(this.pace / PI);
     this.pace += (walked / 0.5) * PI;
     const isWalking: boolean = walked > 0.0004;
@@ -668,7 +669,7 @@ export class Person {
     this.aim(goal, isWalking);
     const ease: number = 1 - Math.exp(-dt * (isWalking || this.gesture === 'hurry' ? 16 : 8));
     for (const joint of JOINTS) this.pose[joint] += (goal[joint] - this.pose[joint]) * ease;
-    this.apply(t);
+    this.apply(t, clock);
   }
 
   private aim(goal: Pose, isWalking: boolean): void {
@@ -687,7 +688,7 @@ export class Person {
     goal.nod = -0.06;
   }
 
-  private apply(t: number): void {
+  private apply(t: number, clock: number): void {
     const { bones: b, pose: p } = this;
     b.hips.position.set(p.hipsX, p.hipsY, 0);
     b.torso.rotation.set(p.lean, p.twist, p.sway);
@@ -711,7 +712,7 @@ export class Person {
       0.258 +
       (this.gesture === 'puzzled' ? -0.012 : this.gesture === 'peek' ? 0.014 : 0) +
       drift(t, this.seed) * 0.003;
-    this.sulk(t - this.struck);
+    this.sulk(clock - this.struck);
     this.jolt(t - this.struck);
     this.root.updateMatrixWorld(true);
   }

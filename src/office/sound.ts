@@ -54,7 +54,6 @@ interface Burst {
   tone: number;
   lasts: number;
   loud: number;
-  type?: BiquadFilterType;
 }
 
 export class Sound {
@@ -114,7 +113,7 @@ export class Sound {
 
   step(at?: Point): void {
     const tone: number = 170 + Math.random() * 60;
-    this.burst(at, { tone, lasts: 0.09, loud: at ? 0.4 : 0.2, type: 'lowpass' });
+    this.burst(at, { tone, lasts: 0.09, loud: at ? 0.4 : 0.2 });
   }
 
   smack(wait: number): void {
@@ -220,7 +219,7 @@ export class Sound {
     return { loud: 1 / (1 + (far / half) ** 2), side: side * 0.7 };
   }
 
-  private burst(at: Point | undefined, { tone, lasts, loud, type }: Burst): void {
+  private burst(at: Point | undefined, { tone, lasts, loud }: Burst): void {
     const { context: c, out, noise } = this;
     const heard = this.from(at);
     if (!c || !out || !noise || !this.isHeard() || heard.loud < TOO_QUIET) return;
@@ -230,7 +229,7 @@ export class Sound {
     volume.gain.setValueAtTime(loud * heard.loud, t);
     volume.gain.exponentialRampToValueAtTime(0.0001, t + lasts);
     source
-      .connect(new BiquadFilterNode(c, { type: type ?? 'bandpass', frequency: tone, Q: 0.7 }))
+      .connect(new BiquadFilterNode(c, { type: 'lowpass', frequency: tone, Q: 0.7 }))
       .connect(volume)
       .connect(new StereoPannerNode(c, { pan: heard.side }))
       .connect(out);

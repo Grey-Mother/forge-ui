@@ -378,14 +378,19 @@ function problemsOf(comment: string, needsComment: boolean): ReturnType<typeof i
 /** A person's decision at the ticket's open gate: approve, reject, or ask for changes where it can. */
 export function GateDialog({
   ticket,
+  onUiChecked,
   onClose,
 }: {
   ticket: Decided;
+  /** Forge took the decision of a UI check. */
+  onUiChecked?: (decision: GateDecision) => void;
   onClose: () => void;
 }): ReactNode {
   const { gate }: Decided = ticket;
   if (gate && isUiCheck(gate.kind))
-    return <UiCheckDialog ticket={ticket} gate={gate} onClose={onClose} />;
+    return (
+      <UiCheckDialog ticket={ticket} gate={gate} onUiChecked={onUiChecked} onClose={onClose} />
+    );
 
   return <DecisionDialog ticket={ticket} onClose={onClose} />;
 }

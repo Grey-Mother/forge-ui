@@ -32,7 +32,12 @@ function start(): Worker {
     if ('loaded' in data) onLoading?.(data.loaded);
     else sounds.get(data.text)?.settle(data.sound);
   };
-  started.onerror = () => sounds.forEach(({ settle }) => settle());
+  started.onerror = () => {
+    sounds.forEach(({ settle }) => settle());
+    // A dead one never answers: the next text tries a new one.
+    started.terminate();
+    if (worker === started) worker = undefined;
+  };
 
   return started;
 }

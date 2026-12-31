@@ -13,7 +13,9 @@ export type Shot =
   | 'trophies'
   | 'you';
 
-export const ROOM_TITLE: Record<Exclude<Shot, 'all'>, string> = {
+export type Corner = Exclude<Shot, 'all'>;
+
+export const ROOM_TITLE: Record<Corner, string> = {
   wall: 'The numbers',
   intake: 'Backlog',
   plan: 'Plan',

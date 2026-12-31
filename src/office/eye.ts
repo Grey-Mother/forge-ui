@@ -13,9 +13,9 @@ const OVER_FOV = 30;
 const FLIGHT_S = 1.25;
 const STEP_S = 2.5;
 const TURN_S = 1.9;
-/** From where the overview starts: a little from the right, and well above. */
 /** How close you stand to slap someone. */
 const ARM_M = 1.15;
+/** From where the overview starts: a little from the right, and well above. */
 const FROM = new Vector3(0.2, 0.72, 0.8).normalize();
 
 /** Towards a wall: lower, so that its board is in view too. */
