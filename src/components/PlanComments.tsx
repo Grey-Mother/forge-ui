@@ -542,7 +542,7 @@ function TasksBox({ tasks }: { tasks: ProposedPart[] }): ReactNode {
       // NOTE: without it, a keyboard cannot scroll the box.
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
-      className="max-h-[132px] flex-none overflow-y-auto max-[899px]:max-h-[96px]"
+      className="max-h-[min(220px,28vh)] flex-none overflow-y-auto max-[899px]:max-h-[96px]"
     >
       <ProposedTasks tasks={tasks} />
     </div>
@@ -679,7 +679,7 @@ export function PlanCommentsRail(props: RailProps): ReactNode {
       aria-label="Comments on the plan"
       className={cx(
         'border-line flex w-[330px] min-h-0 flex-none flex-col border-l max-[899px]:w-full max-[899px]:border-t max-[899px]:border-l-0',
-        isTall ? 'max-[899px]:max-h-[60%]' : 'max-[899px]:max-h-[46%]',
+        isTall ? 'max-[899px]:max-h-[70%]' : 'max-[899px]:max-h-[46%]',
       )}
     >
       {read.error && (
