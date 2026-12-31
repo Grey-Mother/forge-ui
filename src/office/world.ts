@@ -141,6 +141,8 @@ export class World {
   private crowd?: Crowd;
   private director?: Director;
   private readonly screens = new Map<string, Screen[]>();
+  /** The last lines of each worker's log, to draw them again when the cast changes. */
+  private readonly logs = new Map<string, Parameters<Screen['log']>>();
   private readonly rings: Mesh<RingGeometry, MeshBasicMaterial>[] = [];
   private readonly beacon = new Mesh(new SphereGeometry(0.085, 20, 14), new MeshBasicMaterial());
   private readonly glow = new PointLight(TONES.wait, 0, 3.5);
@@ -272,7 +274,9 @@ export class World {
     this.wants = { cast };
     this.isChecking = cast.belt.length > 0;
     this.director?.setCast(cast, isCut);
-    if (this.director) this.blankIdle();
+    if (!this.director) return;
+    for (const key of this.logs.keys()) if (!this.director.actors.has(key)) this.logs.delete(key);
+    this.drawDesks();
   }
 
   /** What goes wrong: the machine smokes, folders pile up, and who takes too long walks up and down. */
@@ -317,9 +321,8 @@ export class World {
 
   setDoing(key: string, name: string, doing: Doing, lines: Row[]): void {
     this.director?.setDoing(key, doing);
-    const spot = this.director?.actors.get(key)?.member.spot;
-    if (spot?.kind.startsWith('seat:'))
-      this.screens.get(spot.kind.replace('seat', 'screen'))?.[spot.index]?.log(name, lines);
+    this.logs.set(key, [name, lines]);
+    this.drawDesks();
   }
 
   report(...args: Parameters<Director['report']>): void {
@@ -909,16 +912,22 @@ export class World {
     }
   }
 
-  private blankIdle(): void {
-    const busy = new Set(
-      [...(this.director?.actors.values() ?? [])].map(
-        ({ member: { spot } }) => `${spot.kind}:${spot.index}`,
-      ),
+  /**
+   * The log of whoever sits at each desk, and nothing where nobody does. A log can come before its
+   * worker is seated, as after a replay, so both redraw. A screen skips what it already shows.
+   */
+  private drawDesks(): void {
+    const actors = this.director?.actors;
+    if (!actors) return;
+    const seated = new Map(
+      [...actors].map(([key, { member }]) => [`${member.spot.kind}:${member.spot.index}`, key]),
     );
     for (const room of ROOMS)
-      this.screens
-        .get(`screen:${room}`)
-        ?.forEach((screen, index) => !busy.has(`seat:${room}:${index}`) && screen.blank());
+      this.screens.get(`screen:${room}`)?.forEach((screen, index) => {
+        const log = this.logs.get(seated.get(`seat:${room}:${index}`) ?? '');
+        if (log) screen.log(...log);
+        else screen.blank();
+      });
   }
 
   private listen(): void {

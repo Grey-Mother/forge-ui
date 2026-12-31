@@ -1,7 +1,7 @@
 // What the TV shows next: news first, and between news a round through the office.
 import type { TicketSummary } from '../api/types';
 import { plural } from '../lib/format';
-import type { Cast, Doing } from './cast';
+import { countOf, type Cast, type Doing, type Room } from './cast';
 import { ROOM_TITLE, type Look, type Shot } from './looking';
 
 export interface Scene {
@@ -35,7 +35,7 @@ export function nextScene(
 ): { scene: Scene; turn: number } {
   const { members, belt, shipped, shelf } = cast;
   const atWork = members.filter(({ mood }) => mood === 'work');
-  const lines = members.filter(({ mood }) => mood === 'wait').length;
+  const lines: number = countOf(cast, 'wait');
   const sceneAt = (at: number): Scene | undefined => {
     const stop = ROUND[at % ROUND.length]!;
     if (stop === 'someone') {
@@ -50,12 +50,16 @@ export function nextScene(
         seconds: 13,
       };
     }
-    const inRoom: number = atWork.filter(({ room }) => room === stop).length;
+    const inRoom = (room: Room): string | undefined => {
+      const count: number = countOf(cast, 'work', room);
+
+      return count ? `${count} at work` : undefined;
+    };
     const texts: Record<Shot, string | undefined> = {
-      all: `${atWork.length} at work, ${belt.length} in checks, ${shelf.length} waiting to start`,
-      plan: inRoom ? `${inRoom} at work` : undefined,
-      build: inRoom ? `${inRoom} at work` : undefined,
-      review: inRoom ? `${inRoom} at work` : undefined,
+      all: `${countOf(cast, 'work')} at work, ${belt.length} in checks, ${shelf.length} waiting to start`,
+      plan: inRoom('plan'),
+      build: inRoom('build'),
+      review: inRoom('review'),
       intake: undefined,
       wall: 'Spent today, shipped and the slowest department',
       checks: belt.length ? plural(belt.length, 'pull request') : undefined,

@@ -4,7 +4,7 @@ import { isOver } from '../lib/board';
 import { cx, plural } from '../lib/format';
 import { hush, prepare, speak } from '../lib/speech';
 import { useShortcut } from '../lib/shortcut';
-import type { Cast, Doing } from '../office/cast';
+import { countOf, type Cast, type Doing } from '../office/cast';
 import { asOf, momentsOf, saysMoment, shippedAt, timelineOf, type Moment } from '../office/history';
 import type { Stop } from '../office/tour';
 import { newsOf, nextScene, type Scene } from '../office/tv';
@@ -399,9 +399,9 @@ export function Tv({
   const { look } = scene;
   const live: string | undefined =
     typeof look === 'object' && 'member' in look ? doing.get(look.member)?.text : undefined;
-  const atWork: number = cast.members.filter(({ mood }) => mood === 'work').length;
-  const inLine: number = cast.members.filter(({ mood }) => mood === 'wait').length;
-  const stuck: number = cast.members.filter(({ mood }) => mood === 'stuck').length;
+  const atWork: number = countOf(cast, 'work');
+  const inLine: number = countOf(cast, 'wait');
+  const stuck: number = countOf(cast, 'stuck');
 
   return (
     <div className={cx('absolute inset-0 z-20', !isTouched && 'cursor-none')}>

@@ -42,7 +42,7 @@ export interface Cast {
   shelf: TicketSummary[];
   belt: TicketSummary[];
   shipped: TicketSummary[];
-  /** Tickets an agent has, but no desk is left for. */
+  /** Tickets with an agent or in the line at your desk that no place is left for. */
   unseated: TicketSummary[];
 }
 
@@ -126,7 +126,11 @@ export function castOf(
 
     for (const ticket of inLine) {
       const index: number = spots.get(`queue:${ticket.id}`)!;
-      if (roomOf(ticket) !== room || index >= placesOf('queue').length) continue;
+      if (roomOf(ticket) !== room) continue;
+      if (index >= placesOf('queue').length) {
+        unseated.push(ticket);
+        continue;
+      }
       desks.set(`queue:${ticket.id}`, index);
       const spot: Spot = { kind: 'queue', index };
       members.push({ ...worker, key: workerKey(ticket, room), ticket, mood: 'wait', spot });
@@ -161,6 +165,17 @@ export function castOf(
 
   return { cast, desks };
 }
+
+const moodOf = (ticket: TicketSummary): Mood => {
+  if (isStopped(ticket)) return 'stuck';
+
+  return ticket.status === 'waiting' ? 'wait' : 'work';
+};
+
+/** How many tickets are in a mood, also those no place is left for. */
+export const countOf = ({ members, unseated }: Cast, mood: Mood, room?: Room): number =>
+  members.filter((m) => m.ticket && m.mood === mood && (!room || m.room === room)).length +
+  unseated.filter((t) => moodOf(t) === mood && (!room || roomOf(t) === room)).length;
 
 /** What an agent does right now, by the last line of its run's log. */
 export type Act = 'start' | 'think' | 'read' | 'search' | 'edit' | 'command' | 'report' | 'error';

@@ -50,6 +50,7 @@ import {
   LOAD,
   ROOMS,
   castOf,
+  countOf,
   doingIn,
   reportsIn,
   type Act,
@@ -657,9 +658,7 @@ function Bar({
   onYou: () => void;
   onAll: () => void;
 }) {
-  const inRoom = (room: Room): number =>
-    cast.members.filter((m) => m.room === room && m.ticket && m.mood !== 'wait').length +
-    cast.unseated.filter((t) => t.station === room).length;
+  const inRoom = (room: Room): number => countOf(cast, 'work', room) + countOf(cast, 'stuck', room);
   const rooms: [id: Corner, name: string, count: number, does: string][] = [
     ['intake', 'Backlog', cast.shelf.length, 'Waiting to start.'],
     ...ROOMS.map((room): [Corner, string, number, string] => [

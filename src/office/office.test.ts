@@ -3,7 +3,7 @@ import type { Crowd } from './people';
 import { placed } from './desk';
 import { describe, expect, it } from 'vitest';
 import type { Pipeline, PipelineAgent, RunEvent, TicketSummary } from '../api/types';
-import { castOf, doingIn, reportsIn, type Cast, type Room } from './cast';
+import { castOf, countOf, doingIn, reportsIn, type Cast, type Room } from './cast';
 import { numbersOf } from './numbers';
 import { boxOf, linesOf, sheetAt, SHEETS } from './library';
 import { DRIVE, shutOf, wayOf } from './party';
@@ -105,6 +105,19 @@ describe('castOf', () => {
     const many = Array.from({ length: 9 }, (_, i) => ticket(`t${i}`, { station: 'build' }));
     const { cast } = castOf(many, PIPELINE);
     expect(cast.unseated).toHaveLength(9 - placesOf('seat:build').length);
+    expect(countOf(cast, 'work', 'build')).toBe(9);
+  });
+
+  it('counts the tickets that find no place in the line', () => {
+    const places: number = placesOf('queue').length;
+    const line = Array.from({ length: places + 1 }, (_, i) =>
+      ticket(`t${i}`, { status: 'waiting', gate: gate(`2026-01-${10 + i}`) }),
+    );
+    const { cast } = castOf(line, PIPELINE);
+    expect(cast.unseated.map(({ id }) => id)).toEqual([`t${places}`]);
+    expect(countOf(cast, 'wait')).toBe(places + 1);
+    expect(countOf(cast, 'wait', 'plan')).toBe(places + 1);
+    expect(countOf(cast, 'work')).toBe(0);
   });
 });
 

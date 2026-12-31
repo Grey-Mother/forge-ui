@@ -726,7 +726,13 @@ export function useHistory(tickets: TicketSummary[], since: number, isOn: boolea
     const known: Ticket | undefined = qc.getQueryData(queryKey);
     if (known && known.modified >= modified) return known;
 
-    return qc.fetchQuery({ queryKey, queryFn: () => api.getTicket(id), gcTime: HOUR_MS });
+    // NOTE: the copy is known to be old, so it must not be given back for having been read just now.
+    return qc.fetchQuery({
+      queryKey,
+      queryFn: () => api.getTicket(id),
+      staleTime: 0,
+      gcTime: HOUR_MS,
+    });
   };
 
   return useQuery({
