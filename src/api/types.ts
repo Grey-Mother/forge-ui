@@ -53,6 +53,8 @@ export interface DecideGate {
   comment?: string;
   /** Only with an approved code review: what to merge. Left out, forge merges them all. */
   pull_requests?: PullRequestKey[];
+  /** Only with an approved plan that has tasks, where forge needs it: false builds it as one. */
+  split?: boolean;
 }
 
 /** Where picked words are in the plan as this UI draws it: its parts, and the characters in their text. */
@@ -178,6 +180,8 @@ export interface RunResult {
   pull_requests?: Pick<PullRequest, 'repository' | 'number' | 'url'>[];
   reviews?: { repository: string; number: number; verdict: ReviewVerdict }[];
   risk?: Risk;
+  /** The tasks a plan proposes; left out when it is for one build. */
+  parts?: unknown;
   [field: string]: unknown;
 }
 
@@ -209,6 +213,45 @@ export interface RunEventList {
   /** Also once they are deleted. */
   has_events: boolean;
   kept_days: number;
+}
+
+// NOTE: people read "epic" and "task"; forge's API says `parent` and `parts`.
+/** A task that a plan proposes, while the plan waits for approval. */
+export interface ProposedPart {
+  number: number;
+  title: string;
+  /** owner/name */
+  repositories: string[];
+  /** The numbers of other tasks of the same plan. */
+  waits_for: number[];
+  start_by_hand: boolean;
+}
+
+/** A task of an epic: a ticket of its own. */
+export interface TicketPart extends ProposedPart {
+  id: string;
+  key: string;
+  status: TicketStatus;
+  station: Station;
+  needs_person: boolean;
+}
+
+/** The epic a task belongs to. */
+export interface TicketParent {
+  id: string;
+  key: string;
+  title: string;
+  status: TicketStatus;
+  parts_total: number;
+}
+
+export interface PartsProgress {
+  total: number;
+  done: number;
+  cancelled: number;
+  running: number;
+  needs_person: number;
+  cost_usd: number;
 }
 
 /** A ticket as the list returns it: without its runs. */
@@ -248,6 +291,16 @@ export interface TicketSummary {
   // NOTE: an older forge leaves both out.
   waits_for?: LinkedTicket[];
   waited_for_by?: LinkedTicket[];
+  // NOTE: an older forge leaves out all of these.
+  /** On a task: its epic, its place there, and whether a person starts it. */
+  parent?: TicketParent;
+  part_number?: number;
+  start_by_hand?: boolean;
+  /** On an epic. */
+  parts_paused?: boolean;
+  parts_progress?: PartsProgress;
+  /** Only while a plan that has tasks waits at its open gate. */
+  proposed_parts?: ProposedPart[];
   /** ISO date-time */
   created: string;
   modified: string;
@@ -262,6 +315,8 @@ export interface Ticket extends TicketSummary {
   gates?: Gate[];
   /** The artifacts the ticket's runs produced, its plans among them. */
   artifacts?: ArtifactSummary[];
+  /** The tasks an epic was split into. */
+  parts?: TicketPart[];
 }
 
 /** The body of POST /v1/tickets. */
@@ -298,6 +353,7 @@ export interface UpdateTicket {
   // NOTE: it replaces the whole list, so an empty one clears it.
   waits_for?: string[];
   start_anyway?: boolean;
+  parts_paused?: boolean;
 }
 
 /** A GitHub organization forge has a GitHub App for (GET /v1/organizations). */
