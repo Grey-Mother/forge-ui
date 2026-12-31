@@ -1,8 +1,8 @@
 import type { LinkedTicket, Me, Permission, Role, TicketSummary } from '../api/types';
 import { screen, type BoundFunctions, type queries } from '@testing-library/react';
 import type { ArtifactImage, ArtifactSummary, PlanComment } from '../api/types';
-import type { ProposedPart } from '../api/types';
 import type { QueryClient } from '@tanstack/react-query';
+import type { ProposedPart } from '../api/types';
 import { createQueryClient } from '../api/queries';
 import { useToast } from '../lib/toast';
 import { vi } from 'vitest';

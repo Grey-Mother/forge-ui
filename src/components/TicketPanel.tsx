@@ -1,6 +1,6 @@
+import { Fragment, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
 import { GATE_LABEL, RISK_MEANS, isUiCheck } from '../lib/pipeline';
-import { Fragment, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { CHOICES, GateDialog, doneOf, taskChoice } from './GateDialog';
 import { isRepeat } from '../lib/shortcut';
 import { Link } from 'react-router';
@@ -16,17 +16,16 @@ import {
 } from '../api/queries';
 import type {
   ArtifactSummary,
-  DecideGate,
   Gate,
   GateDecision,
   GateKind,
   OpenGate,
-  ProposedPart,
   PullRequest,
   RunSummary,
   Ticket,
   TicketSummary,
 } from '../api/types';
+import type { DecideGate, ProposedPart } from '../api/types';
 import { openable } from '../lib/artifacts';
 import * as Board from '../lib/board';
 import { ago, capital, cx, dateTime, money, plural, shortDay } from '../lib/format';
@@ -430,6 +429,8 @@ const rejectTip = ({ pull_requests }: TicketSummary): string =>
 type Armed = Extract<GateDecision, 'approved' | 'rejected'>;
 
 const isApproved = (decision?: GateDecision): boolean => decision === 'approved';
+const isRejected = (decision?: GateDecision): boolean => decision === 'rejected';
+const isAsking = (decision?: GateDecision): boolean => decision === 'changes_requested';
 
 /** What the footer decides as it is now: what was armed comes first. */
 function statusOf(armed: Armed | undefined, asking: boolean): GateDecision {
@@ -512,63 +513,97 @@ function ChangesField({
   );
 }
 
-/**
- * The open gate's decision. A merge, a rejection and a plan approved with comments unsent ask twice,
- * and the second press is always on the other side of the footer. Changes to the code take a comment here.
- */
-function Decision({
-  ticket,
-  gate,
-  changes,
-  onChanges,
-  onPlan,
-  onDecided,
-  isUnread,
-}: Deciding & { ticket: TicketSummary; gate: OpenGate; isUnread: boolean }) {
+type AtGate = Deciding & { ticket: TicketSummary; gate: OpenGate; isUnread: boolean };
+
+interface DecisionState {
+  pressed: ArmedState;
+  unsent: Unsent;
+  status: GateDecision;
+  asking: boolean;
+  pending: boolean;
+  wrong?: string;
+  arm: (next?: Armed, split?: boolean) => void;
+  ask: () => void;
+  decide: (split?: boolean) => void;
+}
+
+/** What was pressed and typed at the gate so far, and what each press does with it. */
+function useDecisionState({ ticket, gate, changes, onDecided }: AtGate): DecisionState {
   const { send, problem, pending } = useDecision(ticket, gate, onDecided);
   const unsent: Unsent = useUnsent(ticket);
   const pressed: ArmedState = useArmed(gate, unsent);
-  const { armed, setArmed, isApproving, asksTwice }: ArmedState = pressed;
-  const left: RefObject<HTMLButtonElement | null> = useRef<HTMLButtonElement>(null);
-  const splits: boolean = Board.hasTasks(ticket);
   // NOTE: a refusal was about the choice before this one, unless this one was sent too.
-  const [isRefusalOld, setRefusalOld] = useState(false);
-  const [asking, setAsking] = useState(!!changes);
-  const status: GateDecision = statusOf(armed, asking);
-  // NOTE: a plan takes its comments in the reader, when there is a plan to open.
-  const canAskHere: boolean = !Board.waitsForPlanApproval(ticket) || !onPlan;
+  const [isRefusalOld, setRefusalOld] = useState<boolean>(false);
+  const [asking, setAsking] = useState<boolean>(!!changes);
+  const status: GateDecision = statusOf(pressed.armed, asking);
   const wrong: string | undefined = isRefusalOld ? undefined : problem;
-  const isRejecting: boolean = armed === 'rejected';
-  const isOff: boolean = pending || isUnread;
-  const cannotSend: boolean = !armed && isIncomplete(asking, changes, unsent);
-  const doing: string = isRejecting
-    ? rejectTip(ticket)
-    : APPROVE_TIP[gate.kind](ticket, !!onPlan, unsent);
-
-  const tip: string = isUnread ? PLAN_UNREAD : doing;
-
-  const arm = (next?: Armed, split?: boolean) => {
-    setArmed(next, split);
+  const arm = (next?: Armed, split?: boolean): void => {
+    pressed.setArmed(next, split);
     setRefusalOld(true);
   };
 
-  const ask = () => {
+  const ask = (): void => {
     setAsking(!asking);
     setRefusalOld(true);
   };
 
-  const decide = (split?: boolean) => {
+  const decide = (split?: boolean): void => {
     // NOTE: a merge that fails can be tried again, and then asks twice again.
-    if (isApproving) setArmed(undefined);
+    if (pressed.isApproving) pressed.setArmed(undefined);
     setRefusalOld(false);
-    const comment: string | undefined = status === 'changes_requested' ? changes.trim() : undefined;
-
+    const comment: string | undefined = isAsking(status) ? changes.trim() : undefined;
     send(status, { comment, split });
   };
 
-  const approve = (split?: boolean): void => {
-    if (asksTwice) arm('approved', split);
-    else decide(split);
+  return { pressed, unsent, status, asking, pending, wrong, arm, ask, decide };
+}
+
+function tipAt({ ticket, gate, onPlan, isUnread }: AtGate, state: DecisionState): string {
+  if (isUnread) return PLAN_UNREAD;
+  const tip: string = isRejected(state.pressed.armed)
+    ? rejectTip(ticket)
+    : APPROVE_TIP[gate.kind](ticket, !!onPlan, state.unsent);
+
+  return tip;
+}
+
+interface FootButtonProps {
+  ref?: RefObject<HTMLButtonElement | null>;
+  isOff: boolean;
+  className: string;
+  onPress: () => void;
+  children: ReactNode;
+}
+
+function FootButton({ ref, isOff, className, onPress, children }: FootButtonProps): ReactNode {
+  return (
+    <button
+      ref={ref}
+      type="button"
+      disabled={isOff}
+      className={cx('tk-btn', className)}
+      onClick={(e) => !isRepeat(e) && onPress()}
+    >
+      {children}
+    </button>
+  );
+}
+
+type ButtonsProps = AtGate & { state: DecisionState };
+
+/** What the main button does, and "Build as one" beside it. */
+function useApprovals({ ticket, state }: ButtonsProps): {
+  left: RefObject<HTMLButtonElement | null>;
+  onLeft: () => void;
+  onAsOne: () => void;
+} {
+  const { pressed, status, arm, decide }: DecisionState = state;
+  const { isApproving, asksTwice }: ArmedState = pressed;
+  const left: RefObject<HTMLButtonElement | null> = useRef<HTMLButtonElement>(null);
+  const split: true | undefined = Board.hasTasks(ticket) || undefined;
+  const approve = (isSplit?: boolean): void => {
+    if (asksTwice) arm('approved', isSplit);
+    else decide(isSplit);
   };
 
   const onAsOne = (): void => {
@@ -577,16 +612,77 @@ function Decision({
     if (asksTwice) left.current?.focus();
   };
 
-  const onLeft = () => {
+  const onLeft = (): void => {
     if (isApproving) arm();
-    else if (isApproved(status)) approve(splits || undefined);
+    else if (isApproved(status)) approve(split);
     else decide();
   };
 
-  const onRight = () => {
-    if (isApproving) decide(pressed.split);
-    else arm(isRejecting ? undefined : 'rejected');
+  return { left, onLeft, onAsOne };
+}
+
+function LeftButtons(props: ButtonsProps): ReactNode {
+  const { ticket, gate, changes, isUnread, state }: ButtonsProps = props;
+  const { pressed, unsent, status, asking, pending }: DecisionState = state;
+  const { armed, isApproving }: ArmedState = pressed;
+  const { left, onLeft, onAsOne } = useApprovals(props);
+  const splits: boolean = Board.hasTasks(ticket);
+  const cannotSend: boolean = !armed && isIncomplete(asking, changes, unsent);
+  const isOff: boolean = pending || isUnread || cannotSend;
+  const look: string = isApproving ? 'tk-line' : 'tk-pri';
+
+  return (
+    <>
+      <FootButton ref={left} isOff={isOff} className={look} onPress={onLeft}>
+        {isApproving ? 'Not yet' : sendLabels(gate.kind, splits)[status]}
+      </FootButton>
+      {splits && !armed && !asking && (
+        <FootButton isOff={isOff} className="tk-line" onPress={onAsOne}>
+          {taskChoice(false).label}
+        </FootButton>
+      )}
+    </>
+  );
+}
+
+function ChangesButton({ ticket, gate, onPlan, state }: ButtonsProps): ReactNode {
+  const { pressed, asking, ask }: DecisionState = state;
+  if (pressed.armed || !canAskChanges(gate)) return null;
+  // NOTE: a plan takes its comments in the reader, when there is a plan to open.
+  const canAskHere: boolean = !Board.waitsForPlanApproval(ticket) || !onPlan;
+
+  return (
+    <button type="button" className="tk-btn tk-line" onClick={asking || canAskHere ? ask : onPlan}>
+      {asking ? 'Back' : 'Request changes'}
+    </button>
+  );
+}
+
+function RightButton({ gate, isUnread, state }: ButtonsProps): ReactNode {
+  const { pressed, pending, arm, decide }: DecisionState = state;
+  const { armed, split, isApproving }: ArmedState = pressed;
+  const look: string = isApproving ? 'tk-pri' : 'text-muted px-2.5';
+  const onRight = (): void => {
+    if (isApproving) decide(split);
+    else arm(isRejected(armed) ? undefined : 'rejected');
   };
+
+  return (
+    <FootButton isOff={pending || isUnread} className={cx('ml-auto', look)} onPress={onRight}>
+      {rightLabel(gate.kind, pressed)}
+    </FootButton>
+  );
+}
+
+/**
+ * The open gate's decision. A merge, a rejection and a plan approved with comments unsent ask twice,
+ * and the second press is always on the other side of the footer. Changes to the code take a comment here.
+ */
+function Decision(props: AtGate): ReactNode {
+  const { changes, onChanges }: AtGate = props;
+  const state: DecisionState = useDecisionState(props);
+  const { pressed, asking, pending, wrong }: DecisionState = state;
+  const { armed }: ArmedState = pressed;
 
   return (
     <div className={cx(FOOTER, 'bg-(--tk-ask-bg)')}>
@@ -595,48 +691,15 @@ function Decision({
         aria-live="polite"
         className={cx('text-[12.5px]', armed || wrong ? 'text-bad' : 'text-muted')}
       >
-        {wrong ?? tip}
+        {wrong ?? tipAt(props, state)}
       </p>
       {asking && !armed && (
         <ChangesField changes={changes} pending={pending} onChanges={onChanges} />
       )}
       <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          ref={left}
-          type="button"
-          disabled={isOff || cannotSend}
-          className={cx('tk-btn', isApproving ? 'tk-line' : 'tk-pri')}
-          onClick={(e) => !isRepeat(e) && onLeft()}
-        >
-          {isApproving ? 'Not yet' : sendLabels(gate.kind, splits)[status]}
-        </button>
-        {splits && !armed && !asking && (
-          <button
-            type="button"
-            disabled={isOff || cannotSend}
-            className="tk-btn tk-line"
-            onClick={(e) => !isRepeat(e) && onAsOne()}
-          >
-            {taskChoice(false).label}
-          </button>
-        )}
-        {!armed && canAskChanges(gate) && (
-          <button
-            type="button"
-            className="tk-btn tk-line"
-            onClick={asking || canAskHere ? ask : onPlan}
-          >
-            {asking ? 'Back' : 'Request changes'}
-          </button>
-        )}
-        <button
-          type="button"
-          disabled={isOff}
-          className={cx('tk-btn ml-auto', isApproving ? 'tk-pri' : 'text-muted px-2.5')}
-          onClick={(e) => !isRepeat(e) && onRight()}
-        >
-          {rightLabel(gate.kind, pressed)}
-        </button>
+        <LeftButtons {...props} state={state} />
+        <ChangesButton {...props} state={state} />
+        <RightButton {...props} state={state} />
       </div>
     </div>
   );
@@ -768,6 +831,16 @@ function Status({ ticket }: { ticket: TicketSummary }) {
   );
 }
 
+function PlannedTasks({ ticket }: { ticket: TicketSummary }): ReactNode {
+  if (!Board.hasTasks(ticket)) return null;
+
+  return (
+    <Cut title="Tasks">
+      <ProposedTasks tasks={ticket.proposed_parts} />
+    </Cut>
+  );
+}
+
 const DOT = 'mt-[7px] size-[5px] flex-none rounded-full bg-(--tk-faint)';
 
 /** The open ticket, beside the board: what it is, what it made, and what a person can do. */
@@ -832,11 +905,7 @@ export function TicketPanel({
       </header>
       <div className="mx-5 min-h-0 flex-auto overflow-x-hidden overflow-y-auto border-t border-dashed border-(--tk-faint) pb-3">
         <ReadProblem {...read} />
-        {Board.hasTasks(ticket) && (
-          <Cut title="Tasks">
-            <ProposedTasks tasks={ticket.proposed_parts} />
-          </Cut>
-        )}
+        <PlannedTasks ticket={ticket} />
         <Cut title="Ticket">
           <Markdown className="text-body leading-[1.5] text-(--tk-text)">
             {ticket.description}

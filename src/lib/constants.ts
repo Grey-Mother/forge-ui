@@ -16,6 +16,8 @@ export const NETWORK_NOTE: string =
   'Agents reach public HTTPS only. A server on a private address also needs a rule in the agent chart’s networkPolicy.extraEgress.';
 
 export const WORDLESS_NOTE: string = 'Write the comment or delete it.';
+export const CHANGES_TIP: string = 'Write what should change, or comment on the plan.';
+export const LIST_AND: Intl.ListFormat = new Intl.ListFormat('en', { type: 'conjunction' });
 export const SMALL_BUTTON: string = 'tk-btn h-7 px-[9px] text-[12.5px]';
 export const PRIVATE_SUFFIXES: string[] = ['.svc', '.internal', '.local', '.localhost'];
 export const IPV4: RegExp = /^\d+(\.\d+){3}$/;

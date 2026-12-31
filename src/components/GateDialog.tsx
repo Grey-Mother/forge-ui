@@ -1,7 +1,7 @@
 import type { ArtifactSummary, Gate, GateDecision, GateKind, TicketSummary } from '../api/types';
 import type { DecideGate, PullRequest, PullRequestKey, RunSummary, Ticket } from '../api/types';
-import { hasOlder, isAgentPlan, isPlan, planVersionsOf } from '../lib/planVersions';
 import { hasTasks, moveOutcome, partialOutcome, plainReason, pullName } from '../lib/board';
+import { hasOlder, isAgentPlan, isPlan, planVersionsOf } from '../lib/planVersions';
 import { GATE_LABEL, GATE_NAME, STATION_LABEL, isUiCheck } from '../lib/pipeline';
 import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
 import { ArtifactList, PullList, type PullChoice } from './RunDetail';
@@ -9,6 +9,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { useDecideGate, useUnsent } from '../api/queries';
 import { Field, invalidIf, useProblems } from './Field';
 import type { PlanVersion } from '../lib/planVersions';
+import type { OpenGate } from '../api/types';
 import { UiCheckDialog } from './UiCheckDialog';
 import { isRepeat } from '../lib/shortcut';
 import { Link } from 'react-router';
@@ -114,8 +115,10 @@ export const taskChoice = (isSplit: boolean): Choice & { sure: string } =>
 
 /** What a toast says once forge took the decision. */
 export function doneOf(kind: GateKind, { status, split }: DecideGate): string | undefined {
-  if (split === undefined) return CHOICES[kind][status]?.done;
-  const { done }: Choice = taskChoice(split);
+  const choice: Choice | undefined =
+    split === undefined ? CHOICES[kind][status] : taskChoice(split);
+
+  const done: string | undefined = choice?.done;
 
   return done;
 }
@@ -210,8 +213,11 @@ const isApproval = (decision: GateDecision): boolean => decision === 'approved';
 function optionsOf(kind: GateKind, ticket: Decided): Option[] {
   const options: Option[] = GATE_DECISIONS.flatMap((status) => {
     const choice: Choice | undefined = CHOICES[kind][status];
+    const offered: Option[] = choice
+      ? [{ key: status, status, sure: 'Yes, approve', ...choice }]
+      : [];
 
-    return choice ? [{ key: status, status, sure: 'Yes, approve', ...choice }] : [];
+    return offered;
   });
 
   if (!hasTasks(ticket)) return options;
@@ -477,7 +483,7 @@ function Options({
   onChoose,
 }: {
   options: Option[];
-  chosen?: Option;
+  chosen: Option;
   onChoose: (option: Option) => void;
 }): ReactNode {
   return (
@@ -492,7 +498,7 @@ function Options({
           <OptionCard
             key={option.key}
             option={option}
-            isChosen={option.key === chosen?.key}
+            isChosen={option.key === chosen.key}
             onChoose={() => onChoose(option)}
           />
         ))}
@@ -516,108 +522,199 @@ export function GateDialog({
   return <DecisionDialog ticket={ticket} onClose={onClose} />;
 }
 
-function DecisionDialog({ ticket, onClose }: { ticket: Decided; onClose: () => void }): ReactNode {
-  const decide = useDecideGate();
-  const { problems, setProblems, onInput } = useProblems();
-  const gate = ticket.gate;
-  const options: Option[] = gate ? optionsOf(gate.kind, ticket) : [];
-  const [picked, setPicked] = useState<Option['key']>();
-  const option: Option | undefined = options.find(({ key }) => key === picked) ?? options[0];
-  const choice: GateDecision = option?.status ?? 'approved';
-  const merge: Merge | undefined = useMergeChoice(ticket, choice);
-  const { warning, isSure, setSure, isPending, needsComment } = useUnsentAt(ticket, choice);
-  if (!gate || !option) return null;
+type Send = (body: DecideGate, onRefused: (reason: string) => void) => void;
 
-  const isBlocked: boolean = isPending || (!!merge && isNoneChosen(merge));
-  const action: string = merge ? `${option.label} ${countOf(merge)}` : option.label;
-  const sendLabel: string = isSure ? option.sure : action;
-  // NOTE: a first press on one approval never confirms the other.
-  const choose = ({ key }: Option): void => {
-    setPicked(key);
-    setSure(false);
-  };
-
-  const submit = (e: FormEvent<HTMLFormElement>): void => {
-    e.preventDefault();
-    if (isBlocked) return;
-    if (warning && !isSure) {
-      setSure(true);
-      return;
-    }
-
-    const comment = String(new FormData(e.currentTarget).get('comment') ?? '').trim();
-    const invalid: ReturnType<typeof invalidIf> = problemsOf(comment, needsComment);
-    if (invalid) {
-      setProblems(invalid.problems);
-      nudge(e.currentTarget, invalid.problems);
-      return;
-    }
+function useSend(ticket: Decided, onClose: () => void): { send: Send; isSending: boolean } {
+  const decide: ReturnType<typeof useDecideGate> = useDecideGate();
+  const { id: ticketId, gate }: Decided = ticket;
+  const send: Send = (body, onRefused) => {
+    if (!gate) return;
     // NOTE: forge takes an approve even when the merge then fails, so ask where the ticket is.
-    const merges: boolean = isCodeReview(gate.kind) && isApproval(choice);
-    const body: DecideGate = toDecision(option, comment, merge);
+    const merges: boolean = isCodeReview(gate.kind) && isApproval(body.status);
     decide.mutate(
-      { ...(merges && { ticketId: ticket.id }), gateId: gate.id, body },
+      { ...(merges && { ticketId }), gateId: gate.id, body },
       {
         onSuccess: (now) => {
           const outcome: string = outcomeOf(ticket, body, now);
           toast(outcome);
           onClose();
         },
-        onError: (refusal: Error) => {
-          const form: string = refusalOf(refusal.message, ticket);
-          setProblems({ form });
+        onError: ({ message }) => {
+          const reason: string = refusalOf(message, ticket);
+          onRefused(reason);
         },
       },
     );
   };
 
+  return { send, isSending: decide.isPending };
+}
+
+// NOTE: sends from here, as this stays when the gate goes, and the toast must still come.
+function DecisionDialog({ ticket, onClose }: { ticket: Decided; onClose: () => void }): ReactNode {
+  const { send, isSending } = useSend(ticket, onClose);
+  const { gate }: Decided = ticket;
+  if (!gate) return null;
+
+  return (
+    <DecisionForm ticket={ticket} gate={gate} send={send} isSending={isSending} onClose={onClose} />
+  );
+}
+
+interface FormProps {
+  ticket: Decided;
+  gate: OpenGate;
+  send: Send;
+  isSending: boolean;
+  onClose: () => void;
+}
+
+interface Chosen {
+  options: Option[];
+  option: Option;
+  merge?: Merge;
+  at: UnsentAt;
+  isBlocked: boolean;
+  choose: (option: Option) => void;
+}
+
+function useChosen(ticket: Decided, gate: OpenGate): Chosen {
+  const [picked, setPicked] = useState<Option['key']>();
+  const options: Option[] = optionsOf(gate.kind, ticket);
+  const option: Option = options.find(({ key }) => key === picked) ?? options[0]!;
+  const merge: Merge | undefined = useMergeChoice(ticket, option.status);
+  const at: UnsentAt = useUnsentAt(ticket, option.status);
+  const isBlocked: boolean = at.isPending || (!!merge && isNoneChosen(merge));
+  // NOTE: a first press on one approval never confirms the other.
+  const choose = ({ key }: Option): void => {
+    setPicked(key);
+    at.setSure(false);
+  };
+
+  return { options, option, merge, at, isBlocked, choose };
+}
+
+function commentIn(form: HTMLFormElement): string {
+  const comment: string = String(new FormData(form).get('comment') ?? '').trim();
+
+  return comment;
+}
+
+type Problems = ReturnType<typeof useProblems>;
+type Submit = (e: FormEvent<HTMLFormElement>) => void;
+
+function submitOf(chosen: Chosen, setProblems: Problems['setProblems'], send: Send): Submit {
+  const { option, merge, at, isBlocked }: Chosen = chosen;
+  const submit: Submit = (e) => {
+    e.preventDefault();
+    if (isBlocked) return;
+    if (at.warning && !at.isSure) {
+      at.setSure(true);
+      return;
+    }
+
+    const comment: string = commentIn(e.currentTarget);
+    const invalid: ReturnType<typeof invalidIf> = problemsOf(comment, at.needsComment);
+    if (invalid) {
+      setProblems(invalid.problems);
+      nudge(e.currentTarget, invalid.problems);
+      return;
+    }
+
+    const body: DecideGate = toDecision(option, comment, merge);
+    send(body, (form) => setProblems({ form }));
+  };
+
+  return submit;
+}
+
+function UnderDecision({
+  ticket,
+  gate,
+  merge,
+}: Pick<FormProps, 'ticket' | 'gate'> & Pick<Chosen, 'merge'>): ReactNode {
+  return (
+    <>
+      <div className="grid gap-1.5">
+        <p className="text-subtitle font-semibold">{ticket.title}</p>
+        <p className="text-muted text-caption">Opened {ago(gate.created)}, waiting for a person.</p>
+      </div>
+      <div className="grid gap-1.5">
+        <span className="label">{REVIEWED[gate.kind]}</span>
+        <UnderReview ticket={ticket} kind={gate.kind} merge={merge} />
+      </div>
+    </>
+  );
+}
+
+function CommentField({
+  isNeeded,
+  problems,
+}: { isNeeded: boolean } & Pick<Problems, 'problems'>): ReactNode {
+  return (
+    <Field
+      name="comment"
+      label={isNeeded ? 'What to change' : 'Comment (optional)'}
+      problems={problems}
+    >
+      {(props) => (
+        <textarea
+          {...props}
+          rows={3}
+          maxLength={MAX_COMMENT}
+          required={isNeeded}
+          className="field w-full resize-y"
+        />
+      )}
+    </Field>
+  );
+}
+
+function Actions({
+  chosen,
+  problem,
+  isSending,
+  onClose,
+}: { chosen: Chosen; problem?: string } & Pick<FormProps, 'isSending' | 'onClose'>): ReactNode {
+  const { option, merge, at, isBlocked }: Chosen = chosen;
+  const action: string = merge ? `${option.label} ${countOf(merge)}` : option.label;
+
+  return (
+    <div className="border-line flex items-center gap-2 border-t px-4 py-3">
+      <p role="alert" className="text-bad text-body mr-auto">
+        {problem ?? at.warning}
+      </p>
+      <button type="button" className="btn" onClick={onClose} disabled={isSending}>
+        Not now
+      </button>
+      <SubmitButton choice={option.status} isSending={isSending} isBlocked={isBlocked}>
+        {at.isSure ? option.sure : action}
+      </SubmitButton>
+    </div>
+  );
+}
+
+function DecisionForm({ ticket, gate, send, isSending, onClose }: FormProps): ReactNode {
+  const { problems, setProblems, onInput }: Problems = useProblems();
+  const chosen: Chosen = useChosen(ticket, gate);
+  const { options, option, merge, at, choose }: Chosen = chosen;
+  const submit: Submit = submitOf(chosen, setProblems, send);
+  const { form: problem } = problems;
+
   return (
     <Dialog
       title={`${GATE_LABEL[gate.kind]} · ${ticket.key}`}
       onClose={onClose}
-      busy={decide.isPending}
+      busy={isSending}
       className={hasScreenshots(ticket) ? 'w-[min(960px,94vw)]' : 'w-[min(560px,94vw)]'}
     >
       <form onSubmit={submit} onInput={onInput} noValidate className="flex min-h-0 flex-col">
         <div className="grid gap-4 overflow-y-auto p-4">
-          <div className="grid gap-1.5">
-            <p className="text-subtitle font-semibold">{ticket.title}</p>
-            <p className="text-muted text-caption">
-              Opened {ago(gate.created)}, waiting for a person.
-            </p>
-          </div>
-          <div className="grid gap-1.5">
-            <span className="label">{REVIEWED[gate.kind]}</span>
-            <UnderReview ticket={ticket} kind={gate.kind} merge={merge} />
-          </div>
+          <UnderDecision ticket={ticket} gate={gate} merge={merge} />
           <Options options={options} chosen={option} onChoose={choose} />
-          <Field
-            name="comment"
-            label={needsComment ? 'What to change' : 'Comment (optional)'}
-            problems={problems}
-          >
-            {(props) => (
-              <textarea
-                {...props}
-                rows={3}
-                maxLength={10000}
-                required={needsComment}
-                className="field w-full resize-y"
-              />
-            )}
-          </Field>
+          <CommentField isNeeded={at.needsComment} problems={problems} />
         </div>
-        <div className="border-line flex items-center gap-2 border-t px-4 py-3">
-          <p role="alert" className="text-bad text-body mr-auto">
-            {problems.form ?? warning}
-          </p>
-          <button type="button" className="btn" onClick={onClose} disabled={decide.isPending}>
-            Not now
-          </button>
-          <SubmitButton choice={choice} isSending={decide.isPending} isBlocked={isBlocked}>
-            {sendLabel}
-          </SubmitButton>
-        </div>
+        <Actions chosen={chosen} problem={problem} isSending={isSending} onClose={onClose} />
       </form>
     </Dialog>
   );

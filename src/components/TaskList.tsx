@@ -1,16 +1,14 @@
 import type { ProposedPart } from '../api/types';
+import { LIST_AND } from '../lib/constants';
 import { plural } from '../lib/format';
 import type { ReactNode } from 'react';
 
-const AND: Intl.ListFormat = new Intl.ListFormat('en', { type: 'conjunction' });
-
-/** When a task starts, in words. */
 export function startOf({
   waits_for,
   start_by_hand,
 }: Pick<ProposedPart, 'waits_for' | 'start_by_hand'>): string {
   const others: string[] = waits_for.map(String);
-  const waits: string = `waits for ${AND.format(others)}`;
+  const waits: string = `waits for ${LIST_AND.format(others)}`;
   const after: string = start_by_hand ? `${waits}, then start by hand` : waits;
   const alone: string = start_by_hand ? 'start by hand' : 'starts now';
   const start: string = others.length ? after : alone;
@@ -37,7 +35,6 @@ function TaskRow({ task }: { task: ProposedPart }): ReactNode {
 
 const byNumber = (a: ProposedPart, b: ProposedPart): number => a.number - b.number;
 
-/** The tasks of a plan or of an epic, in their order. */
 export function TaskList({ tasks }: { tasks: ProposedPart[] }): ReactNode {
   return (
     <div className="@container">
@@ -56,7 +53,6 @@ export function TaskList({ tasks }: { tasks: ProposedPart[] }): ReactNode {
   );
 }
 
-/** The tasks a plan proposes, to read before choosing between them and one build. */
 export function ProposedTasks({ tasks }: { tasks: ProposedPart[] }): ReactNode {
   return (
     <div className="grid grid-cols-1 gap-2">

@@ -1,13 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ArtifactSummary, OpenGate, PlanComment, Role, Ticket } from '../api/types';
 import { planComment, signedIn, stubPlanComments, ToastProbe } from '../test/helpers';
-import { proposedTasks } from '../test/helpers';
 import { toastText, writes, type ForgeComments, type Within } from '../test/helpers';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { Component as BoardPage } from './BoardPage';
 import { within } from '@testing-library/react';
+import { proposedTasks } from '../test/helpers';
+import type { DecideGate } from '../api/types';
 import { MemoryRouter } from 'react-router';
 
 describe('the comments in the plan reader', () => {
@@ -560,6 +561,7 @@ describe('the comments in the plan reader', () => {
         '2webShow the retrieswaits for 1',
         '3api, webTurn it on for everyonestart by hand',
       ]);
+
       expect(choicesOf(opened)).toEqual([SPLIT, AS_ONE, CHANGES]);
       expect(opened.reader.getByRole('button', { name: SPLIT })).toHaveClass('tk-pri');
       expect(opened.reader.getByText(/^Split it into 3 tasks/)).toBeInTheDocument();
@@ -610,18 +612,19 @@ describe('the comments in the plan reader', () => {
       expect(
         reader.getByText('Write what should change, or comment on the plan.'),
       ).toBeInTheDocument();
+
       expect(writes()).toEqual([]);
       await user.keyboard('Shorter');
       expect(reader.getByRole('button', { name: CHANGES })).toHaveClass('tk-pri');
       await press(opened, CHANGES);
-      const body = { status: 'changes_requested', comment: 'Shorter' };
+      const body: DecideGate = { status: 'changes_requested', comment: 'Shorter' };
       await waitFor(() => expect(writes()).toEqual([{ url: DECIDE, method: 'PATCH', body }]));
     });
 
     it('asks for changes with only a comment on a line', async () => {
       const opened: Opened = await openPlan([planComment()]);
       await press(opened, CHANGES);
-      const body = { status: 'changes_requested' };
+      const body: DecideGate = { status: 'changes_requested' };
       await waitFor(() => expect(writes()).toEqual([{ url: DECIDE, method: 'PATCH', body }]));
     });
 
@@ -647,17 +650,17 @@ describe('the comments in the plan reader', () => {
       {
         name: 'the reason of a 400',
         answer: () => Promise.resolve(json({ description: 'split is required' }, 400)),
-        said: /split is required/,
+        said: 'split is required',
       },
       {
         name: 'the reason of a 409',
         answer: () => Promise.resolve(json({ description: 'Already decided' }, 409)),
-        said: /Already decided/,
+        said: 'Already decided',
       },
       {
         name: 'no split when forge gives no answer',
         answer: () => Promise.reject(new DOMException('Too late', 'TimeoutError')),
-        said: /./,
+        said: 'Forge did not answer in 120 seconds. It may have gone through. Check before you try again.',
       },
     ])('says $name, and can be sent again', async ({ answer, said }) => {
       const opened: Opened = await openPlan();
@@ -686,7 +689,7 @@ describe('the comments in the plan reader', () => {
       expect(opened.reader.queryByRole('list', { name: 'Tasks' })).toBeNull();
       expect(choicesOf(opened)).toEqual(['Approve']);
       await press(opened, 'Approve');
-      const body = { status: 'approved' };
+      const body: DecideGate = { status: 'approved' };
       await waitFor(() => expect(writes()).toEqual([{ url: DECIDE, method: 'PATCH', body }]));
     });
   });

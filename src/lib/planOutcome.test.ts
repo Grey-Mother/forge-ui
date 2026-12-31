@@ -10,7 +10,7 @@ describe('what an approved plan became', () => {
   const WITH_TASKS: Pick<Run, 'result'> = { result: { parts: [proposedTask()] } };
   const PART: TicketPart = {
     ...proposedTask(),
-    id: 't2',
+    id: crypto.randomUUID(),
     key: 'GM-008',
     status: 'ready',
     station: 'intake',
@@ -25,7 +25,12 @@ describe('what an approved plan became', () => {
     attempt: 1,
   });
 
-  const budget = (created: string): Gate => ({ id: 'g2', kind: 'budget', status: 'open', created });
+  const budget = (created: string): Gate => ({
+    id: crypto.randomUUID(),
+    kind: 'budget',
+    status: 'open',
+    created,
+  });
 
   it.each<{
     name: string;

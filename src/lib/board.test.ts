@@ -324,6 +324,7 @@ describe('moving a ticket', () => {
       expect(Board.dropHint(split, 'build')).toBe(
         'Its plan has tasks. Open it to choose how to build it',
       );
+
       expect(Board.dropSaid(split, 'build')).toBe(
         'Its plan has tasks. Open it to choose how to build it',
       );

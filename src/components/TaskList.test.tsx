@@ -1,6 +1,6 @@
+import { render, screen, within } from '@testing-library/react';
 import { ProposedTasks, TaskList, startOf } from './TaskList';
 import { proposedTask, proposedTasks } from '../test/helpers';
-import { render, screen, within } from '@testing-library/react';
 import type { ProposedPart } from '../api/types';
 import { describe, expect, it } from 'vitest';
 
@@ -27,6 +27,7 @@ describe('the list of tasks', () => {
       ['2', 'web', 'Show the retries', 'waits for 1'],
       ['3', 'api, web', 'Turn it on for everyone', 'start by hand'],
     ]);
+
     expect(screen.getByText('api, web')).toHaveAttribute('title', 'example/api, example/web');
   });
 

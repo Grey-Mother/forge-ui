@@ -1,23 +1,23 @@
 import type { Gate, Run, Ticket } from '../api/types';
 
-/** What an approved plan with tasks became. Forge does not keep the choice on the gate. */
+// NOTE: worked out from what followed, as forge does not keep the choice on the gate.
 export type PlanOutcome = 'split' | 'as_one';
 
 type Followed = Pick<Ticket, 'parts' | 'runs' | 'gates'>;
 type PlanRun = Pick<Run, 'result'>;
 
-/** Whether the plan this run wrote has tasks. */
-export function wroteTasks(run?: PlanRun): boolean {
-  const parts: unknown = run?.result?.parts;
-  const isFilled: boolean = Array.isArray(parts) && parts.length > 0;
+const isFilled = (value: unknown): boolean => Array.isArray(value) && value.length > 0;
 
-  return isFilled;
+export function wroteTasks(run?: PlanRun): boolean {
+  const hasParts: boolean = isFilled(run?.result?.parts);
+
+  return hasParts;
 }
 
 const isBuild = ({ station }: Ticket['runs'][number]): boolean => station === 'build';
 const isBudget = ({ kind }: Pick<Gate, 'kind'>): boolean => kind === 'budget';
 
-/** Whether a build came after the decision, or the budget gate that holds one back. */
+// NOTE: a budget gate counts too, as it holds back a build that forge already chose.
 function wentToBuild({ runs, gates }: Followed, decided: string): boolean {
   const next: { created: string }[] = [...runs.filter(isBuild), ...(gates ?? []).filter(isBudget)];
   const isAfter: boolean = next.some(({ created }) => Date.parse(created) >= Date.parse(decided));
@@ -25,7 +25,6 @@ function wentToBuild({ runs, gates }: Followed, decided: string): boolean {
   return isAfter;
 }
 
-/** Works out the choice from what followed; `undefined` when nothing tells. */
 export function planOutcome(
   ticket: Followed,
   { decided }: Pick<Gate, 'decided'>,

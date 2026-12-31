@@ -3,12 +3,12 @@ import { planOutcome, wroteTasks, type PlanOutcome } from '../lib/planOutcome';
 import { GATE_AFTER, type PassNode } from '../lib/passes';
 import { ago, dateTime, duration } from '../lib/format';
 import { GATE_LABEL, isUiCheck } from '../lib/pipeline';
+import { useNameOf, useRuns } from '../api/queries';
+import type { Run, RunSummary } from '../api/types';
 import { isSamePull, pullName } from '../lib/board';
 import { Detail, OutLink } from './RunDetail';
-import { useNameOf, useRuns } from '../api/queries';
 import { Markdown } from './Markdown';
 import { Fragment } from 'react';
-import type { Run, RunSummary } from '../api/types';
 import { Avatar } from './ui';
 
 /** How a gate stands, in words and in its colour. */
@@ -50,9 +50,13 @@ const BECAME: Record<PlanOutcome, string> = {
 /** What an approved plan led to. `run`: the one that wrote the plan, once it is read. */
 function planSays(ticket: Ticket, gate: Gate, run?: Run): string {
   const became: PlanOutcome | undefined = planOutcome(ticket, gate, run);
-  if (became) return BECAME[became];
+  const unknown: string = wroteTasks(run)
+    ? 'The plan was approved.'
+    : 'The build agent was asked to start.';
 
-  return wroteTasks(run) ? 'The plan was approved.' : 'The build agent was asked to start.';
+  const said: string = became ? BECAME[became] : unknown;
+
+  return said;
 }
 
 /** What forge did on the decision. `next`: the gate that followed on the same work. */
@@ -143,8 +147,9 @@ function usePlanRun(ticket: Ticket, { run, gates }: PassNode): Run | undefined {
   const isAsked: boolean = !ticket.parts?.length && gates.some(isApprovedPlan);
   const wanted: RunSummary[] = run && isAsked ? [run] : [];
   const reads: ReturnType<typeof useRuns> = useRuns(ticket.id, wanted);
+  const read: Run | undefined = run && reads.get(run.id)?.run;
 
-  return run && reads.get(run.id)?.run;
+  return read;
 }
 
 /** The picked gate: who decided what on the work before it, when, and what came of it. */

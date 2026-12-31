@@ -1,5 +1,5 @@
 import { ToastProbe, meAs, screenshot, signedIn, toastText, writes } from '../test/helpers';
-import type { OpenGate, PullRequest, RunSummary } from '../api/types';
+import type { DecideGate, OpenGate, PullRequest, RunSummary } from '../api/types';
 import { planComment, stubPlanComments } from '../test/helpers';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -9,10 +9,10 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-rou
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArtifactSummary, Gate, Role, Ticket, TicketSummary } from '../api/types';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
-import { proposedTasks } from '../test/helpers';
 import type { CreateTicket, LinkedTicket, Page, PlanComment } from '../api/types';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toCreateTicket } from '../components/NewTicketDialog';
+import { proposedTasks } from '../test/helpers';
 import { Component as BoardPage } from './BoardPage';
 
 const ticket = (over: Partial<TicketSummary>): TicketSummary => ({
@@ -1718,6 +1718,9 @@ describe('while forge has yet to answer', () => {
     const URL: string = '/api/v1/gates/g2';
     const SPLIT: string = 'Approve and split';
     const AS_ONE: string = 'Build as one';
+    const LATE: string =
+      'Forge did not answer in 120 seconds. It may have gone through. Check before you try again.';
+
     const WITH_TASKS: Partial<Ticket> = { proposed_parts: proposedTasks() };
 
     interface Opened {
@@ -1731,7 +1734,12 @@ describe('while forge has yet to answer', () => {
     ): Promise<Opened> => {
       const user = userEvent.setup();
       answering((url, method) => {
-        if (method === 'PATCH') return decided?.();
+        if (method === 'PATCH') {
+          const response: Response | undefined = decided?.();
+
+          return response;
+        }
+
         if (isList(url)) return listOf({ ...PLANNED, ...over });
 
         return isTicket(url, 'GM-002') ? json({ ...READ_PLANNED, ...over }) : undefined;
@@ -1750,13 +1758,14 @@ describe('while forge has yet to answer', () => {
       user.click(panel.getByRole('button', { name }));
 
     it('lists the tasks and offers the three choices', async () => {
-      const { panel } = await openPlanned();
+      const { panel }: Opened = await openPlanned();
       const list: Within = within(panel.getByRole('list', { name: 'Tasks' }));
       expect(list.getAllByRole('listitem').map(({ textContent }) => textContent)).toEqual([
         '1apiStore the retriesstarts now',
         '2webShow the retrieswaits for 1',
         '3api, webTurn it on for everyonestart by hand',
       ]);
+
       expect(panel.getByRole('button', { name: AS_ONE })).toBeEnabled();
       expect(panel.getByRole('button', { name: 'Request changes' })).toBeEnabled();
       expect(panel.getByText('Split it into 3 tasks, or build it as one.')).toBeInTheDocument();
@@ -1766,7 +1775,7 @@ describe('while forge has yet to answer', () => {
       { label: SPLIT, split: true, said: 'plan approved and split into tasks' },
       { label: AS_ONE, split: false, said: 'plan approved, to build as one' },
     ])('sends $label, by keyboard alone', async ({ label, split, said }) => {
-      const { user, panel } = await openPlanned();
+      const { user, panel }: Opened = await openPlanned();
       act(() => panel.getByRole('button', { name: label }).focus());
       await user.keyboard('{Enter}');
       await waitFor(() => expect(toastText()).toBe(`GM-002: ${said}.`));
@@ -1804,7 +1813,7 @@ describe('while forge has yet to answer', () => {
       expect(panel.queryByRole('button', { name: AS_ONE })).toBeNull();
       await user.type(panel.getByRole('textbox', { name: 'What to change' }), 'Shorter');
       await press(opened, 'Send');
-      const body = { status: 'changes_requested', comment: 'Shorter' };
+      const body: DecideGate = { status: 'changes_requested', comment: 'Shorter' };
       await waitFor(() => expect(writes()).toEqual([{ url: URL, method: 'PATCH', body }]));
     });
 
@@ -1830,8 +1839,23 @@ describe('while forge has yet to answer', () => {
       );
 
       await press(opened, SPLIT);
-      expect(await opened.panel.findByRole('alert')).not.toBeEmptyDOMElement();
+      expect(await opened.panel.findByRole('alert')).toHaveTextContent(LATE);
       expect(toastText()).not.toMatch(/split/);
+    });
+
+    it('offers neither approval until the comments are read', async () => {
+      answering((url) => {
+        if (isList(url)) return listOf({ ...PLANNED, ...WITH_TASKS });
+
+        return isTicket(url, 'GM-002') ? json({ ...READ_PLANNED, ...WITH_TASKS }) : undefined;
+      });
+
+      stubPlanComments().refuse.GET = () => new Promise<Response>(() => undefined);
+      renderBoard('/?ticket=GM-002');
+      const panel: Within = await openTicket();
+      expect(await panel.findByRole('button', { name: SPLIT })).toBeDisabled();
+      expect(panel.getByRole('button', { name: AS_ONE })).toBeDisabled();
+      expect(panel.getByRole('button', { name: 'Reject' })).toBeEnabled();
     });
 
     it('shows the tasks to a viewer, with nothing to decide', async () => {
@@ -2213,12 +2237,13 @@ describe('dragging by keyboard', () => {
   });
 
   it('approves nothing on a drop of a plan with tasks on Build, and says to open it', async () => {
-    const gate = { id: 'g2', kind: 'plan_approval', created: TICKETS[1]!.created } as const;
+    const gate: OpenGate = { id: 'g2', kind: 'plan_approval', created: TICKETS[1]!.created };
     const over: Partial<TicketSummary> = { gate, proposed_parts: proposedTasks() };
-    const data = TICKETS.map((t) => (t.key === 'GM-002' ? { ...t, ...over } : t));
+    const data: TicketSummary[] = TICKETS.map((t) => (t.key === 'GM-002' ? { ...t, ...over } : t));
     vi.mocked(fetch).mockImplementation((url) =>
       Promise.resolve(new Response(JSON.stringify(isList(url) ? { ...LIST, data } : reply))),
     );
+
     stubPlanComments();
     await drag('Plan', /Retry webhooks/, '{ArrowRight}');
     await waitFor(() =>
@@ -2226,6 +2251,7 @@ describe('dragging by keyboard', () => {
         'GM-002 went back. Its plan has tasks. Open it to choose how to build it.',
       ),
     );
+
     expect((await column('Plan')).getByText('Retry webhooks')).toBeInTheDocument();
     expect(writes()).toEqual([]);
   });

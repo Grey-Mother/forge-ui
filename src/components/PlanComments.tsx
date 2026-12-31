@@ -1,14 +1,14 @@
 import type { CreatePlanComment, OpenGate, PlanComment, TicketSummary } from '../api/types';
-import type { ProposedPart } from '../api/types';
 import { PLAN_UNREAD, ReadProblem, tasksTip, useDecision } from './TicketPanel';
+import { CHANGES_TIP, SMALL_BUTTON, WORDLESS_NOTE } from '../lib/constants';
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
-import { SMALL_BUTTON, WORDLESS_NOTE } from '../lib/constants';
-import { isRepeat, isTyping } from '../lib/shortcut';
 import { hasTasks, waitsForPlanApproval } from '../lib/board';
+import { isRepeat, isTyping } from '../lib/shortcut';
+import type { ProposedPart } from '../api/types';
 import * as Plan from '../lib/planComments';
-import * as Api from '../api/queries';
 import { ProposedTasks } from './TaskList';
 import { taskChoice } from './GateDialog';
+import * as Api from '../api/queries';
 import { toast } from '../lib/toast';
 import { cx } from '../lib/format';
 import { Avatar } from './ui';
@@ -398,21 +398,24 @@ interface Choice {
 
 // NOTE: the last choice is the main one, unless another says that it is.
 function Choices({ choices }: { choices: Choice[] }): ReactNode {
-  const named: number = choices.findIndex(({ isMain }) => isMain);
-  const main: number = named < 0 ? choices.length - 1 : named;
+  const main: Choice | undefined = choices.find(({ isMain }) => isMain) ?? choices.at(-1);
 
   return (
     <div className="flex flex-wrap gap-1.5">
-      {choices.map(({ label, isOff, isWide, onPress }, i) => (
+      {choices.map((choice, i) => (
         // NOTE: by place, so the focus stays when the words on a button change.
         <button
           key={i}
           type="button"
-          disabled={isOff}
-          className={cx('tk-btn flex-1', i === main ? 'tk-pri' : 'tk-line', isWide && 'basis-full')}
-          onClick={(e) => !isRepeat(e) && onPress()}
+          disabled={choice.isOff}
+          className={cx(
+            'tk-btn flex-1',
+            choice === main ? 'tk-pri' : 'tk-line',
+            choice.isWide && 'basis-full',
+          )}
+          onClick={(e) => !isRepeat(e) && choice.onPress()}
         >
-          {label}
+          {choice.label}
         </button>
       ))}
     </div>
@@ -482,8 +485,6 @@ interface Offered {
 
 type Deciding = Judging & { gate: OpenGate };
 
-const CHANGES_TIP: string = 'Write what should change, or comment on the plan.';
-
 /** The way back to the agent. With tasks it is always there, and leads to the note at first. */
 function useSendBack(
   { gate, ...judging }: Deciding,
@@ -516,13 +517,11 @@ function useChoices(props: Deciding, onNote: () => void): Offered {
   const { count }: Plan.Unsent = unsent;
   const warning: string | undefined = Plan.approveWarning(unsent);
   const { send, isAsked } = useSendBack(props, decide, count, onNote);
-  const { approve, sure } = useApprove({
-    approvals: approvalsOf(ticket),
-    gateId: gate.id,
-    warning,
-    isOff: isLocked || isUnread || !!whyNot || unsent.isPending,
-    onApprove: (split) => decide('approved', { split }),
-  });
+  const approvals: Approval[] = approvalsOf(ticket);
+  const isOff: boolean = isLocked || isUnread || !!whyNot || unsent.isPending;
+  const onApprove = (split?: boolean): void => decide('approved', { split });
+  const approving: Approving = { approvals, gateId: gate.id, warning, isOff, onApprove };
+  const { approve, sure } = useApprove(approving);
 
   const [first, ...others]: Choice[] = approve;
   const open: Choice[] = [{ ...first!, isMain: !count }, ...others, ...send];
@@ -668,6 +667,12 @@ function Cards(props: RailProps): ReactNode {
   );
 }
 
+const railClass = (isTall: boolean): string =>
+  cx(
+    'border-line flex w-[330px] min-h-0 flex-none flex-col border-l max-[899px]:w-full max-[899px]:border-t max-[899px]:border-l-0',
+    isTall ? 'max-[899px]:max-h-[70%]' : 'max-[899px]:max-h-[46%]',
+  );
+
 export function PlanCommentsRail(props: RailProps): ReactNode {
   const { ticket, rail, cards, read, canWrite, isLocked } = props;
   const canDecide: boolean = Api.useCan('gates:decide');
@@ -675,13 +680,7 @@ export function PlanCommentsRail(props: RailProps): ReactNode {
   const isTall: boolean = canDecide && !!gate && hasTasks(ticket);
 
   return (
-    <aside
-      aria-label="Comments on the plan"
-      className={cx(
-        'border-line flex w-[330px] min-h-0 flex-none flex-col border-l max-[899px]:w-full max-[899px]:border-t max-[899px]:border-l-0',
-        isTall ? 'max-[899px]:max-h-[70%]' : 'max-[899px]:max-h-[46%]',
-      )}
-    >
+    <aside aria-label="Comments on the plan" className={railClass(isTall)}>
       {read.error && (
         <div className="flex-none px-5 pt-4">
           <ReadProblem {...read} />
