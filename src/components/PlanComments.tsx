@@ -1,5 +1,5 @@
-import type { CreatePlanComment, OpenGate, PlanComment, TicketSummary } from '../api/types';
 import { PLAN_UNREAD, ReadProblem, tasksTip, useDecision, type OnDecided } from './TicketPanel';
+import type { CreatePlanComment, OpenGate, PlanComment, TicketSummary } from '../api/types';
 import { CHANGES_TIP, SMALL_BUTTON, WORDLESS_NOTE } from '../lib/constants';
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { hasTasks, waitsForPlanApproval } from '../lib/board';
@@ -349,14 +349,24 @@ interface Judging extends Judged {
 
 const isUnsent = (card: Plan.Marked): boolean => !Plan.isSaved(card) || !Plan.isSent(card);
 
-const startTip = (ticket: TicketSummary): string =>
-  hasTasks(ticket) ? tasksTip(ticket.proposed_parts) : 'The build starts once you approve.';
+function startTip(ticket: TicketSummary): string {
+  const tip: string = hasTasks(ticket)
+    ? tasksTip(ticket.proposed_parts)
+    : 'The build starts once you approve.';
+
+  return tip;
+}
 
 function tipFor(
   { ticket, cards, version }: Pick<Judging, 'ticket' | 'cards' | 'version'>,
   count: number,
 ): string {
-  if (!count) return startTip(ticket);
+  if (!count) {
+    const tip: string = startTip(ticket);
+
+    return tip;
+  }
+
   if (cards.some((card) => isUnsent(card) && !Plan.isOn(card, version)))
     return 'The plan changed after some of the comments. Check them, then send them.';
 
@@ -391,7 +401,7 @@ interface Choice {
   label: string;
   isOff: boolean;
   isMain?: boolean;
-  /** Takes a row of its own. */
+  // NOTE: takes a row of its own.
   isWide?: boolean;
   onPress: () => void;
 }
@@ -422,7 +432,7 @@ function Choices({ choices }: { choices: Choice[] }): ReactNode {
   );
 }
 
-/** One way to approve the plan; `split` is only there when the plan has tasks. */
+// NOTE: `split` is only there when the plan has tasks.
 interface Approval {
   label: string;
   sure: string;
@@ -485,7 +495,7 @@ interface Offered {
 
 type Deciding = Judging & { gate: OpenGate };
 
-/** The way back to the agent. With tasks it is always there, and leads to the note at first. */
+// NOTE: with tasks the way back to the agent is always there, and leads to the note at first.
 function useSendBack(
   { gate, ...judging }: Deciding,
   decide: SendDecision,
@@ -522,7 +532,6 @@ function useChoices(props: Deciding, onNote: () => void): Offered {
   const onApprove = (split?: boolean): void => decide('approved', { split });
   const approving: Approving = { approvals, gateId: gate.id, warning, isOff, onApprove };
   const { approve, sure } = useApprove(approving);
-
   const [first, ...others]: Choice[] = approve;
   const open: Choice[] = [{ ...first!, isMain: !count }, ...others, ...send];
   const usual: string = isAsked ? CHANGES_TIP : (whyNot ?? tipFor(props, count));
@@ -532,7 +541,7 @@ function useChoices(props: Deciding, onNote: () => void): Offered {
   return { choices: sure ?? open, wrong, tip };
 }
 
-/** The tasks, in a box that scrolls by itself so that the choices stay on screen. */
+// NOTE: scrolls by itself, so that the choices stay on screen.
 function TasksBox({ tasks }: { tasks: ProposedPart[] }): ReactNode {
   return (
     <div
@@ -667,10 +676,17 @@ function Cards(props: RailProps): ReactNode {
   );
 }
 
+// NOTE: on a short phone the tasks leave the comments no room, so there the whole rail scrolls.
 const railClass = (isTall: boolean): string =>
   cx(
     'border-line flex w-[330px] min-h-0 flex-none flex-col border-l max-[899px]:w-full max-[899px]:border-t max-[899px]:border-l-0',
-    isTall ? 'max-[899px]:max-h-[70%]' : 'max-[899px]:max-h-[46%]',
+    isTall ? 'max-[899px]:max-h-[70%] max-[899px]:overflow-y-auto' : 'max-[899px]:max-h-[46%]',
+  );
+
+const listClass = (isTall: boolean): string =>
+  cx(
+    'flex-auto overflow-x-hidden max-[899px]:overflow-y-auto min-[900px]:overflow-clip',
+    isTall ? 'min-h-0 max-[899px]:min-h-[90px]' : 'min-h-0',
   );
 
 export function PlanCommentsRail(props: RailProps): ReactNode {
@@ -686,7 +702,7 @@ export function PlanCommentsRail(props: RailProps): ReactNode {
           <ReadProblem {...read} />
         </div>
       )}
-      <div className="min-h-0 flex-auto overflow-x-hidden max-[899px]:overflow-y-auto min-[900px]:overflow-clip">
+      <div className={listClass(isTall)}>
         <div ref={rail} inert={isLocked} className="relative flex flex-col gap-1.5 px-5 pt-6 pb-4">
           <h3 className="flex items-baseline gap-2 text-[15px] font-semibold">
             Comments
