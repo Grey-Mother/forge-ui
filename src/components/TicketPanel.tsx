@@ -1,7 +1,10 @@
+import { ago, capital, cx, dateTime, money, plural, shortDay } from '../lib/format';
+import { Fragment, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { MAX_COMMENT, approveWarning, type Unsent } from '../lib/planComments';
+import { CHOICES, GateDialog, doneOf, taskChoice } from './GateDialog';
 import { GATE_LABEL, RISK_MEANS, isUiCheck } from '../lib/pipeline';
-import { Fragment, useState, type ReactNode } from 'react';
-import { CHOICES, GateDialog } from './GateDialog';
+import type { DecideGate, ProposedPart } from '../api/types';
+import { ProposedTasks } from './TaskList';
 import { isRepeat } from '../lib/shortcut';
 import { Link } from 'react-router';
 import {
@@ -27,7 +30,6 @@ import type {
 } from '../api/types';
 import { openable } from '../lib/artifacts';
 import * as Board from '../lib/board';
-import { ago, capital, cx, dateTime, money, shortDay } from '../lib/format';
 import { isAgentPlan, planVersionsOf, type PlanVersion } from '../lib/planVersions';
 import { toast } from '../lib/toast';
 import { ArtifactLink } from './ArtifactLink';
@@ -349,10 +351,22 @@ function mergeTip(ticket: PanelTicket): string {
     : 'A merge can’t be undone.';
 }
 
-function planTip(hasPlan: boolean, unsent: Unsent): string {
+/** What an approver chooses between, when the plan has tasks. */
+export const tasksTip = ({ length }: ProposedPart[]): string =>
+  `Split it into ${plural(length, 'task')}, or build it as one.`;
+
+function wayOn(ticket: PanelTicket): string {
+  const way: string = Board.hasTasks(ticket)
+    ? tasksTip(ticket.proposed_parts)
+    : 'The build starts right away.';
+
+  return way;
+}
+
+function planTip(ticket: PanelTicket, hasPlan: boolean, unsent: Unsent): string {
   if (!hasPlan) return 'There is no plan to read. Approving starts the build without one.';
   if (unsent.isPending) return 'Reading the comments on the plan…';
-  const tip: string = approveWarning(unsent) ?? 'The build starts right away.';
+  const tip: string = approveWarning(unsent) ?? wayOn(ticket);
 
   return tip;
 }
@@ -363,7 +377,7 @@ type ApproveTip = (ticket: PanelTicket, hasPlan: boolean, unsent: Unsent) => str
 
 /** What happens on an approve, said beside its button. */
 const APPROVE_TIP: Record<GateKind, ApproveTip> = {
-  plan_approval: (_, hasPlan, unsent) => planTip(hasPlan, unsent),
+  plan_approval: planTip,
   ui_check: () => UI_CHECK_TIP,
   code_review: mergeTip,
   budget: ({ cost_usd }) =>
@@ -385,22 +399,26 @@ export function useDecision(ticket: TicketSummary, gate: OpenGate, onDecided: On
   const { pending, refusal } = useSentDecision(gate.id);
   const problem: string | undefined = refusal && Board.plainReason(refusal.message, ticket);
   const decide = useDecideGate({
-    onSuccess: (now, { body: { status } }) => {
-      const said: string = `${ticket.key}: ${CHOICES[gate.kind][status]?.done}.`;
+    onSuccess: (now, { body }) => {
+      const said: string = `${ticket.key}: ${doneOf(gate.kind, body)}.`;
+      const hasRejected: boolean = isRejected(body.status);
       toast(now ? Board.moveOutcome(now, 'done') : said);
       // NOTE: a failed merge can be tried again, so its ticket stays open.
-      if (!now || !Board.mergeErrorOf(now)) onDecided(status === 'rejected', status);
+      if (!now || !Board.mergeErrorOf(now)) onDecided(hasRejected, body.status);
     },
     onError: ({ message }) => toast(`${ticket.key}: ${Board.plainReason(message, ticket)}`),
   });
 
-  const send = (status: GateDecision, comment?: string) => {
+  const send = (
+    status: GateDecision,
+    { comment, split }: Pick<DecideGate, 'comment' | 'split'> = {},
+  ): void => {
     // NOTE: forge takes an approve even when the merge then fails, so ask where the ticket is.
     const isMerge: boolean = merges(gate) && status === 'approved';
     decide.mutate({
       ...(isMerge && { ticketId: ticket.id }),
       gateId: gate.id,
-      body: { status, ...(comment && { comment }) },
+      body: { status, ...(split !== undefined && { split }), ...(comment && { comment }) },
     });
   };
 
@@ -416,6 +434,8 @@ const rejectTip = ({ pull_requests }: TicketSummary): string =>
 type Armed = Extract<GateDecision, 'approved' | 'rejected'>;
 
 const isApproved = (decision?: GateDecision): boolean => decision === 'approved';
+const isRejected = (decision?: GateDecision): boolean => decision === 'rejected';
+const isAsking = (decision?: GateDecision): boolean => decision === 'changes_requested';
 
 /** What the footer decides as it is now: what was armed comes first. */
 function statusOf(armed: Armed | undefined, asking: boolean): GateDecision {
@@ -433,16 +453,17 @@ const SURE: Record<GateKind, string> = {
 };
 
 /** What the button on the right says: the way back from a rejection, but the approval itself. */
-function rightLabel(kind: GateKind, armed?: Armed): string {
+function rightLabel(kind: GateKind, { armed, split }: Pick<ArmedState, 'armed' | 'split'>): string {
   if (!armed) return 'Reject';
-  const label: string = isApproved(armed) ? SURE[kind] : 'Keep it';
+  const sure: string = split === undefined ? SURE[kind] : taskChoice(split).sure;
+  const label: string = isApproved(armed) ? sure : 'Keep it';
 
   return label;
 }
 
 /** What the main button says for each decision; an approval names what it is for. */
-const sendLabels = (kind: GateKind): Record<GateDecision, string> => ({
-  approved: APPROVE[kind],
+const sendLabels = (kind: GateKind, splits: boolean): Record<GateDecision, string> => ({
+  approved: splits ? taskChoice(true).label : APPROVE[kind],
   changes_requested: 'Send',
   rejected: 'Yes, reject',
 });
@@ -456,20 +477,25 @@ const isIncomplete = (asking: boolean, changes: string, { isPending }: Unsent): 
 
 interface ArmedState {
   armed?: Armed;
-  setArmed: (next?: Armed) => void;
+  /** Which approval of a plan with tasks was pressed. */
+  split?: boolean;
+  setArmed: (next?: Armed, split?: boolean) => void;
   isApproving: boolean;
   asksTwice: boolean;
 }
 
 /** What the first of two presses armed. */
 function useArmed(gate: OpenGate, unsent: Unsent): ArmedState {
-  const [armed, setArmed] = useState<Armed>();
+  const [{ armed, split }, setPressed] = useState<Pick<ArmedState, 'armed' | 'split'>>({});
+  const setArmed = (next?: Armed, nextSplit?: boolean): void =>
+    setPressed({ armed: next, split: nextSplit });
+
   const isApproving: boolean = isApproved(armed);
   const asksTwice: boolean = merges(gate) || !!approveWarning(unsent);
   // NOTE: what was armed goes when there is nothing left to warn about.
   if (isApproving && !asksTwice) setArmed(undefined);
 
-  return { armed, setArmed, isApproving, asksTwice };
+  return { armed, split, setArmed, isApproving, asksTwice };
 }
 
 function ChangesField({
@@ -492,65 +518,192 @@ function ChangesField({
   );
 }
 
-/**
- * The open gate's decision. A merge, a rejection and a plan approved with comments unsent ask twice,
- * and the second press is always on the other side of the footer. Changes to the code take a comment here.
- */
-function Decision({
-  ticket,
-  gate,
-  changes,
-  onChanges,
-  onPlan,
-  onDecided,
-  isUnread,
-}: Deciding & { ticket: TicketSummary; gate: OpenGate; isUnread: boolean }) {
+type AtGate = Deciding & { ticket: TicketSummary; gate: OpenGate; isUnread: boolean };
+
+interface DecisionState {
+  pressed: ArmedState;
+  unsent: Unsent;
+  status: GateDecision;
+  asking: boolean;
+  pending: boolean;
+  wrong?: string;
+  arm: (next?: Armed, split?: boolean) => void;
+  ask: () => void;
+  decide: (split?: boolean) => void;
+}
+
+/** What was pressed and typed at the gate so far, and what each press does with it. */
+function useDecisionState({ ticket, gate, changes, onDecided }: AtGate): DecisionState {
   const { send, problem, pending } = useDecision(ticket, gate, onDecided);
   const unsent: Unsent = useUnsent(ticket);
-  const { armed, setArmed, isApproving, asksTwice }: ArmedState = useArmed(gate, unsent);
+  const pressed: ArmedState = useArmed(gate, unsent);
   // NOTE: a refusal was about the choice before this one, unless this one was sent too.
-  const [isRefusalOld, setRefusalOld] = useState(false);
-  const [asking, setAsking] = useState(!!changes);
-  const status: GateDecision = statusOf(armed, asking);
-  // NOTE: a plan takes its comments in the reader, when there is a plan to open.
-  const canAskHere: boolean = !Board.waitsForPlanApproval(ticket) || !onPlan;
+  const [isRefusalOld, setRefusalOld] = useState<boolean>(false);
+  const [asking, setAsking] = useState<boolean>(!!changes);
+  const status: GateDecision = statusOf(pressed.armed, asking);
   const wrong: string | undefined = isRefusalOld ? undefined : problem;
-  const isRejecting: boolean = armed === 'rejected';
-  const isOff: boolean = pending || isUnread;
-  const cannotSend: boolean = !armed && isIncomplete(asking, changes, unsent);
-  const doing: string = isRejecting
-    ? rejectTip(ticket)
-    : APPROVE_TIP[gate.kind](ticket, !!onPlan, unsent);
-
-  const tip: string = isUnread ? PLAN_UNREAD : doing;
-
-  const arm = (next?: Armed) => {
-    setArmed(next);
+  const arm = (next?: Armed, split?: boolean): void => {
+    pressed.setArmed(next, split);
     setRefusalOld(true);
   };
 
-  const ask = () => {
+  const ask = (): void => {
     setAsking(!asking);
     setRefusalOld(true);
   };
 
-  const decide = () => {
+  const decide = (split?: boolean): void => {
     // NOTE: a merge that fails can be tried again, and then asks twice again.
-    if (isApproving) setArmed(undefined);
+    if (pressed.isApproving) pressed.setArmed(undefined);
     setRefusalOld(false);
-    send(status, status === 'changes_requested' ? changes.trim() : undefined);
+    const comment: string | undefined = isAsking(status) ? changes.trim() : undefined;
+    send(status, { comment, split });
   };
 
-  const onLeft = () => {
+  return { pressed, unsent, status, asking, pending, wrong, arm, ask, decide };
+}
+
+function tipAt({ ticket, gate, onPlan, isUnread }: AtGate, state: DecisionState): string {
+  if (isUnread) return PLAN_UNREAD;
+  const tip: string = isRejected(state.pressed.armed)
+    ? rejectTip(ticket)
+    : APPROVE_TIP[gate.kind](ticket, !!onPlan, state.unsent);
+
+  return tip;
+}
+
+interface FootButtonProps {
+  ref?: RefObject<HTMLButtonElement | null>;
+  isOff: boolean;
+  className: string;
+  onPress: () => void;
+  children: ReactNode;
+}
+
+function FootButton({ ref, isOff, className, onPress, children }: FootButtonProps): ReactNode {
+  return (
+    <button
+      ref={ref}
+      type="button"
+      disabled={isOff}
+      className={cx('tk-btn', className)}
+      onClick={(e) => !isRepeat(e) && onPress()}
+    >
+      {children}
+    </button>
+  );
+}
+
+type ButtonsProps = AtGate & { state: DecisionState };
+
+// NOTE: a plan with tasks has too many buttons for one row, so they share two rows evenly.
+const isEven = ({ ticket, state }: Pick<ButtonsProps, 'ticket' | 'state'>): boolean =>
+  Board.hasTasks(ticket) && !state.asking;
+
+/** What the main button does, and "Build as one" beside it. */
+function useApprovals({ ticket, state }: ButtonsProps): {
+  left: RefObject<HTMLButtonElement | null>;
+  onLeft: () => void;
+  onAsOne: () => void;
+} {
+  const { pressed, status, arm, decide }: DecisionState = state;
+  const { isApproving, asksTwice }: ArmedState = pressed;
+  const left: RefObject<HTMLButtonElement | null> = useRef<HTMLButtonElement>(null);
+  const split: true | undefined = Board.hasTasks(ticket) || undefined;
+  const approve = (isSplit?: boolean): void => {
+    if (asksTwice) arm('approved', isSplit);
+    else decide(isSplit);
+  };
+
+  const onAsOne = (): void => {
+    approve(false);
+    // NOTE: this button leaves the page once it asks, so the focus goes to the way back.
+    if (asksTwice) left.current?.focus();
+  };
+
+  const onLeft = (): void => {
     if (isApproving) arm();
-    else if (isApproved(status) && asksTwice) arm('approved');
+    else if (isApproved(status)) approve(split);
     else decide();
   };
 
-  const onRight = () => {
-    if (isApproving) decide();
-    else arm(isRejecting ? undefined : 'rejected');
+  return { left, onLeft, onAsOne };
+}
+
+function LeftButtons(props: ButtonsProps): ReactNode {
+  const { ticket, gate, changes, isUnread, state }: ButtonsProps = props;
+  const { pressed, unsent, status, asking, pending }: DecisionState = state;
+  const { armed, isApproving }: ArmedState = pressed;
+  const { left, onLeft, onAsOne }: ReturnType<typeof useApprovals> = useApprovals(props);
+  const splits: boolean = Board.hasTasks(ticket);
+  const cannotSend: boolean = !armed && isIncomplete(asking, changes, unsent);
+  const isOff: boolean = pending || isUnread || cannotSend;
+  const look: string = isApproving ? 'tk-line' : 'tk-pri';
+
+  return (
+    <>
+      <FootButton ref={left} isOff={isOff} className={look} onPress={onLeft}>
+        {isApproving ? 'Not yet' : sendLabels(gate.kind, splits)[status]}
+      </FootButton>
+      {splits && !armed && !asking && (
+        <FootButton isOff={isOff} className="tk-line" onPress={onAsOne}>
+          {taskChoice(false).label}
+        </FootButton>
+      )}
+    </>
+  );
+}
+
+function ChangesButton({ ticket, gate, onPlan, state }: ButtonsProps): ReactNode {
+  const { pressed, asking, ask }: DecisionState = state;
+  if (pressed.armed || !canAskChanges(gate)) return null;
+  // NOTE: a plan takes its comments in the reader, when there is a plan to open.
+  const canAskHere: boolean = !Board.waitsForPlanApproval(ticket) || !onPlan;
+
+  return (
+    <button type="button" className="tk-btn tk-line" onClick={asking || canAskHere ? ask : onPlan}>
+      {asking ? 'Back' : 'Request changes'}
+    </button>
+  );
+}
+
+function RightButton({ ticket, gate, isUnread, state }: ButtonsProps): ReactNode {
+  const { pressed, pending, arm, decide }: DecisionState = state;
+  const { armed, split, isApproving }: ArmedState = pressed;
+  const quiet: string = cx('text-muted px-2.5', isEven({ ticket, state }) && 'tk-line');
+  const look: string = isApproving ? 'tk-pri' : quiet;
+  const next: ArmedState['armed'] = isRejected(armed) ? undefined : 'rejected';
+  const onRight = (): void => {
+    if (isApproving) decide(split);
+    else arm(next);
   };
+
+  return (
+    <FootButton isOff={pending || isUnread} className={cx('ml-auto', look)} onPress={onRight}>
+      {rightLabel(gate.kind, pressed)}
+    </FootButton>
+  );
+}
+
+function ReviewPlan({ onPlan }: Pick<Reading, 'onPlan'>): ReactNode {
+  return (
+    <button type="button" className="tk-btn tk-line justify-center" onClick={onPlan}>
+      <Icon name="plan" size={14} className="text-plan" />
+      Review plan
+    </button>
+  );
+}
+
+/**
+ * The open gate's decision. A merge, a rejection and a plan approved with comments unsent ask twice,
+ * and the second press is always on the other side of the footer. Changes to the code take a comment here.
+ */
+function Decision(props: AtGate): ReactNode {
+  const { ticket, changes, onChanges, onPlan }: AtGate = props;
+  const state: DecisionState = useDecisionState(props);
+  const { pressed, asking, pending, wrong }: DecisionState = state;
+  const { armed }: ArmedState = pressed;
+  const even: string | false = isEven({ ticket, state }) && '*:grow *:basis-[45%]';
 
   return (
     <div className={cx(FOOTER, 'bg-(--tk-ask-bg)')}>
@@ -559,43 +712,16 @@ function Decision({
         aria-live="polite"
         className={cx('text-[12.5px]', armed || wrong ? 'text-bad' : 'text-muted')}
       >
-        {wrong ?? tip}
+        {wrong ?? tipAt(props, state)}
       </p>
-      {Board.waitsForPlanApproval(ticket) && onPlan && (
-        <button type="button" className="tk-btn tk-line justify-center" onClick={onPlan}>
-          <Icon name="plan" size={14} className="text-plan" />
-          Review plan
-        </button>
-      )}
+      {Board.waitsForPlanApproval(ticket) && onPlan && <ReviewPlan onPlan={onPlan} />}
       {asking && !armed && (
         <ChangesField changes={changes} pending={pending} onChanges={onChanges} />
       )}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          disabled={isOff || cannotSend}
-          className={cx('tk-btn', isApproving ? 'tk-line' : 'tk-pri')}
-          onClick={(e) => !isRepeat(e) && onLeft()}
-        >
-          {isApproving ? 'Not yet' : sendLabels(gate.kind)[status]}
-        </button>
-        {!armed && canAskChanges(gate) && (
-          <button
-            type="button"
-            className="tk-btn tk-line"
-            onClick={asking || canAskHere ? ask : onPlan}
-          >
-            {asking ? 'Back' : 'Request changes'}
-          </button>
-        )}
-        <button
-          type="button"
-          disabled={isOff}
-          className={cx('tk-btn ml-auto', isApproving ? 'tk-pri' : 'text-muted px-2.5')}
-          onClick={(e) => !isRepeat(e) && onRight()}
-        >
-          {rightLabel(gate.kind, armed)}
-        </button>
+      <div className={cx('flex flex-wrap items-center gap-1.5', even)}>
+        <LeftButtons {...props} state={state} />
+        <ChangesButton {...props} state={state} />
+        <RightButton {...props} state={state} />
       </div>
     </div>
   );
@@ -727,19 +853,128 @@ function Status({ ticket }: { ticket: TicketSummary }) {
   );
 }
 
+function PlannedTasks({ ticket }: { ticket: TicketSummary }): ReactNode {
+  if (!Board.hasTasks(ticket)) return null;
+
+  return (
+    <Cut title="Tasks">
+      <ProposedTasks tasks={ticket.proposed_parts} />
+    </Cut>
+  );
+}
+
 const DOT = 'mt-[7px] size-[5px] flex-none rounded-full bg-(--tk-faint)';
 
-/** The open ticket, beside the board: what it is, what it made, and what a person can do. */
-export function TicketPanel({
-  ticket: listed,
+function Lane({ ticket }: { ticket: PanelTicket }): ReactNode {
+  const id: Board.ColumnId | undefined = Board.columnOf(ticket);
+  const column: (typeof Board.COLUMNS)[number] | undefined = Board.COLUMNS.find((c) => c.id === id);
+  if (!column) return null;
+
+  return (
+    <span
+      title={column.does}
+      className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-(--tk-text)"
+    >
+      <ColumnIcon id={column.id} color={column.color} />
+      {column.name}
+    </span>
+  );
+}
+
+function PanelHead({ ticket, onClose }: { ticket: PanelTicket; onClose: () => void }): ReactNode {
+  const page: string = `/tickets/${ticket.id}`;
+  const action: ReactNode = (
+    <Link to={page} className="tk-btn tk-line h-7 px-2.5 text-[12.5px]">
+      Open full ticket
+      <Icon name="arrow" size={12} />
+    </Link>
+  );
+
+  return (
+    <header className="flex flex-none flex-col gap-[5px] pt-4 pr-3.5 pb-3 pl-5">
+      <ReceiptTop onClose={onClose} action={action}>
+        <Lane ticket={ticket} />
+        <i className="bg-muted size-[3px] rounded-full" />
+        <span className="text-muted font-mono text-caption font-medium">{ticket.key}</span>
+      </ReceiptTop>
+      <h2 className="pr-2.5 text-[18px] leading-[1.3] font-semibold tracking-[-0.015em] [overflow-wrap:anywhere]">
+        <Link to={page} className="decoration-1 underline-offset-3 hover:underline">
+          {ticket.title}
+        </Link>
+      </h2>
+      <Status ticket={ticket} />
+    </header>
+  );
+}
+
+// NOTE: from the ticket's own read, not the board's copy, so that the plans and their gates match.
+function Made({
+  ticket,
+  full,
+  onPlan,
+}: Pick<Reading, 'onPlan'> & { ticket: PanelTicket; full: Ticket }): ReactNode {
+  const { artifacts = [], gates = [] }: Ticket = full;
+  const versions: PlanVersion[] = planVersionsOf(full);
+  const plan: ArtifactSummary | undefined = latestPlan(full);
+  const commented: Gate[] = gates.filter(({ comment }) => comment);
+
+  return (
+    <>
+      {Board.isStopped(ticket) && <Stopped ticket={full} />}
+      {!!artifacts.length && (
+        <Artifacts
+          artifacts={artifacts}
+          versions={versions}
+          plan={plan}
+          ticket={ticket}
+          onPlan={onPlan}
+        />
+      )}
+      {!!commented.length && <Comments gates={commented} />}
+    </>
+  );
+}
+
+function DoneWhen({ dod }: Pick<TicketSummary, 'dod'>): ReactNode {
+  return (
+    <Cut title="Definition of done">
+      <ul className="flex flex-col gap-[5px]">
+        {dod.map((item, i) => (
+          <li key={i} className="flex gap-[9px] text-(--tk-text)">
+            <i className={DOT} />
+            <Markdown className="text-body min-w-0 leading-[1.5]">{item}</Markdown>
+          </li>
+        ))}
+      </ul>
+    </Cut>
+  );
+}
+
+function PanelBody({
+  ticket,
   read,
-  gateId,
-  onGate,
-  onUiChecked,
-  onClose,
+  onPlan,
   children,
-  ...deciding
-}: Deciding & {
+}: Pick<PanelProps, 'read' | 'onPlan' | 'children'> & { ticket: PanelTicket }): ReactNode {
+  return (
+    <div className="mx-5 min-h-0 flex-auto overflow-x-hidden overflow-y-auto border-t border-dashed border-(--tk-faint) pb-3">
+      <ReadProblem {...read} />
+      {children}
+      <PlannedTasks ticket={ticket} />
+      <Cut title="Ticket">
+        <Markdown className="text-body leading-[1.5] text-(--tk-text)">
+          {ticket.description}
+        </Markdown>
+      </Cut>
+      {read.ticket && <Made ticket={ticket} full={read.ticket} onPlan={onPlan} />}
+      {!!ticket.pull_requests?.length && <Pulls ticket={ticket} />}
+      <DoneWhen dod={ticket.dod} />
+      <Details ticket={ticket} />
+    </div>
+  );
+}
+
+type PanelProps = Deciding & {
   /** The ticket as the board's list has it. */
   ticket: TicketSummary;
   /** The same one read on its own, with its plan and its runs. */
@@ -753,100 +988,53 @@ export function TicketPanel({
   onClose: () => void;
   /** What a page adds, on top. */
   children?: ReactNode;
-}) {
+};
+
+// NOTE: kept as it was when opened, so that a decision by someone else does not take what is typed off the screen.
+function OpenDecision({ ticket, read, gateId, onGate, onUiChecked }: PanelProps): ReactNode {
   const canDecide: boolean = useCan('gates:decide');
-  const full: Ticket | undefined = read.ticket;
-  // NOTE: kept here as it was when opened, so that a decision by someone else does not take what is typed off the screen.
   const [checked, setChecked] = useState<Ticket>();
-  const isGateRead: boolean = listed.gate?.id === gateId && Board.isAtSameGate(listed, full);
-  if (gateId && !checked && canDecide && isGateRead) setChecked(full);
+  const isGateRead: boolean = ticket.gate?.id === gateId && Board.isAtSameGate(ticket, read.ticket);
+  if (gateId && !checked && canDecide && isGateRead) setChecked(read.ticket);
   if (!gateId && checked) setChecked(undefined);
+  if (!checked) return null;
+
+  return <GateDialog ticket={checked} onUiChecked={onUiChecked} onClose={() => onGate()} />;
+}
+
+function PanelFoot(props: Omit<PanelProps, 'ticket'> & { ticket: PanelTicket }): ReactNode {
+  const { ticket, read, changes, onChanges, onPlan, onDecided, onGate } = props;
+  const plan: ArtifactSummary | undefined = latestPlan(read.ticket);
+
+  return (
+    <Footer
+      ticket={ticket}
+      read={read}
+      changes={changes}
+      onChanges={onChanges}
+      // NOTE: without a plan to open, its changes are asked for right here.
+      onPlan={plan && onPlan}
+      onDecided={onDecided}
+      onCheck={() => onGate(ticket.gate?.id)}
+    />
+  );
+}
+
+/** The open ticket, beside the board: what it is, what it made, and what a person can do. */
+export function TicketPanel(props: PanelProps): ReactNode {
+  const { ticket: listed, read, onPlan, onClose, children }: PanelProps = props;
+  const full: Ticket | undefined = read.ticket;
   // NOTE: the board's copy leads, since a change shows there first.
   const ticket: PanelTicket = { ...listed, gates: full?.gates, runs: full?.runs };
-  const column = Board.COLUMNS.find((c) => c.id === Board.columnOf(ticket));
-  const plan: ArtifactSummary | undefined = latestPlan(full);
-  const artifacts: ArtifactSummary[] = full?.artifacts ?? [];
-  // NOTE: not the board's copy, so that the plans and their gates come from the same read.
-  const versions: PlanVersion[] = full ? planVersionsOf(full) : [];
-  const commented: Gate[] = full?.gates?.filter(({ comment }) => comment) ?? [];
 
   return (
     <Receipt>
-      <header className="flex flex-none flex-col gap-[5px] pt-4 pr-3.5 pb-3 pl-5">
-        <ReceiptTop
-          onClose={onClose}
-          action={
-            <Link to={`/tickets/${ticket.id}`} className="tk-btn tk-line h-7 px-2.5 text-[12.5px]">
-              Open full ticket
-              <Icon name="arrow" size={12} />
-            </Link>
-          }
-        >
-          {column && (
-            <span
-              title={column.does}
-              className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-(--tk-text)"
-            >
-              <ColumnIcon id={column.id} color={column.color} />
-              {column.name}
-            </span>
-          )}
-          <i className="bg-muted size-[3px] rounded-full" />
-          <span className="text-muted font-mono text-caption font-medium">{ticket.key}</span>
-        </ReceiptTop>
-        <h2 className="pr-2.5 text-[18px] leading-[1.3] font-semibold tracking-[-0.015em] [overflow-wrap:anywhere]">
-          <Link
-            to={`/tickets/${ticket.id}`}
-            className="decoration-1 underline-offset-3 hover:underline"
-          >
-            {ticket.title}
-          </Link>
-        </h2>
-        <Status ticket={ticket} />
-      </header>
-      <div className="mx-5 min-h-0 flex-auto overflow-x-hidden overflow-y-auto border-t border-dashed border-(--tk-faint) pb-3">
-        <ReadProblem {...read} />
+      <PanelHead ticket={ticket} onClose={onClose} />
+      <PanelBody ticket={ticket} read={read} onPlan={onPlan}>
         {children}
-        <Cut title="Ticket">
-          <Markdown className="text-body leading-[1.5] text-(--tk-text)">
-            {ticket.description}
-          </Markdown>
-        </Cut>
-        {Board.isStopped(ticket) && full && <Stopped ticket={full} />}
-        {artifacts.length > 0 && (
-          <Artifacts
-            artifacts={artifacts}
-            versions={versions}
-            plan={plan}
-            ticket={ticket}
-            onPlan={deciding.onPlan}
-          />
-        )}
-        {commented.length > 0 && <Comments gates={commented} />}
-        {!!ticket.pull_requests?.length && <Pulls ticket={ticket} />}
-        <Cut title="Definition of done">
-          <ul className="flex flex-col gap-[5px]">
-            {ticket.dod.map((item, i) => (
-              <li key={i} className="flex gap-[9px] text-(--tk-text)">
-                <i className={DOT} />
-                <Markdown className="text-body min-w-0 leading-[1.5]">{item}</Markdown>
-              </li>
-            ))}
-          </ul>
-        </Cut>
-        <Details ticket={ticket} />
-      </div>
-      <Footer
-        ticket={ticket}
-        read={read}
-        onCheck={() => onGate(ticket.gate?.id)}
-        {...deciding}
-        // NOTE: without a plan to open, its changes are asked for right here.
-        onPlan={plan && deciding.onPlan}
-      />
-      {gateId && checked && (
-        <GateDialog ticket={checked} onUiChecked={onUiChecked} onClose={() => onGate()} />
-      )}
+      </PanelBody>
+      <PanelFoot {...props} ticket={ticket} />
+      <OpenDecision {...props} />
       <span className="sr-only">Modified {dateTime(ticket.modified)}</span>
     </Receipt>
   );

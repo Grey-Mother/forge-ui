@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { Component as BoardPage } from './BoardPage';
 import { within } from '@testing-library/react';
+import { proposedTasks } from '../test/helpers';
+import type { DecideGate } from '../api/types';
 import { MemoryRouter } from 'react-router';
 
 describe('the comments in the plan reader', () => {
@@ -108,7 +110,7 @@ describe('the comments in the plan reader', () => {
     );
 
     const poll = (): Promise<void> =>
-      act(() => client.invalidateQueries({ queryKey: ['tickets', 'GM-002'] }));
+      act(() => client.invalidateQueries({ queryKey: ['tickets'] }));
 
     const user: UserEvent = userEvent.setup();
 
@@ -528,6 +530,170 @@ describe('the comments in the plan reader', () => {
     await press(opened, 'Send');
     expect(opened.reader.getByRole('alert')).toHaveTextContent('Write the comment or delete it.');
     expect(writes()).toEqual([]);
+  });
+
+  describe('on a plan with tasks', () => {
+    const SPLIT: string = 'Approve and split';
+    const AS_ONE: string = 'Build as one';
+    const CHANGES: string = 'Request changes';
+    const NOTE: string = 'Comment on the whole plan';
+    const PRESSES: { label: string; sure: string; split: boolean }[] = [
+      { label: SPLIT, sure: 'Yes, split', split: true },
+      { label: AS_ONE, sure: 'Yes, build as one', split: false },
+    ];
+
+    const choicesOf = ({ reader }: Opened): (string | null)[] =>
+      reader
+        .getAllByRole('button', { name: /^(Approve|Build|Request|Send|Not yet|Yes)/ })
+        .map(({ textContent }) => textContent);
+
+    beforeEach(() => {
+      ticket = { ...TICKET, proposed_parts: proposedTasks() };
+    });
+
+    it('lists the tasks in a box a keyboard can scroll, and offers the three choices', async () => {
+      const opened: Opened = await openPlan();
+      const box: HTMLElement = opened.reader.getByRole('region', { name: 'The tasks of the plan' });
+      const rows: HTMLElement[] = within(box).getAllByRole('listitem');
+      expect(box).toHaveAttribute('tabindex', '0');
+      expect(rows.map(({ textContent }) => textContent)).toEqual([
+        '1apiStore the retriesstarts now',
+        '2webShow the retrieswaits for 1',
+        '3api, webTurn it on for everyonestart by hand',
+      ]);
+
+      expect(choicesOf(opened)).toEqual([SPLIT, AS_ONE, CHANGES]);
+      expect(opened.reader.getByRole('button', { name: SPLIT })).toHaveClass('tk-pri');
+      expect(
+        opened.reader.getByText('Split it into 3 tasks, or build it as one.'),
+      ).toBeInTheDocument();
+    });
+
+    it.each(PRESSES)('sends $label, by keyboard alone', async ({ label, split }) => {
+      const { reader, user }: Opened = await openPlan();
+      act(() => reader.getByRole('button', { name: label }).focus());
+      await user.keyboard('{Enter}');
+      await waitFor(() =>
+        expect(writes()).toEqual([
+          { url: DECIDE, method: 'PATCH', body: { status: 'approved', split } },
+        ]),
+      );
+    });
+
+    it.each(PRESSES)(
+      'asks twice for $label with a comment unsent, on the other side of the first press',
+      async ({ label, sure, split }) => {
+        const opened: Opened = await openPlan([planComment()]);
+        const { reader }: Opened = opened;
+        const first: HTMLElement = reader.getByRole('button', { name: label });
+        await press(opened, label);
+        expect(first).toHaveTextContent('Not yet');
+        expect(first).toHaveFocus();
+        expect(choicesOf(opened)).toHaveLength(2);
+        await press(opened, 'Not yet');
+        expect(choicesOf(opened)).toEqual([SPLIT, AS_ONE, CHANGES]);
+        await press(opened, label);
+        const yes: HTMLElement = reader.getByRole('button', { name: sure });
+        expect(yes).toHaveClass('tk-pri');
+        fireEvent.click(yes, { detail: 2 });
+        expect(writes()).toEqual([]);
+        await press(opened, sure);
+        await waitFor(() =>
+          expect(writes()).toEqual([
+            { url: DECIDE, method: 'PATCH', body: { status: 'approved', split } },
+          ]),
+        );
+      },
+    );
+
+    it('leads to the note on Request changes with nothing unsent, then sends it', async () => {
+      const opened: Opened = await openPlan();
+      const { reader, user }: Opened = opened;
+      await press(opened, CHANGES);
+      expect(reader.getByRole('textbox', { name: NOTE })).toHaveFocus();
+      expect(
+        reader.getByText('Write what should change, or comment on the plan.'),
+      ).toBeInTheDocument();
+
+      expect(writes()).toEqual([]);
+      await user.keyboard('Shorter');
+      expect(reader.getByRole('button', { name: CHANGES })).toHaveClass('tk-pri');
+      await press(opened, CHANGES);
+      const body: DecideGate = { status: 'changes_requested', comment: 'Shorter' };
+      await waitFor(() => expect(writes()).toEqual([{ url: DECIDE, method: 'PATCH', body }]));
+    });
+
+    it('asks for changes with only a comment on a line', async () => {
+      const opened: Opened = await openPlan([planComment()]);
+      await press(opened, CHANGES);
+      const body: DecideGate = { status: 'changes_requested' };
+      await waitFor(() => expect(writes()).toEqual([{ url: DECIDE, method: 'PATCH', body }]));
+    });
+
+    it('keeps the plan when a comment cannot be saved', async () => {
+      const opened: Opened = await openPlan();
+      opened.forge.refuse.POST = () => json({ description: 'Forge is down' }, 500);
+      await write(opened, 'Two');
+      await press(opened, CHANGES);
+      expect(await opened.reader.findByText('Forge is down')).toBeInTheDocument();
+      expect(sent()).toEqual([`POST ${COMMENTS}`]);
+    });
+
+    it('forgets a press when a new plan comes to the gate', async () => {
+      const opened: Opened = await openPlan([planComment()]);
+      await press(opened, AS_ONE);
+      ticket = { ...ticket, gate: { ...GATE, id: 'g3' } };
+      await opened.poll();
+      await waitFor(() => expect(choicesOf(opened)).toEqual([SPLIT, AS_ONE, CHANGES]));
+      expect(writes()).toEqual([]);
+    });
+
+    it.each([
+      {
+        name: 'the reason of a 400',
+        answer: () => Promise.resolve(json({ description: 'split is required' }, 400)),
+        said: 'split is required',
+      },
+      {
+        name: 'the reason of a 409',
+        answer: () => Promise.resolve(json({ description: 'Already decided' }, 409)),
+        said: 'Already decided',
+      },
+      {
+        name: 'no split when forge gives no answer',
+        answer: () => Promise.reject(new DOMException('Too late', 'TimeoutError')),
+        said: 'Forge did not answer in 120 seconds. It may have gone through. Check before you try again.',
+      },
+    ])('says $name, and can be sent again', async ({ answer, said }) => {
+      const opened: Opened = await openPlan();
+      const rest: typeof fetch = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation((url, init) =>
+        init?.method === 'PATCH' ? answer() : rest(url, init),
+      );
+
+      await press(opened, SPLIT);
+      expect(await opened.reader.findByRole('alert')).toHaveTextContent(said);
+      expect(toastText()).toBe(`GM-002: ${said}`);
+      expect(opened.reader.getByRole('button', { name: SPLIT })).toBeEnabled();
+    });
+
+    it('offers neither approval until the comments are read', async () => {
+      const forge: ForgeComments = stubPlanComments();
+      forge.refuse.GET = () => new Promise<Response>(() => undefined);
+      const { reader }: Shown = await showPlan();
+      expect(reader.getByRole('button', { name: SPLIT })).toBeDisabled();
+      expect(reader.getByRole('button', { name: AS_ONE })).toBeDisabled();
+    });
+
+    it('is as before with an empty list of tasks', async () => {
+      ticket = { ...TICKET, proposed_parts: [] };
+      const opened: Opened = await openPlan();
+      expect(opened.reader.queryByRole('list', { name: 'Tasks' })).toBeNull();
+      expect(choicesOf(opened)).toEqual(['Approve']);
+      await press(opened, 'Approve');
+      const body: DecideGate = { status: 'approved' };
+      await waitFor(() => expect(writes()).toEqual([{ url: DECIDE, method: 'PATCH', body }]));
+    });
   });
 
   it("offers Approve beside Send with someone else's unsent, and asks twice", async () => {

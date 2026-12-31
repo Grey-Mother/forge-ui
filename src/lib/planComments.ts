@@ -133,15 +133,15 @@ export function toUnsent(
 const isOne = (count: number): boolean => count === 1;
 
 export const UNSENT_UNREAD: string =
-  'The comments could not be read. Approving starts the build without any that are unsent.';
+  'The comments could not be read. Approving leaves out any that are unsent.';
 
 /** Why an approve of the plan asks twice, or nothing when it leaves nothing behind. */
 export function approveWarning({ count, hasFailed }: Unsent): string | undefined {
   if (hasFailed) return UNSENT_UNREAD;
   if (!count) return undefined;
   const warning: string = isOne(count)
-    ? '1 comment on this plan isn’t sent. Approving starts the build without it.'
-    : `${count} comments on this plan aren’t sent. Approving starts the build without them.`;
+    ? '1 comment on this plan isn’t sent. Approving leaves it out.'
+    : `${count} comments on this plan aren’t sent. Approving leaves them out.`;
 
   return warning;
 }

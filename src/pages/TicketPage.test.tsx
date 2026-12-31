@@ -1,6 +1,6 @@
 import { planComment, stubPlanComments, type ForgeComments } from '../test/helpers';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import type { OpenGate, PlanComment, Station } from '../api/types';
-import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { UNSENT_UNREAD } from '../lib/planComments';
@@ -17,6 +17,7 @@ import type {
   Run,
   RunSummary,
   Ticket,
+  TicketPart,
 } from '../api/types';
 import { ToastProbe, meAs, screenshot, signedIn, toastText, writes } from '../test/helpers';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
@@ -24,6 +25,7 @@ import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toUpdateTicket } from '../components/EditTicketDialog';
 import type { LinkedTicket, Page } from '../api/types';
 import { Component as TicketPage } from './TicketPage';
+import { proposedTasks } from '../test/helpers';
 
 const TICKET: Ticket = {
   id: 't1',
@@ -1235,6 +1237,197 @@ describe('the decision on a plan with comments', () => {
   });
 });
 
+describe('the approved gate of a plan', () => {
+  const WROTE_TASKS: Partial<Run> = { result: { parts: proposedTasks() } };
+  const ASKED: string = 'The build agent was asked to start.';
+  const PLAN_RUN: RunSummary = TICKET.runs[0]!;
+  const BUILD: RunSummary = { ...TICKET.runs[1]!, created: '2026-12-08T11:00:00.000Z' };
+  const APPROVED: Gate = {
+    id: 'g1',
+    kind: 'plan_approval',
+    status: 'approved',
+    created: '2026-12-08T10:15:00.000Z',
+    decided: '2026-12-08T10:50:00.000Z',
+    decided_by: 'dana',
+  };
+
+  const PART: TicketPart = {
+    ...proposedTasks()[0]!,
+    id: 't2',
+    key: 'GM-008',
+    status: 'ready',
+    station: 'intake',
+    needs_person: false,
+  };
+
+  it.each<{ name: string; over: Partial<Ticket>; planRun: Partial<Run> | number; says: string }>([
+    {
+      name: 'it was split',
+      over: { runs: [PLAN_RUN], parts: [PART] },
+      planRun: WROTE_TASKS,
+      says: 'The ticket was split into tasks.',
+    },
+    {
+      name: 'it was sent to build as one',
+      over: { runs: [PLAN_RUN, BUILD] },
+      planRun: WROTE_TASKS,
+      says: 'It was sent to build as one.',
+    },
+    {
+      name: 'only the approval when its tasks are gone',
+      over: { runs: [PLAN_RUN] },
+      planRun: WROTE_TASKS,
+      says: 'The plan was approved.',
+    },
+    {
+      name: 'as before without tasks',
+      over: { runs: [PLAN_RUN, BUILD] },
+      planRun: {},
+      says: ASKED,
+    },
+    {
+      name: 'as before when the run cannot be read',
+      over: { runs: [PLAN_RUN, BUILD] },
+      planRun: 404,
+      says: ASKED,
+    },
+  ])('says $name', async ({ over, planRun, says }) => {
+    const user = userEvent.setup();
+    const running: Partial<Ticket> = { status: 'in_progress', gates: [APPROVED] };
+    const client: QueryClient = renderTicket(
+      { ...running, ...over },
+      { runs: { [PLAN_RUN.id]: planRun } },
+    );
+
+    await user.click(await screen.findByRole('button', { name: /^Plan approval: approved by/ }));
+    const region: HTMLElement = screen.getByRole('region', { name: 'Plan approval' });
+    // NOTE: the words of an unread run are also some of the expected ones, so wait for the read.
+    await waitFor(() => expect(client.isFetching({ queryKey: ['run'] })).toBe(0));
+    await waitFor(() => expect(region).toHaveTextContent(says));
+  });
+});
+
+describe('the decision on a plan with tasks', () => {
+  const GATE: OpenGate = { id: 'g1', kind: 'plan_approval', created: TICKET.created };
+  const URL: string = '/api/v1/gates/g1';
+  const SPLIT: string = 'Approve and split';
+  const AS_ONE: string = 'Build as one';
+  const LATE: string =
+    'Forge did not answer in 120 seconds. It may have gone through. Check before you try again.';
+
+  interface Opened {
+    user: ReturnType<typeof userEvent.setup>;
+    dialog: Within;
+  }
+
+  const openDialog = async (
+    over: Partial<Ticket> = { proposed_parts: proposedTasks() },
+    options: Parameters<typeof renderTicket>[1] = {},
+  ): Promise<Opened> => {
+    const user = userEvent.setup();
+    renderTicket({ station: 'plan', gate: GATE, ...over }, options);
+    await user.click(await screen.findByRole('button', { name: 'Decide' }));
+    const dialog: Within = within(screen.getByRole('dialog'));
+    const approve: RegExp = /^Approve (plan|and split)$/;
+    await waitFor(() => expect(dialog.getByRole('button', { name: approve })).toBeEnabled());
+
+    return { user, dialog };
+  };
+
+  const optionsIn = (dialog: Within): (string | null | undefined)[] =>
+    dialog.getAllByRole('radio').map(({ firstChild }) => firstChild?.textContent);
+
+  it('lists the tasks in order, and offers to split first', async () => {
+    const { dialog }: Opened = await openDialog();
+    const list: Within = within(dialog.getByRole('list', { name: 'Tasks' }));
+    expect(list.getAllByRole('listitem').map(({ textContent }) => textContent)).toEqual([
+      '1apiStore the retriesstarts now',
+      '2webShow the retrieswaits for 1',
+      '3api, webTurn it on for everyonestart by hand',
+    ]);
+
+    expect(optionsIn(dialog)).toEqual([SPLIT, AS_ONE, 'Request changes', 'Reject']);
+    expect(dialog.getByRole('radio', { name: /^Approve and split/ })).toBeChecked();
+  });
+
+  it.each([
+    { label: SPLIT, split: true, said: 'plan approved and split into tasks' },
+    { label: AS_ONE, split: false, said: 'plan approved, to build as one' },
+  ])('sends $label, by keyboard alone', async ({ label, split, said }) => {
+    const { user, dialog }: Opened = await openDialog();
+    act(() => dialog.getByRole('radio', { name: new RegExp(`^${label}`) }).focus());
+    await user.keyboard(' ');
+    act(() => dialog.getByRole('button', { name: label }).focus());
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(toastText()).toBe(`GM-007: ${said}.`));
+    expect(writes()).toEqual([{ url: URL, method: 'PATCH', body: { status: 'approved', split } }]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each([
+    { pick: 'Request changes', body: { status: 'changes_requested', comment: 'Shorter' } },
+    { pick: 'Reject', body: { status: 'rejected', comment: 'Shorter' } },
+  ])('sends no split with $pick', async ({ pick, body }) => {
+    const { user, dialog }: Opened = await openDialog();
+    await user.click(dialog.getByRole('radio', { name: new RegExp(`^${pick}`) }));
+    await user.type(dialog.getByRole('textbox'), 'Shorter');
+    await user.click(dialog.getByRole('button', { name: pick }));
+    await waitFor(() => expect(writes()).toEqual([{ url: URL, method: 'PATCH', body }]));
+  });
+
+  it('asks twice with comments unsent, and one approval never confirms the other', async () => {
+    const { user, dialog }: Opened = await openDialog(undefined, { comments: [planComment()] });
+    await user.click(dialog.getByRole('button', { name: SPLIT }));
+    expect(dialog.getByRole('button', { name: 'Yes, split' })).toBeEnabled();
+    await user.click(dialog.getByRole('radio', { name: /^Build as one/ }));
+    await user.click(dialog.getByRole('button', { name: AS_ONE }));
+    expect(writes()).toEqual([]);
+    fireEvent.click(dialog.getByRole('button', { name: 'Yes, build as one' }), { detail: 2 });
+    expect(writes()).toEqual([]);
+    await user.click(dialog.getByRole('button', { name: 'Yes, build as one' }));
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        { url: URL, method: 'PATCH', body: { status: 'approved', split: false } },
+      ]),
+    );
+  });
+
+  it.each([
+    { status: 400, description: 'split is required' },
+    { status: 409, description: 'Gate g1 was already decided' },
+  ])('stays open with the reason of a $status, to be sent again', async (refusal) => {
+    const { user, dialog }: Opened = await openDialog(undefined, { refusal });
+    await user.click(dialog.getByRole('button', { name: SPLIT }));
+    await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent(refusal.description));
+    expect(toastText()).toBe('');
+    expect(dialog.getByRole('button', { name: SPLIT })).toBeEnabled();
+  });
+
+  it('does not say it was split when forge gives no answer', async () => {
+    const { user, dialog }: Opened = await openDialog();
+    const rest: typeof fetch = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url, init) =>
+      init?.method ? Promise.reject(new DOMException('Too late', 'TimeoutError')) : rest(url, init),
+    );
+
+    await user.click(dialog.getByRole('button', { name: SPLIT }));
+    await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent(LATE));
+    expect(toastText()).toBe('');
+  });
+
+  it.each<{ name: string; over: Partial<Ticket> }>([
+    { name: 'from an older forge', over: {} },
+    { name: 'with an empty list', over: { proposed_parts: [] } },
+  ])('is as before on a plan without tasks, $name', async ({ over }) => {
+    const { user, dialog }: Opened = await openDialog(over);
+    expect(optionsIn(dialog)).toEqual(['Approve plan', 'Request changes', 'Reject']);
+    expect(dialog.queryByRole('list', { name: 'Tasks' })).toBeNull();
+    await user.click(dialog.getByRole('button', { name: 'Approve plan' }));
+    await waitFor(() => expect(toastText()).toBe('GM-007: plan approved.'));
+    expect(writes()).toEqual([{ url: URL, method: 'PATCH', body: { status: 'approved' } }]);
+  });
+});
+
 it('lists what the runs of the ticket made, and shows one when clicked', async () => {
   const user = userEvent.setup();
   const at = TICKET.created;
@@ -1935,6 +2128,14 @@ describe('the ••• menu', () => {
     const user = userEvent.setup();
     renderTicket();
     await openMenu(user);
+    expect(screen.queryByRole('button', { name: /Move to/ })).not.toBeInTheDocument();
+  });
+
+  it('offers no Move to Build for a plan with tasks', async () => {
+    const user = userEvent.setup();
+    renderTicket({ station: 'plan', gate: GATE, proposed_parts: proposedTasks() });
+    await openMenu(user);
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Move to/ })).not.toBeInTheDocument();
   });
 

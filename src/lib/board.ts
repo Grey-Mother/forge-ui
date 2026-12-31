@@ -134,7 +134,16 @@ export interface Move {
   does: string;
 }
 
-type Movable = Pick<TicketSummary, 'station' | 'status' | 'gate' | 'pull_requests'> & Withheld;
+type Movable = Pick<
+  TicketSummary,
+  'station' | 'status' | 'gate' | 'pull_requests' | 'proposed_parts'
+> &
+  Withheld;
+
+type Planned = Pick<TicketSummary, 'proposed_parts'>;
+
+/** Whether its plan has tasks, so that approving it takes a choice: split it, or build it as one. */
+export const hasTasks = (t: Planned): t is Required<Planned> => !!t.proposed_parts?.length;
 
 export const isBacklog = (t: Pick<TicketSummary, 'station' | 'status'>): boolean =>
   t.station === 'intake' && t.status === 'ready';
@@ -181,6 +190,8 @@ export function moveOf(t: Movable): Move | undefined {
   }
 
   if (waitsAt(t, 'plan', 'plan_approval')) {
+    // NOTE: a move cannot say whether to split the ticket, and forge refuses an approve without it.
+    if (hasTasks(t)) return undefined;
     const approvePlan: Move = approveMove(t.gate, 'build', 'approve its plan');
 
     return approvePlan;
@@ -235,9 +246,13 @@ function skippedOf(from: ColumnId, column: ColumnId): string | undefined {
   return next?.column === column ? undefined : next?.needs;
 }
 
+/** It waits for a person to choose between its tasks and one build. */
+const choosesTasks = (t: Movable): boolean => waitsForPlanApproval(t) && hasTasks(t);
+
 /** Why the ticket stays in its column for now. */
 function waitOf(t: Movable, from: ColumnId): string {
   if (t.gate?.kind === 'budget') return 'It reached its spending limit, so decide that first';
+  if (choosesTasks(t)) return 'Its plan has tasks. Open it to choose how to build it';
   if (t.status === 'waiting') return 'It waits for a person who can approve it';
   if (isWaitingForChecks(t)) return 'Forge moves it when its checks finish';
 
