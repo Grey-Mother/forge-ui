@@ -234,7 +234,7 @@ export function Component(): ReactNode {
 
   return (
     <>
-      <title>MCP servers · Grey Mother</title>
+      <title>MCP servers · Forge</title>
       <Page />
     </>
   );

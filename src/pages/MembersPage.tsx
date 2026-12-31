@@ -690,7 +690,7 @@ export function Component() {
   if (!me) return null;
   return (
     <>
-      <title>Members · Grey Mother</title>
+      <title>Members · Forge</title>
       {canManage ? <Members me={me} /> : <ForAdmins />}
     </>
   );

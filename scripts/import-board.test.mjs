@@ -106,7 +106,7 @@ describe('mapTicket', () => {
       tags: [],
       priority: null,
       repositories: ['Grey-Mother/forge'],
-      dod: ['Imported from the Grey Mother board'],
+      dod: ['Imported from the Forge board'],
     });
   });
 
@@ -228,7 +228,7 @@ describe('repositories and done criteria', () => {
       'A client over its limit gets 429.',
       'Limits are shared.',
     ]);
-    expect(dodOf({ plan: '## Goal\nx' })).toEqual(['Imported from the Grey Mother board']);
+    expect(dodOf({ plan: '## Goal\nx' })).toEqual(['Imported from the Forge board']);
   });
 
   it('folds nested bullets into their parent item', () => {

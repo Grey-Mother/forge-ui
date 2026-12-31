@@ -543,7 +543,7 @@ export function Component() {
 
   return (
     <div className="mx-auto max-w-[1200px] px-7 pt-6 pb-6 max-sm:px-4 max-sm:pt-4.5">
-      <title>Home · Grey Mother</title>
+      <title>Home · Forge</title>
       <Greeting
         working={tickets.filter(Board.isWorking).length}
         spent={read.data?.spend.reduce((sum, d) => sum + d.cost_usd, 0)}

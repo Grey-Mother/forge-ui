@@ -2,7 +2,7 @@
   "name": "forge-ui",
   "version": "0.1.0",
   "private": true,
-  "description": "Web UI of Forge / GreyMother, the software factory",
+  "description": "Web UI of Forge, the software factory",
   "license": "Apache-2.0",
   "type": "module",
   "packageManager": "pnpm@11.29.0",

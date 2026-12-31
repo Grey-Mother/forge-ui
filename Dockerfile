@@ -8,9 +8,10 @@ COPY . .
 RUN pnpm build
 
 FROM nginxinc/nginx-unprivileged:1.29-alpine
-# Where nginx sends /api. The default is forge's Service in the Grey-Mother chart.
+# Where nginx sends /api. The default is forge's Service in the grey-mother chart.
 ENV FORGE_API_URL=http://forge:3000
-# Shown after "Grey Mother_" on the logo. Empty shows "forge". nginx does not start without the variable.
+# Whose forge this is, written into the page's company meta tag; the UI does not show it today.
+# nginx does not start without the variable.
 ENV COMPANY_NAME=
 # Not "auto": that starts a worker per CPU of the node, whatever the pod's limits are.
 RUN sed -i 's/^worker_processes .*/worker_processes 2;/' /etc/nginx/nginx.conf
