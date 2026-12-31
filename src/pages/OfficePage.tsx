@@ -1003,6 +1003,8 @@ function Office() {
       current.current = undefined;
     };
   }, [ticketId]);
+  // The gate whose decision is open over the office.
+  const [gateId, setGateId] = useState<string>();
   // The panel closes, so that the ticket can be seen being carried on.
   const onDecided = (id: string, decision?: GateDecision) => {
     if (decision) world?.stamp(id, decision);
@@ -1248,6 +1250,8 @@ function Office() {
                 key={ticket.id}
                 ticket={ticket}
                 read={read}
+                gateId={gateId}
+                onGate={setGateId}
                 changes={drafts.changes[ticket.gate?.id ?? ''] ?? ''}
                 onChanges={(text) => ticket.gate && writeChanges(ticket.gate.id, text)}
                 onPlan={() => show({ ticket: ticket.id, plan: '1' })}
