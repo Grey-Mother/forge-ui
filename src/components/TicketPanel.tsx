@@ -330,12 +330,15 @@ const FOOTER =
 /** The board's copy of a ticket, with what only its own read has once that is there. */
 type PanelTicket = TicketSummary & Pick<Partial<Ticket>, 'gates' | 'runs'>;
 
+/** Without a decision, the ticket was only started. */
+export type OnDecided = (rejected: boolean, decision?: GateDecision) => void;
+
 interface Deciding {
   /** What was typed so far under "Request changes" at the open gate. */
   changes: string;
   onChanges: (text: string) => void;
   onPlan?: () => void;
-  onDecided: (rejected: boolean) => void;
+  onDecided: OnDecided;
 }
 
 function mergeTip(ticket: PanelTicket): string {
@@ -378,11 +381,7 @@ const APPROVE: Record<GateKind, string> = {
  * Sends a person's decision to forge. A toast always says what came of it, since the ticket may be
  * closed or lose its gate meanwhile; a refusal also shows beside the buttons.
  */
-export function useDecision(
-  ticket: TicketSummary,
-  gate: OpenGate,
-  onDecided: (rejected: boolean) => void,
-) {
+export function useDecision(ticket: TicketSummary, gate: OpenGate, onDecided: OnDecided) {
   const { pending, refusal } = useSentDecision(gate.id);
   const problem: string | undefined = refusal && Board.plainReason(refusal.message, ticket);
   const decide = useDecideGate({
@@ -390,7 +389,7 @@ export function useDecision(
       const said: string = `${ticket.key}: ${CHOICES[gate.kind][status]?.done}.`;
       toast(now ? Board.moveOutcome(now, 'done') : said);
       // NOTE: a failed merge can be tried again, so its ticket stays open.
-      if (!now || !Board.mergeErrorOf(now)) onDecided(status === 'rejected');
+      if (!now || !Board.mergeErrorOf(now)) onDecided(status === 'rejected', status);
     },
     onError: ({ message }) => toast(`${ticket.key}: ${Board.plainReason(message, ticket)}`),
   });

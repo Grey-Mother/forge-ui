@@ -22,6 +22,7 @@ import {
 } from '../api/queries';
 import type {
   ArtifactSummary,
+  GateDecision,
   ListedArtifact,
   Pipeline,
   RunEvent,
@@ -41,6 +42,7 @@ import { editPlanDraft, useDrafts, writeChanges } from '../lib/drafts';
 import { cx } from '../lib/format';
 import { isStill, useMedia } from '../lib/media';
 import { NO_DRAFT } from '../lib/planComments';
+import { GATE_LABEL } from '../lib/pipeline';
 import { getPref, setPref, usePref } from '../lib/prefs';
 import { useEscape, useShortcut } from '../lib/shortcut';
 import {
@@ -54,6 +56,7 @@ import {
   type Member,
   type Room,
 } from '../office/cast';
+import type { Paper } from '../office/desk';
 import { momentsOf } from '../office/history';
 import { honoursOf } from '../office/honours';
 import { tourOf } from '../office/tour';
@@ -223,6 +226,7 @@ function useWorld(
   onPick: (pick?: Pick) => void,
   onHover: (pick?: Pick) => void,
   onShipped: (tickets: TicketSummary[]) => void,
+  onStand: () => void,
 ) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [world, setWorld] = useState<World>();
@@ -231,6 +235,7 @@ function useWorld(
   const pick = useEffectEvent(onPick);
   const hover = useEffectEvent(onHover);
   const ship = useEffectEvent(onShipped);
+  const stand = useEffectEvent(onStand);
 
   useEffect(() => {
     let made: World | undefined;
@@ -248,6 +253,7 @@ function useWorld(
           onHover: (p) => hover(p),
           onLock: setIsLocked,
           onShipped: (t) => ship(t),
+          onStand: () => stand(),
         },
         isStill(),
         { human: colorOf('--color-human'), ink: colorOf('--color-claude') },
@@ -714,7 +720,11 @@ function Hints({
   isAimed,
   sheet,
   isOnComputer,
+  isOnChair,
+  isSeated,
+  papers,
   onWalk,
+  onSit,
 }: {
   /** A panel takes the right side. */
   isBeside: boolean;
@@ -726,24 +736,35 @@ function Hints({
   sheet?: string;
   /** The mouse is on a computer. */
   isOnComputer: boolean;
+  /** The mouse is on your chair. */
+  isOnChair: boolean;
+  isSeated: boolean;
+  /** How many decisions lie on your desk. */
+  papers: number;
   onWalk: () => void;
+  /** Sits down, or stands up. */
+  onSit: () => void;
 }) {
   const hasMouse: boolean = useMedia('(pointer: fine)');
   const help: string = sheet
     ? `${sheet}: click to read`
     : isOnComputer
       ? 'Click to open the log'
-      : isAimed
-        ? `Click to see the work, E to slap${isWalking ? ' when close' : ''}`
-        : !isWalking
-          ? hasMouse
-            ? 'Drag to move, right-drag to turn, scroll to zoom'
-            : 'Drag to move, two fingers to turn and zoom'
-          : hasMouse
-            ? isLocked
-              ? 'W A S D to walk, E to slap who is close, Esc to free the mouse'
-              : 'W A S D to walk and look round, E to slap who is close'
-            : 'Tap the floor to walk, drag to look round';
+      : isOnChair
+        ? 'Click to sit down at your desk'
+        : isSeated
+          ? `${papers ? 'Click a paper to decide it' : 'Nothing waits for you'}, drag to look round${hasMouse ? ', W A S D to walk off' : ''}`
+          : isAimed
+            ? `Click to see the work, E to slap${isWalking ? ' when close' : ''}`
+            : !isWalking
+              ? hasMouse
+                ? 'Drag to move, right-drag to turn, scroll to zoom'
+                : 'Drag to move, two fingers to turn and zoom'
+              : hasMouse
+                ? isLocked
+                  ? 'W A S D to walk, E to slap who is close, Esc to free the mouse'
+                  : 'W A S D to walk and look round, E to slap who is close'
+                : 'Tap the floor to walk, drag to look round';
 
   return (
     <div
@@ -752,14 +773,20 @@ function Hints({
         isBeside && 'right-[440px]',
       )}
     >
-      <button
-        type="button"
-        onClick={onWalk}
-        className="tk-btn tk-pri pointer-events-auto shadow-lift"
-      >
-        {isWalking ? 'Back to the whole floor' : 'Walk in'}
-        {hasMouse && <kbd className="tk-kbd">F</kbd>}
-      </button>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onWalk}
+          className="tk-btn tk-pri pointer-events-auto shadow-lift"
+        >
+          {isWalking ? 'Back to the whole floor' : 'Walk in'}
+          {hasMouse && <kbd className="tk-kbd">F</kbd>}
+        </button>
+        <button type="button" onClick={onSit} className="tk-btn tk-pop pointer-events-auto">
+          {isSeated ? 'Stand up' : 'Sit at your desk'}
+          {hasMouse && <kbd className="tk-kbd">B</kbd>}
+        </button>
+      </div>
       {/* On a phone the three ways to watch are here. */}
       <p
         className={cx(
@@ -800,6 +827,8 @@ function Office() {
   const isNarrow: boolean = useMedia('(max-width: 699px)');
   const [hovered, setHovered] = useState<Pick>();
   const [isWalking, setIsWalking] = useState(false);
+  /** In your chair. That counts as walking too. */
+  const [isSeated, setIsSeated] = useState(false);
   const [shipped, setShipped] = useState<TicketSummary[]>([]);
   const isMuted: boolean = usePref('sound') === 'off';
   const [doing, setDoing] = useState<ReadonlyMap<string, Doing>>(new Map());
@@ -825,6 +854,10 @@ function Office() {
       return undefined;
     }
     if (!pick) return ticketId || agentKey || isLibrary ? show() : undefined;
+    if (pick.kind === 'chair') {
+      setIsWalking(true);
+      return setIsSeated(true);
+    }
     if (pick.kind === 'library') return show({ library: '1' });
     if (pick.kind === 'artifact') return openArtifact(pick.id);
     const member: Member | undefined =
@@ -842,6 +875,7 @@ function Office() {
     setHovered,
     // A replay says itself what shipped.
     (landed) => mode !== 'replay' && setShipped(landed),
+    () => setIsSeated(false),
   );
 
   const ticket: TicketSummary | undefined = tickets.find(({ id }) => id === ticketId);
@@ -864,6 +898,10 @@ function Office() {
     .toSorted((a, b) => (a.gate?.created ?? '9').localeCompare(b.gate?.created ?? '9'));
 
   useEffect(() => world?.setDark(isDark), [world, isDark]);
+  useEffect(() => {
+    if (isSeated) world?.sit();
+    else world?.stand();
+  }, [world, isSeated]);
   const cut: number = past?.cut ?? NOW;
   const lastCut = useRef(NOW);
   useEffect(() => {
@@ -882,6 +920,26 @@ function Office() {
   }, [world, cast, cut]);
   useBoards(world, stage, cast, shown);
   useNumbers(world, stage);
+  const papers: Paper[] = past
+    ? []
+    : waiting.flatMap(({ id, key, title, gate }) =>
+        gate
+          ? [
+              {
+                id: gate.id,
+                ticketId: id,
+                key,
+                title,
+                asks: GATE_LABEL[gate.kind],
+                since: gate.created,
+              },
+            ]
+          : [],
+      );
+  // NOTE: a new list each time; a paper itself knows when nothing on it changed.
+  useEffect(() => {
+    if (world && stage === 'ready') world.setPapers(papers);
+  });
   const history = useHistory(tickets, weekAgo, stage === 'ready').data;
   const trouble = useTrouble(world, stage, tickets, inFull, !!past, now);
   useEffect(() => {
@@ -935,7 +993,8 @@ function Office() {
   };
 
   // The panel closes, so that the ticket can be seen being carried on.
-  const onDecided = (id: string) => {
+  const onDecided = (id: string, decision?: GateDecision) => {
+    if (decision) world?.stamp(id, decision);
     show();
     setTimeout(() => world?.watch(id), 400);
   };
@@ -950,12 +1009,19 @@ function Office() {
     if (isWalking) world.rise();
     else world.walk();
     setIsWalking(!isWalking);
+    setIsSeated(false);
+  };
+  const toggleSeat = () => {
+    if (!world || stage !== 'ready' || mode) return;
+    setIsWalking(true);
+    setIsSeated(!isSeated);
   };
   const leaveMode = () => {
     show();
     if (mode) world?.lookOver();
   };
   useShortcut('f', toggleWalk);
+  useShortcut('b', toggleSeat);
   const toggleSound = () => setPref('sound', isMuted ? '' : 'off');
   useShortcut('m', toggleSound);
   const holderOf = (id?: string): string | undefined =>
@@ -973,6 +1039,7 @@ function Office() {
   useEscape(() => {
     if (isReaderOpen && ticketId) show({ ticket: ticketId });
     else if (isOpen || mode) leaveMode();
+    else if (isSeated) toggleSeat();
     else if (isWalking) toggleWalk();
   });
 
@@ -1139,6 +1206,10 @@ function Office() {
                 isAimed={!!aimedAt}
                 sheet={sheet?.name}
                 isOnComputer={hovered?.kind === 'computer'}
+                isOnChair={hovered?.kind === 'chair'}
+                isSeated={isSeated}
+                papers={papers.length}
+                onSit={toggleSeat}
                 onWalk={toggleWalk}
               />
             )}
@@ -1157,7 +1228,7 @@ function Office() {
                 changes={drafts.changes[ticket.gate?.id ?? ''] ?? ''}
                 onChanges={(text) => ticket.gate && writeChanges(ticket.gate.id, text)}
                 onPlan={() => show({ ticket: ticket.id, plan: '1' })}
-                onDecided={() => onDecided(ticket.id)}
+                onDecided={(_, decision) => onDecided(ticket.id, decision)}
                 onClose={() => show()}
               >
                 {read.ticket && <Logs ticket={read.ticket} />}
@@ -1229,9 +1300,9 @@ function Office() {
           artifact={plan}
           draft={drafts.plans[ticket.id] ?? NO_DRAFT}
           onDraft={editPlanDraft(ticket.id)}
-          onDecided={() => {
+          onDecided={(_, decision) => {
             editPlanDraft(ticket.id)(() => NO_DRAFT);
-            onDecided(ticket.id);
+            onDecided(ticket.id, decision);
           }}
           onClose={() => show({ ticket: ticket.id })}
         />

@@ -34,11 +34,12 @@ import dayUrl from './assets/day.webp?url';
 import nightUrl from './assets/night.webp?url';
 import officeUrl from './assets/office.glb?url';
 import peopleUrl from './assets/people.glb?url';
-import type { TicketSummary } from '../api/types';
+import type { GateDecision, TicketSummary } from '../api/types';
 import { getPref } from '../lib/prefs';
 import { isTyping } from '../lib/shortcut';
 import type { Cast, Doing } from './cast';
 import { Cups } from './cups';
+import { Desk, type Paper } from './desk';
 import { Director, type Actor } from './director';
 import { Eye } from './eye';
 import { DEPTH, WIDTH, placesOf } from './floor';
@@ -60,7 +61,9 @@ export type Pick =
   | { kind: 'ticket'; id: string }
   | { kind: 'artifact'; id: string }
   /** The whiteboard itself. */
-  | { kind: 'library' };
+  | { kind: 'library' }
+  /** Yours. */
+  | { kind: 'chair' };
 
 interface Events {
   onPick: (pick?: Pick) => void;
@@ -68,6 +71,8 @@ interface Events {
   /** The mouse moves the view, or is free again. */
   onLock: (isLocked: boolean) => void;
   onShipped: (tickets: TicketSummary[]) => void;
+  /** You walked off from your chair. */
+  onStand: () => void;
 }
 
 /** The most light a texel of the baked maps can hold: models/office.py writes its square root. */
@@ -149,6 +154,7 @@ export class World {
   /** What each of them is heard doing, and until when. */
   private readonly atDesk = new WeakMap<Person, { stop?: () => void; until: number }>();
   private cups?: Cups;
+  private readonly desk = new Desk();
   private sheets: Sheet[] = [];
   /** Over the sheet that is pointed at. */
   private readonly shade = new Mesh(
@@ -222,6 +228,7 @@ export class World {
     this.addOffice(office.scene, day, night);
     this.addShell();
     this.addScreens();
+    this.scene.add(this.desk.root);
     this.addMarks();
     const roomLight: Texture = this.roomLight();
     this.crowd = new Crowd(people.scene, this.scene, roomLight);
@@ -370,6 +377,36 @@ export class World {
     this.eye.walk(this.selected && this.pointOf(this.selected));
     // NOTE: an open panel needs the mouse; closing it gives the mouse to the view.
     if (!this.isCovered) this.lock();
+  }
+
+  /** In your chair the mouse stays free, to pick up papers; a drag looks round. */
+  sit(): void {
+    const [chair] = placesOf('chief');
+    if (!chair) return;
+    this.eye.sit(chair);
+    this.unlock();
+  }
+
+  stand(): void {
+    if (!this.eye.isSeated) return;
+    this.eye.stand();
+    if (!this.isCovered) this.lock();
+  }
+
+  setPapers(papers: readonly Paper[]): void {
+    this.desk.set(papers);
+  }
+
+  stamp(ticketId: string, decision: GateDecision): void {
+    if (this.desk.stamp(ticketId, decision)) this.sound.stamp();
+  }
+
+  /** The ticket whose paper you hold: the one that is open, or else the one you point at. */
+  private get held(): string | undefined {
+    if (!this.eye.isSeated) return undefined;
+    const pick: Pick | undefined = this.selected ?? this.hovered;
+
+    return pick?.kind === 'ticket' ? pick.id : undefined;
   }
 
   rise(): void {
@@ -653,6 +690,7 @@ export class World {
     this.lookOn(dt);
     this.eye.update(dt);
     this.eye.camera.updateMatrixWorld();
+    this.desk.update(dt, this.eye.camera, this.held, this.isStill);
     this.hand?.update(dt, this.eye.camera);
     const landed: TicketSummary[] = this.director?.landed() ?? [];
     if (landed.length) this.celebrate(landed);
@@ -689,6 +727,7 @@ export class World {
     this.sun.intensity = 3.2 + (0.22 - 3.2) * n;
     // Paper does not shine at night, as a screen does.
     this.screens.get('board:library')?.[0]?.mesh.material.color.setScalar(1 - n * 0.42);
+    this.desk.brightness = 1 - n * 0.42;
     this.sun.color.set('#ffedd2').lerp(new Color('#9db4ff'), n);
     if (this.crowd) this.crowd.brightness = 1 + (0.42 - 1) * n;
     if (this.cups) this.cups.brightness = 1 + (0.42 - 1) * n;
@@ -824,6 +863,11 @@ export class World {
   }
 
   private pointOf(pick: Pick): Vector3 | undefined {
+    if (pick.kind === 'chair') {
+      const [{ x, z } = { x: 0, z: 0 }] = placesOf('chief');
+
+      return new Vector3(x, 0, z + 0.2);
+    }
     if (pick.kind === 'member' || pick.kind === 'computer')
       return this.director?.actors.get(pick.key)?.position;
 
@@ -920,7 +964,7 @@ export class World {
         if (!pick && eye.isWalking) {
           if (this.isCovered) this.events.onPick();
           // NOTE: a finger has no keys to walk with.
-          else if (e.pointerType === 'touch') this.stepTo(e);
+          else if (e.pointerType === 'touch' && !eye.isSeated) this.stepTo(e);
           if (e.pointerType === 'mouse' && !this.isLocked) this.lock();
         } else if (room) this.lookAtRoom(room);
         else this.events.onPick(pick);
@@ -957,8 +1001,10 @@ export class World {
           document.querySelector('dialog[open]')
         )
           return;
+        const wasSeated: boolean = eye.isSeated;
         if (!eye.press(e.code, true)) return;
         e.preventDefault();
+        if (wasSeated && !eye.isSeated) this.events.onStand();
         // Whoever walks on wants to look round again.
         if (!e.repeat && !this.selected) this.lock();
       },
@@ -977,7 +1023,7 @@ export class World {
 
   /** Gives the mouse to the view. */
   private lock(isAgain = false): void {
-    if (this.isLocked || !matchMedia('(pointer: fine)').matches) return;
+    if (this.isLocked || this.eye.isSeated || !matchMedia('(pointer: fine)').matches) return;
     this.isLooking = true;
     // NOTE: a browser refuses for a second after Esc, and some always do.
     Promise.resolve(this.canvas.requestPointerLock()).catch(() => {
@@ -1051,6 +1097,15 @@ export class World {
         size,
       );
     }
+
+    const [chair] = placesOf('chief');
+    if (chair && !this.eye.isSeated) {
+      const [x, z] = [chair.x, chair.z + 0.25];
+      offer({ kind: 'chair' }, new Vector3(x, 0.35, z), new Vector3(x, 1.05, z), 0.3);
+    }
+    const paper = this.desk.hit(this.raycaster);
+    if (paper && paper.far < (best?.far ?? Infinity))
+      best = { pick: { kind: 'ticket', id: paper.ticketId }, far: paper.far };
 
     const board: Mesh | undefined = this.screens.get('board:library')?.[0]?.mesh;
     const sides: Mesh[] = board ? [board, ...(board.children as Mesh[])] : [];

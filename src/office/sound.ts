@@ -16,6 +16,7 @@ import slap2 from './assets/slap2.mp3?url';
 import slap3 from './assets/slap3.mp3?url';
 import slap4 from './assets/slap4.mp3?url';
 import slap5 from './assets/slap5.mp3?url';
+import stamp from './assets/stamp.mp3?url';
 import sweep1 from './assets/sweep1.mp3?url';
 import sweep2 from './assets/sweep2.mp3?url';
 import sweep3 from './assets/sweep3.mp3?url';
@@ -120,6 +121,10 @@ export class Sound {
     this.play(SLAPS[this.turns.slap++ % SLAPS.length]!, 0.9, wait);
   }
 
+  stamp(): void {
+    this.play(stamp, 0.8, 0.12);
+  }
+
   /** A hand through the air. */
   whoosh(): void {
     this.play(swish, 0.7, 0.05);
@@ -148,7 +153,7 @@ export class Sound {
       this.records.set(url, await context.decodeAudioData(file));
     };
     await Promise.all(
-      [swish, popper, truck, SLAPS, CHEERS, SWEEPS, TYPING, CLICKS, SIPS].flat().map(read),
+      [swish, popper, truck, stamp, SLAPS, CHEERS, SWEEPS, TYPING, CLICKS, SIPS].flat().map(read),
     );
   }
 

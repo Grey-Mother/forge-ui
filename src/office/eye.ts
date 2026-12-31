@@ -5,6 +5,9 @@ import { MapControls } from 'three/addons/controls/MapControls.js';
 import { DEPTH, WIDTH, pathBetween, slide, standNear, type Point } from './floor';
 
 const EYE_Y = 1.42;
+/** In your chair: how high your eyes are, and how far down they look, at the desk and who waits. */
+const SEAT_Y = 1.2;
+const SEAT_PITCH = -0.4;
 const WALK_FOV = 64;
 const OVER_FOV = 30;
 const FLIGHT_S = 1.25;
@@ -41,6 +44,8 @@ const WALK_KEYS: Partial<Record<string, [forward: number, right: number, turn: n
 export class Eye {
   readonly camera = new PerspectiveCamera(OVER_FOV, 1, 0.05, 160);
   isWalking = false;
+  /** In your chair, which counts as on foot: a step stands you up. */
+  isSeated = false;
   /** On a tour or on TV: the camera glides, and never stands quite still. */
   isCalm = false;
   private turns = 1;
@@ -126,9 +131,32 @@ export class Eye {
     this.controls.enabled = false;
   }
 
+  sit({ x, z }: Point): void {
+    this.fly();
+    this.at.set(x, SEAT_Y, z);
+    this.yaw = 0;
+    this.pitch = SEAT_PITCH;
+    this.path = [];
+    this.keys.clear();
+    this.isWalking = true;
+    this.isSeated = true;
+    this.controls.enabled = false;
+  }
+
+  /** Up, and beside the chair. */
+  stand(): void {
+    if (!this.isSeated) return;
+    this.fly();
+    const { x, z }: Point = standNear({ x: this.at.x + 0.8, z: this.at.z + 0.2 });
+    this.at.set(x, EYE_Y, z);
+    this.pitch = -0.05;
+    this.isSeated = false;
+  }
+
   /** Back up, over where you stood. */
   rise(): void {
     this.fly();
+    this.isSeated = false;
     this.isWalking = false;
     this.controls.enabled = true;
     this.keys.clear();
@@ -152,13 +180,15 @@ export class Eye {
     if (isDown) this.keys.add(code);
     else this.keys.delete(code);
     if (isDown && WALK_KEYS[code]) this.path = [];
+    const [forward, right] = WALK_KEYS[code] ?? [0, 0];
+    if (isDown && (forward || right)) this.stand();
 
     return true;
   }
 
   /** Closes in on someone within `seconds`, as far as an arm. */
   lungeAt(to: Point, seconds: number): void {
-    if (this.isWalking && !this.isStill) this.lunge = { to, left: seconds };
+    if (this.isWalking && !this.isSeated && !this.isStill) this.lunge = { to, left: seconds };
   }
 
   release(): void {
@@ -226,6 +256,14 @@ export class Eye {
       turn += t;
     }
     this.yaw += turn * TURN_S * dt;
+    if (this.isSeated) {
+      this.hasStepped = false;
+      this.camera.position.copy(this.at);
+      this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+      this.camera.fov = WALK_FOV;
+      this.blend(dt);
+      return;
+    }
     const { x, z } = this.at;
     const by: number = STEP_S * (isFast ? 1.9 : 1) * dt;
     let next: Point = { x, z };

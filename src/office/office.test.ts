@@ -1,3 +1,4 @@
+import { placed } from './desk';
 import { describe, expect, it } from 'vitest';
 import type { Pipeline, PipelineAgent, RunEvent, TicketSummary } from '../api/types';
 import { castOf, doingIn, reportsIn, type Cast, type Room } from './cast';
@@ -237,4 +238,14 @@ it('reads Markdown as plain lines', () => {
     { isHead: false, text: 'Fast api docs' },
     { isHead: false, text: '• one' },
   ]);
+});
+
+describe('your desk', () => {
+  it('keeps each paper where it lies, and gives a free place to the next in line', () => {
+    const papers = ['a', 'b', 'c'].map((id) => ({ id }));
+    const ids = (list: ({ id: string } | undefined)[]) => list.map((paper) => paper?.id);
+    expect(ids(placed([undefined, undefined], papers))).toEqual(['a', 'b']);
+    expect(ids(placed(['a', 'b'], papers.slice(1)))).toEqual(['c', 'b']);
+    expect(ids(placed(['a', 'b'], papers.slice(2)))).toEqual(['c', undefined]);
+  });
 });

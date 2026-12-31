@@ -1,6 +1,8 @@
 // What the screens on the desks and the walls show, drawn on canvases.
 import { CanvasTexture, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace } from 'three';
 import { ARTIFACT_LABEL } from '../lib/artifacts';
+import { ago } from '../lib/format';
+import type { Paper } from './desk';
 import type { Place } from './floor';
 import { boxOf, type Box, type Sheet } from './library';
 
@@ -55,6 +57,14 @@ const WHITE = '#f3f1ea';
 const PAPER = '#fffefb';
 const PEN = '#2a2b31';
 const PENCIL = '#7b7c85';
+/** Darker than on a screen, as it is ink on paper. */
+const STAMP_INK: Record<Tone, string> = {
+  work: '#b4552f',
+  wait: '#c2590f',
+  stuck: '#c0393d',
+  done: '#2f7d3a',
+  idle: PENCIL,
+};
 const SHEET_TONE: Record<Sheet['type'], string> = {
   plan: '#1f8296',
   design: '#c2477f',
@@ -300,6 +310,52 @@ export class Screen {
     c.beginPath();
     c.arc(x + w / 2, y + 0.004 * m, 0.013 * m, 0, Math.PI * 2);
     c.fill();
+  }
+
+  /** What you are asked to decide, on paper. */
+  paper({ key, title, asks, since }: Paper, stamp?: { word: string; tone: Tone }): void {
+    const waits: string = ago(since).replace(/ ago$/, '');
+    this.draw(JSON.stringify([key, title, asks, waits, stamp]), (c, w, h) => {
+      const pad: number = w * 0.09;
+      const wide: number = w - pad * 2;
+      c.fillStyle = PAPER;
+      c.fillRect(0, 0, w, h);
+      c.fillStyle = TONES.wait;
+      c.fillRect(0, 0, w, h * 0.022);
+      c.fillStyle = PENCIL;
+      c.font = `500 ${w * 0.062}px ${MONO}`;
+      c.fillText(key, pad, h * 0.105);
+      c.fillStyle = PEN;
+      c.font = `600 ${w * 0.105}px ${SANS}`;
+      c.fillText(asks, pad, h * 0.2, wide);
+      c.fillStyle = '#dcd8cd';
+      c.fillRect(pad, h * 0.235, wide, 2);
+      c.fillStyle = PEN;
+      c.font = `500 ${w * 0.082}px ${SANS}`;
+      wrap(c, title, wide, 5).forEach((line, i) => c.fillText(line, pad, h * (0.315 + i * 0.075)));
+      c.fillStyle = PENCIL;
+      c.font = `${w * 0.056}px ${SANS}`;
+      c.fillText(waits === 'just now' ? 'Just came in' : `Waiting ${waits}`, pad, h * 0.94);
+      if (!stamp) return;
+      c.save();
+      c.translate(w * 0.52, h * 0.7);
+      c.rotate(-0.2);
+      c.globalAlpha = 0.88;
+      c.font = `700 ${w * 0.13}px ${SANS}`;
+      c.textAlign = 'center';
+      const half: number = c.measureText(stamp.word).width / 2 + w * 0.05;
+      c.strokeStyle = c.fillStyle = STAMP_INK[stamp.tone];
+      c.lineWidth = w * 0.016;
+      c.strokeRect(-half, -w * 0.115, half * 2, w * 0.19);
+      c.fillText(stamp.word, 0, w * 0.027);
+      c.restore();
+    });
+  }
+
+  dispose(): void {
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
+    this.texture.dispose();
   }
 
   /** A few big words, as on your own screen. */
