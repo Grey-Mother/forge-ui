@@ -145,6 +145,7 @@ describe('filters', () => {
       q: 'rate limit',
       scope: 'waiting',
       closed: true,
+      epic: ['GM-6', 'GM-7'],
       user: ['maya', 'theo'],
       tag: ['a&b'],
       priority: ['high'],
@@ -156,6 +157,42 @@ describe('filters', () => {
     expect(params.get('view')).toBe('pipeline');
     expect(Board.writeFilter(params, Board.NO_FILTER).toString()).toBe('view=pipeline');
     expect(Board.readFilter(new URLSearchParams('scope=nonsense')).scope).toBe('all');
+  });
+
+  it('narrows to the tasks of the picked epics, and to an epic itself', () => {
+    const epic: TicketSummary = epicTicket();
+    const task: TicketSummary = taskOf(epic, 1);
+    const other: TicketSummary = taskOf(epicTicket({ key: 'GM-7' }), 1);
+    const shown = (keys: string[]): string[] =>
+      [epic, task, other, ticket()]
+        .filter((t) => Board.matchesFilter(t, { epic: keys }))
+        .map(({ key }) => key);
+
+    expect(shown(['GM-6'])).toEqual(['GM-6', 'GM-61']);
+    expect(shown(['GM-6', 'GM-7'])).toEqual(['GM-6', 'GM-61', 'GM-71']);
+    expect(shown(['GM-999'])).toEqual([]);
+    expect(shown([])).toHaveLength(4);
+  });
+
+  it('picks one epic alone, and lets it go when it was alone', () => {
+    const picked = (epic: string[]): string[] =>
+      Board.pickEpic({ ...Board.NO_FILTER, epic }, 'GM-6').epic;
+
+    expect(picked([])).toEqual(['GM-6']);
+    expect(picked(['GM-7'])).toEqual(['GM-6']);
+    expect(picked(['GM-6', 'GM-7'])).toEqual(['GM-6']);
+    expect(picked(['GM-6'])).toEqual([]);
+  });
+
+  it('finds the tasks of an epic by its key', () => {
+    const task: TicketSummary = taskOf(epicTicket(), 1, { key: 'GM-90' });
+    expect(Board.matchesFilter(task, { q: 'gm-6' })).toBe(true);
+    expect(Board.matchesFilter({ ...task, parent: undefined }, { q: 'gm-6' })).toBe(false);
+  });
+
+  it('leaves epics out of the filter menu and of its count', () => {
+    expect(Board.MENU_FACETS).toEqual(['user', 'tag', 'priority', 'risk', 'org']);
+    expect(Board.filterCount({ ...Board.NO_FILTER, epic: ['GM-6'], tag: ['api'] })).toBe(1);
   });
 
   it('matches creator, tag and search text', () => {

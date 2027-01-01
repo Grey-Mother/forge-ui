@@ -642,8 +642,13 @@ export type Scope = (typeof SCOPES)[number];
 const isScope = (value: string | null): value is Scope => SCOPES.some((s) => s === value);
 
 /** What a filter can narrow. Values of one facet add up; different facets narrow each other. */
-export const FACETS = ['user', 'tag', 'priority', 'risk', 'org'] as const;
+export const FACETS = ['epic', 'user', 'tag', 'priority', 'risk', 'org'] as const;
 export type Facet = (typeof FACETS)[number];
+
+export const isEpicFacet = (facet: Facet): boolean => facet === 'epic';
+
+/** What the filter menu offers. Epics have a list of their own, above the board. */
+export const MENU_FACETS: readonly Facet[] = FACETS.filter((facet) => !isEpicFacet(facet));
 
 export interface TicketFilter extends Record<Facet, string[]> {
   q: string;
@@ -652,8 +657,16 @@ export interface TicketFilter extends Record<Facet, string[]> {
   closed: boolean;
 }
 
+/** The epic a ticket belongs to: its parent, or itself. */
+function epicKeysOf(t: TicketSummary): string[] {
+  if (t.parent) return [t.parent.key];
+
+  return isEpic(t) ? [t.key] : [];
+}
+
 /** A ticket's values of each facet. Forge counts a ticket without a risk as the highest level. */
 export const FACET_VALUES: Record<Facet, (t: TicketSummary) => string[]> = {
+  epic: epicKeysOf,
   user: (t) => [t.user_id],
   tag: (t) => t.tags,
   priority: (t) => (t.priority ? [t.priority] : []),
@@ -669,6 +682,7 @@ export function readFilter(params: URLSearchParams): TicketFilter {
     q: params.get('q') ?? '',
     scope: isScope(scope) ? scope : 'all',
     closed: params.has('closed'),
+    epic: params.getAll('epic'),
     user: params.getAll('user'),
     tag: params.getAll('tag'),
     priority: params.getAll('priority'),
@@ -701,6 +715,16 @@ export function toggleFacet(filter: TicketFilter, facet: Facet, value: string): 
   return { ...filter, [facet]: values };
 }
 
+/** Whether that epic is the only one picked. */
+export const isOnlyEpic = ({ epic }: Pick<TicketFilter, 'epic'>, key: string): boolean =>
+  epic.length === 1 && epic.includes(key);
+
+/** `filter` with that epic alone, or with every epic again when it was. */
+export const pickEpic = (filter: TicketFilter, key: string): TicketFilter => ({
+  ...filter,
+  epic: isOnlyEpic(filter, key) ? [] : [key],
+});
+
 /** Whether forge or a person is on the ticket right now. */
 export const isActive = (t: Pick<TicketSummary, 'status'>): boolean =>
   t.status === 'in_progress' || t.status === 'waiting';
@@ -712,9 +736,9 @@ export function inScope(t: TicketSummary, scope: Scope, me: string): boolean {
   return true;
 }
 
-/** How many values the filter's facets hold: search, scope and closed left out. */
+/** How many values the filter menu's facets hold: search, scope, closed and epics left out. */
 export const filterCount = (f: TicketFilter): number =>
-  FACETS.reduce((n, facet) => n + f[facet].length, 0);
+  MENU_FACETS.reduce((n, facet) => n + f[facet].length, 0);
 
 export const wordsOf = (q: string): string[] => q.toLowerCase().split(/\s+/).filter(Boolean);
 
@@ -725,7 +749,8 @@ const nameHas = (name: string, word: string): boolean =>
   );
 
 /**
- * What holds every one of the words: the ticket's own text, or that and who created it. The search
+ * What holds every one of the words: the ticket's own text with its epic's key, or that and who
+ * created it. The search
  * and the board both ask here, so what one counts the other shows.
  */
 export function foundBy(
@@ -733,7 +758,8 @@ export function foundBy(
   words: string[],
   nameOf: (email: string) => string = String,
 ): 'text' | 'creator' | undefined {
-  const text: string = [t.key, t.title, t.description, ...t.tags].join('\n').toLowerCase();
+  const texts: string[] = [t.key, t.title, t.description, ...t.tags, t.parent?.key ?? ''];
+  const text: string = texts.join('\n').toLowerCase();
   const left: string[] = words.filter((word) => !text.includes(word));
   if (!left.length) return 'text';
   const creator: string = `${nameOf(t.user_id)} ${t.user_id}`;

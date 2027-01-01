@@ -2803,3 +2803,59 @@ describe('what a new ticket waits for', () => {
     expect(screen.queryByRole('combobox', PICKER)).toBeNull();
   });
 });
+
+describe('epics', () => {
+  const EPIC: TicketSummary = epicTicket({ id: 'epic-6' });
+  const OTHER: TicketSummary = epicTicket({ key: 'GM-7', title: 'Audit log export', id: 'epic-7' });
+  const TASKS: TicketSummary[] = [
+    taskOf(EPIC, 1, { title: 'Read the export' }),
+    taskOf(EPIC, 2, { title: 'Map the fields', station: 'intake', status: 'ready' }),
+    taskOf(OTHER, 1, { title: 'Write the file' }),
+  ];
+  const ALL: TicketSummary[] = [EPIC, OTHER, ...TASKS, ...TICKETS];
+
+  const answerWith = (data: TicketSummary[]): void => {
+    const metadata = { ...LIST.metadata, total: data.length };
+    vi.mocked(fetch).mockImplementation((url) =>
+      Promise.resolve(new Response(JSON.stringify(isList(url) ? { metadata, data } : reply))),
+    );
+  };
+  /** The titles of the cards on the board, or of the rows of the list view. */
+  const shownTitles = (): string[] =>
+    screen.getAllByRole('heading', { level: 3 }).map(({ textContent }) => textContent);
+
+  beforeEach(() => answerWith(ALL));
+
+  it('shows only the tasks of the epics in the URL, each with a chip that says its title', async () => {
+    const user: User = userEvent.setup();
+    renderBoard('/?epic=GM-6&epic=GM-7');
+    const chip: HTMLElement = await screen.findByRole('button', {
+      name: 'Remove the epic filter GM-7 Audit log export',
+    });
+    expect(chip).toHaveAttribute('title', 'Audit log export');
+    expect(shownTitles()).toEqual(
+      expect.arrayContaining(['Read the export', 'Map the fields', 'Write the file']),
+    );
+    expect(screen.queryByText('Retry webhooks')).not.toBeInTheDocument();
+    await user.click(chip);
+    expect(address()).toBe('?epic=GM-6');
+    expect(screen.queryByText('Write the file')).not.toBeInTheDocument();
+  });
+
+  it('shows no ticket for an epic it does not know, and a chip to drop it', async () => {
+    const user: User = userEvent.setup();
+    renderBoard('/?epic=GM-999');
+    await user.click(await screen.findByRole('button', { name: 'Remove the epic filter GM-999' }));
+    expect(address()).toBe('');
+    expect(screen.getByText('Retry webhooks')).toBeInTheDocument();
+  });
+
+  it('leaves epics out of the filter menu', async () => {
+    const user: User = userEvent.setup();
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: 'Filter' }));
+    const menu = within(screen.getByRole('dialog', { name: 'Filter the board' }));
+    expect(menu.getByRole('group', { name: 'creator' })).toBeInTheDocument();
+    expect(menu.queryByRole('group', { name: 'epic' })).not.toBeInTheDocument();
+  });
+});

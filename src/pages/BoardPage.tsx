@@ -1294,6 +1294,7 @@ function TicketBoard() {
   const body = useRef<HTMLDivElement>(null);
   const sky = useRef<HTMLDivElement>(null);
   const { isShown, shown, filtered, counts } = useShown(tickets, filter);
+  const epics: TicketSummary[] = tickets.filter(Board.isEpic);
   const beside: Beside = useBeside(tickets, view);
   const { open, plan, isReaderOpen } = beside;
   const answers: Answers = useAnswers(page, sky, view, drafts.ticket);
@@ -1321,6 +1322,7 @@ function TicketBoard() {
         <BoardToolbar
           covered={isReaderOpen}
           tickets={tickets}
+          epics={epics}
           filter={filter}
           onFilter={setFilter}
           pipeline={pipeline}

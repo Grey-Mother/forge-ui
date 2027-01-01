@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNameOf } from '../api/queries';
 import { PRIORITIES, RISK_LEVELS, type TicketSummary } from '../api/types';
 import * as Board from '../lib/board';
@@ -16,6 +16,7 @@ const SCOPE_LABEL: Record<Board.Scope, string> = {
 };
 
 const FACET_LABEL: Record<Board.Facet, string> = {
+  epic: 'epic',
   user: 'creator',
   tag: 'tag',
   priority: 'priority',
@@ -39,6 +40,7 @@ interface Covered {
 /** The board's header: how the tickets are spread, and what to show of them. */
 export function BoardToolbar({
   tickets,
+  epics,
   filter,
   onFilter,
   pipeline,
@@ -49,6 +51,8 @@ export function BoardToolbar({
 }: Filtering &
   Covered & {
     tickets: TicketSummary[];
+    /** Every epic, for the titles of the picked ones. */
+    epics: TicketSummary[];
     pipeline: boolean;
     onPipeline: (on: boolean) => void;
     /** Left out for someone who can only read. */
@@ -60,7 +64,7 @@ export function BoardToolbar({
       <div className="flex max-w-[560px] min-w-0 flex-auto flex-col gap-[9px]">
         <div className="flex min-w-0 items-center gap-3.5">
           <h1 className="text-display flex-none font-bold">Tickets</h1>
-          <FilterChips filter={filter} onFilter={onFilter} />
+          <FilterChips epics={epics} filter={filter} onFilter={onFilter} />
         </div>
         <Spread counts={counts} />
       </div>
@@ -207,10 +211,39 @@ function useFacetText(): (facet: Board.Facet, value: string) => string {
   };
 }
 
-/** The picked filters, each a click from gone. */
-function FilterChips({ filter, onFilter }: Filtering) {
+interface Picked {
+  facet: Board.Facet;
+  value: string;
+  /** What the value stands for, where the value alone does not say it. */
+  title?: string;
+}
+
+/** What one picked value says. */
+function ChipText({ facet, value, title }: Picked): ReactNode {
   const textOf = useFacetText();
-  const picked = Board.FACETS.flatMap((facet) => filter[facet].map((value) => ({ facet, value })));
+  const text: string = textOf(facet, value);
+
+  return (
+    <>
+      {facet === 'user' && 'By '}
+      {text}
+      {title && <span className="max-w-[150px] truncate">{title}</span>}
+      {facet === 'priority' && ' priority'}
+    </>
+  );
+}
+
+/** The picked filters, each a click from gone. */
+function FilterChips({ epics, filter, onFilter }: Filtering & { epics: TicketSummary[] }) {
+  const textOf = useFacetText();
+  const titles: Map<string, string> = new Map(epics.map((t) => [t.key, t.title]));
+  const picked: Picked[] = Board.FACETS.flatMap((facet) =>
+    filter[facet].map((value) => ({
+      facet,
+      value,
+      ...(Board.isEpicFacet(facet) && { title: titles.get(value) }),
+    })),
+  );
   if (!picked.length && !filter.closed) return null;
   const chip: string =
     'bg-panel2 hover:text-ink inline-flex h-[26px] flex-none items-center gap-[7px] rounded-md pr-2 pl-2.5 text-[12.5px] font-medium whitespace-nowrap';
@@ -218,18 +251,16 @@ function FilterChips({ filter, onFilter }: Filtering) {
   return (
     <div className="flex h-[26px] w-0 min-w-0 flex-auto items-center gap-1.5">
       <div className="-m-1 flex min-w-0 gap-1.5 overflow-x-auto p-1 [scrollbar-width:none]">
-        {picked.map(({ facet, value }) => (
+        {picked.map(({ facet, value, title }) => (
           <button
             key={`${facet}:${value}`}
             type="button"
             className={chip}
-            aria-label={`Remove the ${FACET_LABEL[facet]} filter ${textOf(facet, value)}`}
-            title={value}
+            aria-label={`Remove the ${FACET_LABEL[facet]} filter ${[textOf(facet, value), title].filter(Boolean).join(' ')}`}
+            title={title ?? value}
             onClick={() => onFilter((f) => Board.toggleFacet(f, facet, value))}
           >
-            {facet === 'user' && 'By '}
-            {textOf(facet, value)}
-            {facet === 'priority' && ' priority'}
+            <ChipText facet={facet} value={value} title={title} />
             <Icon name="close" size={9} className="text-muted" />
           </button>
         ))}
@@ -297,7 +328,7 @@ function FilterMenu({
           aria-label="Filter the board"
           className="tk-pop animate-pop absolute top-full right-0 z-30 mt-2 flex max-h-[60dvh] w-[400px] max-w-[calc(100vw-32px)] flex-col gap-2 overflow-y-auto rounded-xl p-3 max-[699px]:right-auto max-[699px]:left-0"
         >
-          {Board.FACETS.map((facet) => (
+          {Board.MENU_FACETS.map((facet) => (
             <FacetGroup
               key={facet}
               facet={facet}
