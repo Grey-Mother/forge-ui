@@ -1312,7 +1312,7 @@ function TicketBoard() {
   };
 
   useHighlight(body, filter.q);
-  useCardMotion(page, sky, !!drag.active);
+  useCardMotion(page, sky, !!drag.active, [...byId.keys()]);
   useBoardKeys(page, beside, view, !!drag.active, close, onNew);
 
   return (
