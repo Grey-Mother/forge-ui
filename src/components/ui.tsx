@@ -1,6 +1,6 @@
 import type { ReactNode, SVGProps } from 'react';
 import type { Priority, Risk, RiskLevel, TicketStatus } from '../api/types';
-import { PRIORITY_LEVEL, type ColumnId } from '../lib/board';
+import { needsPerson, PRIORITY_LEVEL, type ColumnId } from '../lib/board';
 import { cx, initialsColors, nameColor } from '../lib/format';
 import { STATUS_LABEL, WAITING_FOR_CHECKS } from '../lib/pipeline';
 import { rem } from '../lib/scale';
@@ -401,6 +401,19 @@ export function ColumnIcon({
     >
       {COLUMN_ICON[id]}
     </svg>
+  );
+}
+
+/** A person's turn, with how many tickets wait for it. */
+export function Waiting({ count }: { count: number }) {
+  return (
+    <span
+      title={needsPerson(count)}
+      className="inline-flex items-baseline gap-1 font-mono text-caption font-medium text-(--tk-ask)"
+    >
+      <Icon name="person" size={16} className="shrink-0 self-center" />
+      {count}
+    </span>
   );
 }
 

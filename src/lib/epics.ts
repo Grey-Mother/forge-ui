@@ -1,6 +1,7 @@
 // What the UI says of an epic and its tasks, which forge's API calls `parent` and `parts`.
 import type { PartsProgress, TicketSummary } from '../api/types';
-import { isEpic } from './board';
+import { FACET_VALUES, isClosed, isEpic, isOpenEpic, isOver, needsPerson } from './board';
+import type { TicketFilter } from './board';
 
 type Epic = Pick<TicketSummary, 'parts_progress' | 'parts_paused'>;
 
@@ -76,4 +77,57 @@ export function epicColor(key: string): string {
   const color: string = `var(--epic-${(number % COLORS) + 1})`;
 
   return color;
+}
+
+/** What an epic is called, how far it is and how many of its tasks need a person, in words. */
+export function epicText(t: TicketSummary): string {
+  const { needs_person } = progressOf(t);
+  const needs: string = needs_person > 0 ? `, ${needsPerson(needs_person)}` : '';
+  const text: string = `${t.title}, ${progressText(t)}${needs}`;
+
+  return text;
+}
+
+/** How much of an epic is done, from 0 to 1. */
+export function doneShare(t: Epic): number {
+  const { done, total } = progressOf(t);
+
+  return total > 0 ? done / total : 0;
+}
+
+/** Epics with the most tasks that need a person first, then the furthest; equals go by their key. */
+export const byNeedThenDone = (a: TicketSummary, b: TicketSummary): number =>
+  progressOf(b).needs_person - progressOf(a).needs_person ||
+  doneShare(b) - doneShare(a) ||
+  a.key.localeCompare(b.key, undefined, { numeric: true });
+
+export interface EpicsShown {
+  /** Whether any epic is open, filter aside. */
+  hasOpen: boolean;
+  open: TicketSummary[];
+  /** Done ones, and cancelled ones while closed tickets show. */
+  over: TicketSummary[];
+}
+
+/**
+ * The epics above the board: each that `matches`, or has a task that does. A picked one always stays,
+ * so that it can be dropped again.
+ */
+export function epicsShown(
+  tickets: TicketSummary[],
+  matches: (t: TicketSummary) => boolean,
+  { epic: picked, closed }: Pick<TicketFilter, 'epic' | 'closed'>,
+): EpicsShown {
+  const matching: string[] = tickets.filter(matches).flatMap(FACET_VALUES.epic);
+  const kept: Set<string> = new Set(matching);
+  const isKept = (t: TicketSummary): boolean =>
+    picked.includes(t.key) || (kept.has(t.key) && (closed || !isClosed(t)));
+  const epics: TicketSummary[] = tickets.filter(isEpic);
+  const shown: TicketSummary[] = epics.filter(isKept).sort(byNeedThenDone);
+
+  return {
+    hasOpen: epics.some(isOpenEpic),
+    open: shown.filter(isOpenEpic),
+    over: shown.filter(isOver),
+  };
 }

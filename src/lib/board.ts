@@ -169,6 +169,12 @@ export const isDone = (t: Pick<TicketSummary, 'status'>): boolean => t.status ==
 /** Out of the factory, shipped or not. */
 export const isOver = (t: Pick<TicketSummary, 'status'>): boolean => isDone(t) || isClosed(t);
 
+const isOne = (count: number): boolean => count === 1;
+
+/** How many tickets wait for a person, in words. */
+export const needsPerson = (count: number): string =>
+  `${count} ${isOne(count) ? 'needs' : 'need'} a person`;
+
 type Waiter = Pick<TicketSummary, 'station' | 'status' | 'waits_for'>;
 
 // NOTE: forge counts only `done`, so a cancelled ticket still holds up the ones that wait for it.
