@@ -36,27 +36,29 @@ A white page, near-black words, hairlines and a lot of air. Colour is never deco
 
 Use the tokens of `src/index.css`. Never write a colour in a component. Each token has a light and a dark value, so a new one needs both.
 
-| For                                   | Use                               | Light                 | Dark                  |
-| ------------------------------------- | --------------------------------- | --------------------- | --------------------- |
-| Page                                  | `bg-bg`                           | `#ffffff`             | `#141416`             |
-| Words                                 | `text-ink`                        | `#0a0a0a`             | `#ededee`             |
-| Longer text                           | `text-(--tk-text)`                | `#3f3f42`             | `#c9c9ce`             |
-| Second-rank words                     | `text-muted`                      | `#737373`             | `#a3a3a8`             |
-| Fields, hover, the chosen item        | `bg-panel2`                       | `#f4f4f4`             | `#1f1f23`             |
-| Hover on something already grey       | `bg-(--tk-hover)`                 | `#ececee`             | `#2b2b30`             |
-| Card or window                        | `bg-(--tk-card)`                  | `#ffffff`             | `#1a1a1d`             |
-| Lane behind cards                     | `bg-(--tk-lane)`                  | `#f7f7f8`             | `#0e0e10`             |
-| Hairline                              | `border-line`                     | black at 7%           | white at 8%           |
-| Dashed lines, outlines, idle marks    | `--tk-faint`                      | `#c9c9cf`             | `#55555c`             |
-| An agent: its blob / its words        | `bg-claude` / `text-(--tk-agent)` | `#d97757` / `#b4532f` | `#e08566` / `#eda088` |
-| A person's turn: its mark / its words | `text-human` / `text-(--tk-ask)`  | `#e8590c` / `#c2460a` | `#f28b45` / `#f5a268` |
-| Behind a person's turn                | `bg-(--tk-ask-bg)`                | orange at 6%          | orange at 8%          |
-| Done                                  | `text-ok`                         | `#2f7d32`             | `#6dbf73`             |
-| Failed, or cannot be undone           | `text-bad`                        | `#c62a2f`             | `#f2555a`             |
-| Plan / warning                        | `text-plan` / `text-warn`         | `#0e7490` / `#b7791f` | `#4fb6cc` / `#e3aa4a` |
+| For                                   | Use                                        | Light                               | Dark                  |
+| ------------------------------------- | ------------------------------------------ | ----------------------------------- | --------------------- |
+| Page                                  | `bg-bg`                                    | `#ffffff`                           | `#141416`             |
+| Words                                 | `text-ink`                                 | `#0a0a0a`                           | `#ededee`             |
+| Longer text                           | `text-(--tk-text)`                         | `#3f3f42`                           | `#c9c9ce`             |
+| Second-rank words                     | `text-muted`                               | `#737373`                           | `#a3a3a8`             |
+| Fields, hover, the chosen item        | `bg-panel2`                                | `#f4f4f4`                           | `#1f1f23`             |
+| Hover on something already grey       | `bg-(--tk-hover)`                          | `#ececee`                           | `#2b2b30`             |
+| Card or window                        | `bg-(--tk-card)`                           | `#ffffff`                           | `#1a1a1d`             |
+| Lane behind cards                     | `bg-(--tk-lane)`                           | `#f7f7f8`                           | `#0e0e10`             |
+| Hairline                              | `border-line`                              | black at 7%                         | white at 8%           |
+| Dashed lines, outlines, idle marks    | `--tk-faint`                               | `#c9c9cf`                           | `#55555c`             |
+| An agent: its blob / its words        | `bg-claude` / `text-(--tk-agent)`          | `#d97757` / `#b4532f`               | `#e08566` / `#eda088` |
+| A person's turn: its mark / its words | `text-human` / `text-(--tk-ask)`           | `#e8590c` / `#c2460a`               | `#f28b45` / `#f5a268` |
+| Behind a person's turn                | `bg-(--tk-ask-bg)`                         | orange at 6%                        | orange at 8%          |
+| Done                                  | `text-ok`                                  | `#2f7d32`                           | `#6dbf73`             |
+| Failed, or cannot be undone           | `text-bad`                                 | `#c62a2f`                           | `#f2555a`             |
+| Plan / warning                        | `text-plan` / `text-warn`                  | `#0e7490` / `#b7791f`               | `#4fb6cc` / `#e3aa4a` |
+| An epic: its key, bar and label       | `epicColor(key)`, `--epic-1` to `--epic-4` | four hues, mixed with `--color-ink` | the same, so lighter  |
 
 - Coral and orange have a brighter value for marks and a darker one for words. Do not write words in the bright one: it is too pale to read. The same goes for `text-warn` in light mode: use it for marks.
 - `--tk-faint` is for lines and marks, never for words that matter.
+- The epic colours only tell epics apart, so they say nothing of who has to act. They come from the key's number and repeat after four; the key is always written beside them. A label's ground is 11% of its colour.
 - Colour never stands alone. A word or an icon says the same.
 
 ## Type
