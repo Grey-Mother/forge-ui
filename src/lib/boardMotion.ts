@@ -2,10 +2,10 @@ import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { isStill } from './media';
 
 const GLIDE = 'cubic-bezier(.22,1,.36,1)';
-/** A coral outline that comes and goes round a card that just flew in. */
-const LANDED: Keyframe[] = [
+/** An outline that comes and goes round a card that just came in. */
+const outlineOf = (color: string): Keyframe[] => [
   { outline: '1px solid transparent' },
-  { outline: '1px solid color-mix(in srgb, var(--color-claude) 60%, transparent)', offset: 0.25 },
+  { outline: `1px solid color-mix(in srgb, var(${color}) 60%, transparent)`, offset: 0.25 },
   { outline: '1px solid transparent' },
 ];
 
@@ -74,7 +74,7 @@ function arcOf(from: Place, to: Place): Keyframe[] {
 }
 
 /** A shadow under the copy that comes and goes with its height. */
-function castShadow(copy: HTMLElement): void {
+function castShadow(copy: HTMLElement, duration: number): void {
   const shadow: HTMLElement = document.createElement('span');
   Object.assign(shadow.style, {
     position: 'absolute',
@@ -86,7 +86,7 @@ function castShadow(copy: HTMLElement): void {
   });
   copy.append(shadow);
   shadow.animate([{ opacity: 0 }, { opacity: 1, offset: 0.35 }, { opacity: 0 }], {
-    duration: FLIGHT_MS,
+    duration,
     easing: 'ease-in-out',
   });
 }
@@ -107,8 +107,35 @@ function copyTo(
   return copy;
 }
 
-/** Flies a copy of the card from its old lane to its new one, in one arc over the board. */
-function fly(sky: HTMLElement, from: Place, to: Place): void {
+interface Way {
+  steps: Keyframe[];
+  duration: number;
+  easing?: string;
+  /** The colour token of the outline once it is there. */
+  outline: string;
+}
+
+/** From its old lane to its new one, in one arc over the board. */
+const flightOf = (from: Place, to: Place): Way => ({
+  steps: arcOf(from, to),
+  duration: FLIGHT_MS,
+  easing: 'cubic-bezier(.45,0,.2,1)',
+  outline: '--color-claude',
+});
+
+/** A new ticket: put down a little crooked, then straightened. */
+const LANDING: Way = {
+  steps: [
+    { opacity: 0, transform: 'translate(12px,-34px) rotate(-6deg)', easing: GLIDE },
+    { opacity: 1, transform: 'rotate(-3.5deg)', offset: 0.5, easing: 'cubic-bezier(.4,0,.2,1)' },
+    { opacity: 1, transform: 'none' },
+  ],
+  duration: 620,
+  outline: '--color-ink',
+};
+
+/** Brings a copy of the card to its place over the board, and shows the card itself once it is there. */
+function bring(sky: HTMLElement, to: Place, { steps, outline, ...timing }: Way): void {
   const { card } = to;
   const copy: HTMLElement | undefined = copyTo(sky, card, {
     left: `${to.x}px`,
@@ -117,12 +144,9 @@ function fly(sky: HTMLElement, from: Place, to: Place): void {
   });
 
   if (!copy) return;
-  castShadow(copy);
+  castShadow(copy, timing.duration);
   card.style.visibility = 'hidden';
-  const flight: Animation = copy.animate(arcOf(from, to), {
-    duration: FLIGHT_MS,
-    easing: 'cubic-bezier(.45,0,.2,1)',
-  });
+  const flight: Animation = copy.animate(steps, timing);
 
   const land = () => {
     copy.remove();
@@ -130,7 +154,7 @@ function fly(sky: HTMLElement, from: Place, to: Place): void {
   };
   flight.onfinish = () => {
     land();
-    card.animate(LANDED, { duration: 1400, easing: 'ease-in-out' });
+    card.animate(outlineOf(outline), { duration: 1400, easing: 'ease-in-out' });
   };
   flight.oncancel = land;
 }
@@ -139,10 +163,18 @@ function fly(sky: HTMLElement, from: Place, to: Place): void {
 const hasShifted = (from: Place, to: Place): boolean =>
   Math.abs(from.width - to.width) < 1 && Math.abs(from.top - to.top) > 1;
 
+/** Whether all of a card shows in its lane. The layer over the board would show one that is scrolled away. */
+function isInView({ card, top }: Place): boolean {
+  const lane = card.closest<HTMLElement>('[data-lane]');
+  if (!lane) return false;
+  const bottom: number = top + card.offsetHeight;
+
+  return top >= lane.scrollTop && bottom <= lane.scrollTop + lane.clientHeight;
+}
+
 /** Shows a card's way from where it was: a flight to another lane, or a glide in its own. */
-function moveCard(sky: HTMLElement | null, from: Place | undefined, to: Place): void {
-  if (!from || !sky || typeof to.card.animate !== 'function') return;
-  if (from.lane !== to.lane) fly(sky, from, to);
+function moveCard(sky: HTMLElement, from: Place, to: Place): void {
+  if (from.lane !== to.lane) bring(sky, to, flightOf(from, to));
   else if (hasShifted(from, to))
     to.card.animate([{ transform: `translateY(${from.top - to.top}px)` }, { transform: 'none' }], {
       duration: 380,
@@ -151,15 +183,18 @@ function moveCard(sky: HTMLElement | null, from: Place | undefined, to: Place): 
 }
 
 /**
- * Cards glide when their lane's order changes, and fly when forge moves them to another lane.
+ * Cards glide when their lane's order changes, and fly when forge moves them to another lane. The
+ * card of a new ticket lands: one that was not in `ids`, every ticket there is, shown or not.
  * `held` while a card is in the hand: the drag shows the moves itself.
  */
 export function useCardMotion(
   board: RefObject<HTMLElement | null>,
   sky: RefObject<HTMLElement | null>,
   held: boolean,
+  ids: string[],
 ): void {
   const last = useRef<Places>(undefined);
+  const known = useRef<Set<string>>(undefined);
   // NOTE: no dependencies, since any render can move a card.
   useLayoutEffect(() => {
     if (!board.current || held || isStill()) {
@@ -170,7 +205,15 @@ export function useCardMotion(
     const was: Places | undefined = last.current;
     const now: Places = placesOn(board.current, was);
     last.current = now;
-    for (const [id, to] of now) moveCard(sky.current, was?.get(id), to);
+    const old: Set<string> | undefined = known.current;
+    known.current = new Set(ids);
+    for (const [id, to] of now) {
+      if (!sky.current || typeof to.card.animate !== 'function') return;
+      const from: Place | undefined = was?.get(id);
+      if (from) moveCard(sky.current, from, to);
+      // NOTE: a card that a filter or another tab hid is not new.
+      else if (old && !old.has(id) && isInView(to)) bring(sky.current, to, LANDING);
+    }
   });
 }
 

@@ -144,6 +144,7 @@ See [the picture](design/messages.png). Pick by what happened, not by how import
 - 80 to 240ms for small things, up to 500ms for a panel that makes room for itself. `--ease-out-soft` for what comes in.
 - Hover changes colour only; nothing jumps.
 - Movement shows where something went: a card glides to its new lane, a panel makes room for itself.
+- A new ticket is put down on the board a little crooked, then straightened. Only that card: the others just make room.
 - Only an agent at work moves without being touched.
 - Everything still works with reduced motion. `src/index.css` turns animations off; one drawn in JavaScript must check it itself.
 
