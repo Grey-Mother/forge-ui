@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import type { ArtifactSummary } from '../api/types';
 import type { GateKind, LinkedTicket, OpenGate, Station, Ticket } from '../api/types';
 import { ArtifactLink } from '../components/ArtifactLink';
+import { EpicPage } from '../components/EpicPage';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
 import { Dialog } from '../components/Dialog';
 import { EditTicketDialog } from '../components/EditTicketDialog';
@@ -516,9 +517,11 @@ function LinkedPanel({ name, tickets }: { name: string; tickets?: LinkedTicket[]
   );
 }
 
-/** Whether a plan run is still to come or under way. */
-const willPlan = ({ station, status }: Ticket): boolean =>
-  (station === 'intake' || station === 'plan') && (status === 'ready' || status === 'in_progress');
+/** Whether a plan run is still to come or under way. A task has its epic's plan. */
+const willPlan = ({ station, status, parent }: Ticket): boolean =>
+  !parent &&
+  (station === 'intake' || station === 'plan') &&
+  (status === 'ready' || status === 'in_progress');
 
 /** Where the plan will look: the ticket's own organization, when forge names it. */
 const plannedIn = ({ organization }: Ticket): string =>
@@ -640,9 +643,40 @@ function Details({ ticket }: { ticket: Ticket }) {
   );
 }
 
-export function Component() {
+/** Which task of which epic the ticket is, with the way there. */
+function EpicOf({ parent, part_number }: Pick<Ticket, 'parent' | 'part_number'>): ReactNode {
+  if (!parent || !part_number) return null;
+
+  return (
+    <p className="text-muted text-[12.5px]">
+      Task {part_number} of {parent.parts_total} of{' '}
+      <Link
+        to={`/tickets/${parent.id}`}
+        className="text-ink underline-offset-2 [overflow-wrap:anywhere] hover:underline"
+      >
+        {parent.key}: {parent.title}
+      </Link>
+    </p>
+  );
+}
+
+export function Component(): ReactNode {
   const { id = '' } = useParams();
-  const ticket = useTicket(id);
+  const ticket: Ticket = useTicket(id);
+  if (!Board.isEpic(ticket)) return <TicketView ticket={ticket} />;
+
+  return (
+    <EpicPage ticket={ticket} actions={<Actions key={id} ticket={ticket} />}>
+      <Description text={ticket.description} />
+      <Made ticket={ticket} />
+      <LinkedPanel name="Waits for" tickets={ticket.waits_for} />
+      <LinkedPanel name="Waited for by" tickets={ticket.waited_for_by} />
+      <Details ticket={ticket} />
+    </EpicPage>
+  );
+}
+
+function TicketView({ ticket }: { ticket: Ticket }): ReactNode {
   const { gate } = ticket;
   const canDecide: boolean = useCan('gates:decide');
   // Follows the ticket as forge moves it, until a run or a station is picked here or in a link.
@@ -669,6 +703,7 @@ export function Component() {
           / <span className="text-ink font-semibold">{ticket.key}</span>
         </nav>
         <h1 className="text-display font-bold text-balance">{ticket.title}</h1>
+        <EpicOf {...ticket} />
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
           <State ticket={ticket} onDecide={canDecide ? decide : undefined} />
           {plan && (

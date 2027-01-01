@@ -25,7 +25,7 @@ import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toUpdateTicket } from '../components/EditTicketDialog';
 import type { LinkedTicket, Page } from '../api/types';
 import { Component as TicketPage } from './TicketPage';
-import { proposedTasks } from '../test/helpers';
+import { epicTicket, proposedTasks, taskOf, ticketPart } from '../test/helpers';
 
 const TICKET: Ticket = {
   id: 't1',
@@ -98,7 +98,10 @@ function renderTicket(
     role,
     comments = [],
     refuse = {},
+    content = '# The plan\n\nAdd a **limit** per key.',
   }: {
+    /** What its plan says, or the status that reading it fails with. */
+    content?: string | number;
     refusal?: { status: number; description: string };
     /** Or the status that reading the ticket then fails with. */
     after?: Partial<Ticket> | number;
@@ -134,6 +137,10 @@ function renderTicket(
       if (url.endsWith('/users/me'))
         return Promise.resolve(new Response(JSON.stringify(meAs(role ?? 'admin'))));
       const artifactId = /\/v1\/artifacts\/([^/]+)$/.exec(url)?.[1];
+      if (artifactId && typeof content === 'number')
+        return Promise.resolve(
+          new Response(JSON.stringify({ description: 'Forge is down' }), { status: content }),
+        );
       if (artifactId)
         return Promise.resolve(
           new Response(
@@ -141,7 +148,7 @@ function renderTicket(
               ...ticket.artifacts?.find((a) => a.id === artifactId),
               content: ticket.artifacts?.some((a) => a.id === artifactId && a.type === 'image')
                 ? 'data:image/png;base64,iVBORw0KGgo='
-                : '# The plan\n\nAdd a **limit** per key.',
+                : content,
             }),
           ),
         );
@@ -1903,6 +1910,119 @@ describe('the links of a ticket', () => {
     renderTicket({ station: 'intake', status: 'ready', waits_for });
     expect(await screen.findByText('Ready to start')).toBeInTheDocument();
     expect(writes()).toEqual([]);
+  });
+});
+
+describe('an epic', () => {
+  const PLAN: ArtifactSummary = {
+    id: 'plan-1',
+    type: 'plan',
+    name: 'Plan for GM-6',
+    user_id: '*',
+    created: TICKET.created,
+    modified: TICKET.modified,
+  };
+  const waiting: Partial<TicketPart> = { station: 'intake', status: 'ready' };
+  const PARTS: TicketPart[] = [
+    ticketPart({ number: 4, key: 'GM-64', title: 'Tell people', ...waiting, waits_for: [1, 2, 3] }),
+    ticketPart({ id: 'task-1', title: 'Read the export', station: 'deploy', status: 'done' }),
+    ticketPart({ number: 2, key: 'GM-62', title: 'Map the fields' }),
+    ticketPart({
+      number: 3,
+      key: 'GM-63',
+      title: 'Show it',
+      needs_person: true,
+      status: 'waiting',
+    }),
+    ticketPart({ number: 5, key: 'GM-65', title: 'Turn it on', ...waiting, start_by_hand: true }),
+    ticketPart({ number: 6, key: 'GM-66', title: 'Clean up', ...waiting, waits_for: [1] }),
+  ];
+  const EPIC: Partial<Ticket> = {
+    ...epicTicket({}, { needs_person: 2, running: 2 }),
+    id: 't1',
+    dod: ['The import runs'],
+    runs: [TICKET.runs[0]!],
+    parts: PARTS,
+    artifacts: [PLAN],
+  };
+  const region = async (name: string) => within(await screen.findByRole('region', { name }));
+
+  it('lists its tasks in order, and no run flow', async () => {
+    renderTicket(EPIC);
+    const tasks = await region('Tasks');
+    const rows: (string | null)[][] = tasks
+      .getAllByRole('listitem')
+      .map((row) => [...row.children].map(({ textContent }) => textContent));
+    expect(rows).toEqual([
+      ['1', 'api', 'GM-61 Read the export', 'Done'],
+      ['2', 'api', 'GM-62 Map the fields', 'Building…'],
+      ['3', 'api', 'GM-63 Show it', 'Needs a person'],
+      ['4', 'api', 'GM-64 Tell people', 'Not started, waits for 2 and 3'],
+      ['5', 'api', 'GM-65 Turn it on', 'Not started, start by hand'],
+      ['6', 'api', 'GM-66 Clean up', 'Not started'],
+    ]);
+    expect(tasks.getByRole('link', { name: 'GM-61 Read the export' })).toHaveAttribute(
+      'href',
+      '/tickets/task-1',
+    );
+    expect(screen.queryByRole('region', { name: 'Pipeline' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Planning…')).not.toBeInTheDocument();
+  });
+
+  it('says how far it is, what it cost, and opens its plan', async () => {
+    const user = userEvent.setup();
+    renderTicket({ ...EPIC, parts_paused: true });
+    expect(await screen.findByText('1 of 4 tasks done')).toBeInTheDocument();
+    expect(screen.getByText('2 need a person')).toBeInTheDocument();
+    expect(screen.getByText('Paused')).toBeInTheDocument();
+    expect(screen.getByText('with its plan').parentElement).toHaveTextContent(
+      '$12.50 with its plan',
+    );
+    await user.click(screen.getByRole('button', { name: 'Open plan' }));
+    expect(screen.getByRole('dialog', { name: PLAN.name })).toBeInTheDocument();
+  });
+
+  it('has Done when from its plan', async () => {
+    renderTicket(EPIC, { content: '# Import\n\n## Done when\n\n- Links are kept\n\n## Steps' });
+    const done = await region('Done when');
+    expect(done.getByText('Reading the plan…')).toBeInTheDocument();
+    expect(await done.findByText('Links are kept')).toBeInTheDocument();
+    expect(done.queryByText('The import runs')).not.toBeInTheDocument();
+  });
+
+  it.each<{ what: string; over: Partial<Ticket> }>([
+    { what: 'its plan has none', over: {} },
+    { what: 'it has no plan', over: { artifacts: [] } },
+  ])('has Done when from the ticket when $what', async ({ over }) => {
+    renderTicket({ ...EPIC, ...over });
+    const done = await region('Done when');
+    expect(await done.findByText('The import runs')).toBeInTheDocument();
+    expect(done.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('has Done when from the ticket when its plan cannot be read, and says why', async () => {
+    const user = userEvent.setup();
+    renderTicket(EPIC, { content: 404 });
+    const done = await region('Done when');
+    expect(await done.findByRole('alert', {}, { timeout: 5000 })).toHaveTextContent(
+      'Forge is down',
+    );
+    expect(done.getByText('The import runs')).toBeInTheDocument();
+    const reads = (): number =>
+      vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/artifacts/plan-1'))
+        .length;
+    const before: number = reads();
+    await user.click(done.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  });
+
+  it('is named on the page of its task, with the way there', async () => {
+    const task: Partial<Ticket> = { ...taskOf(epicTicket({ id: 'epic-6' }), 3), id: 't1' };
+    renderTicket({ ...task, station: 'intake', status: 'ready', repositories: [], runs: [] });
+    const link: HTMLElement = await screen.findByRole('link', { name: 'GM-6: Import from Jira' });
+    expect(link).toHaveAttribute('href', '/tickets/epic-6');
+    expect(link.parentElement).toHaveTextContent('Task 3 of 4 of GM-6: Import from Jira');
+    expect((await region('Repositories')).getByText('None.')).toBeInTheDocument();
   });
 });
 
