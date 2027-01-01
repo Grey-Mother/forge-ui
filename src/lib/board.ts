@@ -94,9 +94,10 @@ export const isStopped = (t: Pick<TicketSummary, 'status' | 'gate'> & Withheld):
 
 /** Where it stands, in a few words. */
 export const standingOf = (
-  t: Parameters<typeof doingOf>[0] & Pick<TicketSummary, 'waits_for'> & Withheld,
+  t: Parameters<typeof doingOf>[0] & Pick<TicketSummary, 'waits_for' | 'start_by_hand'> & Withheld,
 ): string => {
   if (isStopped(t)) return 'Stopped';
+  if (isStartedByHand(t)) return 'Start by hand';
   const standing: string = isReadyToStart(t) ? 'Ready to start' : doingOf(t);
 
   return standing;
@@ -146,7 +147,7 @@ export interface Move {
 
 type Movable = Pick<
   TicketSummary,
-  'station' | 'status' | 'gate' | 'pull_requests' | 'proposed_parts'
+  'station' | 'status' | 'gate' | 'pull_requests' | 'proposed_parts' | 'parent'
 > &
   Withheld;
 
@@ -157,6 +158,11 @@ export const hasTasks = (t: Planned): t is Required<Planned> => !!t.proposed_par
 
 export const isBacklog = (t: Pick<TicketSummary, 'station' | 'status'>): boolean =>
   t.station === 'intake' && t.status === 'ready';
+
+/** A task in the backlog that forge never starts by itself. */
+export const isStartedByHand = (
+  t: Pick<TicketSummary, 'station' | 'status' | 'start_by_hand'>,
+): boolean => isBacklog(t) && !!t.start_by_hand;
 
 export const isDone = (t: Pick<TicketSummary, 'status'>): boolean => t.status === 'done';
 
@@ -177,12 +183,17 @@ type AtGate = Movable & { gate: OpenGate };
 const waitsAt = (t: Movable, station: Station, kind: GateKind): t is AtGate =>
   t.station === station && t.status === 'waiting' && t.gate?.kind === kind;
 
-/** Forge starts every ticket at plan, R0 too: the build takes its repositories from the plan. */
+/** Forge starts a ticket at plan, R0 too: the build takes its repositories from the plan. */
 const START: Move = {
   to: 'plan',
   action: { kind: 'update', body: { status: 'in_progress' } },
   does: 'start it',
 };
+
+/** Its epic has the plan already, so forge starts a task at build. */
+const START_TASK: Move = { ...START, to: 'build' };
+
+const isTask = (t: Pick<TicketSummary, 'parent'>): boolean => !!t.parent;
 
 function approveMove(gate: OpenGate, to: ColumnId, does: string): Move {
   const approve: Move = { to, action: { kind: 'approve', gateId: gate.id }, does };
@@ -196,7 +207,7 @@ function approveMove(gate: OpenGate, to: ColumnId, does: string): Move {
  */
 export function moveOf(t: Movable): Move | undefined {
   if (isBacklog(t)) {
-    return START;
+    return isTask(t) ? START_TASK : START;
   }
 
   if (waitsAt(t, 'plan', 'plan_approval')) {
@@ -222,14 +233,15 @@ const isDoneColumn = (column: ColumnId): boolean => column === 'done';
 /** A move to Done approves the code review, and forge then merges the pull requests. */
 export const mergesOnMove = (move: Pick<Move, 'to'>): boolean => isDoneColumn(move.to);
 
+const START_DOES: string = 'Drop to start it';
+const STARTED: string = 'This starts it';
+
 const DROP_DOES: Partial<Record<ColumnId, string>> = {
-  plan: 'Drop to start it',
   build: 'Drop to approve the plan',
   done: 'Drop to open it and merge',
 };
 
 const DROPPED: Partial<Record<ColumnId, string>> = {
-  plan: 'This starts it',
   build: 'This approves its plan',
   done: 'It opens, to be merged from there',
 };
@@ -247,6 +259,12 @@ const NEXT: Partial<Record<ColumnId, { column?: ColumnId; needs: string }>> = {
   backlog: { needs: 'It needs a plan first' },
   plan: { column: 'build', needs: 'It has to be built first' },
   build: { column: 'review', needs: 'It has to be reviewed first' },
+};
+
+const TASK_NEEDS: Partial<Record<ColumnId, string>> = {
+  plan: 'Its epic already has the plan',
+  review: 'It has to be built first',
+  done: 'It has to be built first',
 };
 
 /** What the ticket would skip on its way to `column`. */
@@ -276,20 +294,25 @@ function refusalOf(t: Movable, column: ColumnId): string {
   if (t.status === 'done' || isClosed(t)) return 'This ticket is finished';
   if (isStopped(t)) return 'It stopped. Open it to try again';
 
+  if (isBacklog(t) && isTask(t) && TASK_NEEDS[column]) return TASK_NEEDS[column];
+
   return skippedOf(from, column) ?? waitOf(t, from);
 }
 
 /** What a drop on `column` does, or why it is refused; nothing for the ticket's own column. */
 export function dropHint(t: Movable, column: ColumnId): string | undefined {
   if (column === columnOf(t)) return undefined;
-  const hint: string | undefined = dropsOn(t, column) ? DROP_DOES[column] : refusalOf(t, column);
+  if (!dropsOn(t, column)) return refusalOf(t, column);
 
-  return hint;
+  return isBacklog(t) ? START_DOES : DROP_DOES[column];
 }
 
 /** What a drop on `column` did, or why it did not, for who cannot see the card land. */
-export const dropSaid = (t: Movable, column: ColumnId): string | undefined =>
-  dropsOn(t, column) ? DROPPED[column] : dropHint(t, column);
+export function dropSaid(t: Movable, column: ColumnId): string | undefined {
+  if (!dropsOn(t, column)) return dropHint(t, column);
+
+  return isBacklog(t) ? STARTED : DROPPED[column];
+}
 
 /** Whether dropping the ticket on `column` makes its move. */
 export const dropsOn = (t: Movable, column: ColumnId): boolean => column === moveOf(t)?.to;

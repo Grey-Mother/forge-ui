@@ -377,6 +377,49 @@ describe('moving a ticket', () => {
     });
   });
 
+  describe('that is a task in the backlog', () => {
+    const task: TicketSummary = taskOf(epicTicket(), 1, { station: 'intake', status: 'ready' });
+
+    it('starts at Build, as its epic has the plan', () => {
+      expect(Board.moveOf(task)).toEqual({
+        to: 'build',
+        action: { kind: 'update', body: { status: 'in_progress' } },
+        does: 'start it',
+      });
+    });
+
+    it.each<{ column: Board.ColumnId; hint?: string; said?: string }>([
+      { column: 'backlog', hint: undefined, said: undefined },
+      {
+        column: 'plan',
+        hint: 'Its epic already has the plan',
+        said: 'Its epic already has the plan',
+      },
+      { column: 'build', hint: 'Drop to start it', said: 'This starts it' },
+      { column: 'review', hint: 'It has to be built first', said: 'It has to be built first' },
+      { column: 'done', hint: 'It has to be built first', said: 'It has to be built first' },
+    ])('says on $column: $hint', ({ column, hint, said }) => {
+      expect(Board.dropHint(task, column)).toBe(hint);
+      expect(Board.dropSaid(task, column)).toBe(said);
+    });
+
+    it('is an ordinary ticket again once its epic is deleted', () => {
+      const alone: TicketSummary = { ...task, parent: undefined };
+      expect(Board.moveOf(alone)?.to).toBe('plan');
+      expect(Board.dropSaid(alone, 'plan')).toBe('This starts it');
+      expect(Board.dropHint(alone, 'build')).toBe('It needs a plan first');
+    });
+
+    it('says when only a person starts it, until someone did', () => {
+      const byHand: TicketSummary = { ...task, start_by_hand: true };
+      expect(Board.standingOf(byHand)).toBe('Start by hand');
+      expect(Board.standingOf(task)).toBe('Ready');
+      expect(Board.standingOf({ ...byHand, station: 'build', status: 'in_progress' })).toBe(
+        'Building…',
+      );
+    });
+  });
+
   it('says what a drop does, and why it is refused', () => {
     const review = { station: 'review', status: 'waiting' } as const;
     expect(Board.dropHint(ticket(), 'backlog')).toBeUndefined();
@@ -663,6 +706,21 @@ describe('order', () => {
       patch: { station: 'plan', status: 'in_progress', gate: undefined, rank: -4 },
       to: 'plan',
     });
+  });
+
+  it('starts a task at the place it was dropped in Build', () => {
+    const task = taskOf(epicTicket(), 1, { id: 'k', station: 'intake', status: 'ready', rank: 5 });
+    const all = [task, ...tickets];
+    const was = Board.toColumns(all);
+    const dropped = (to: Board.ColumnId) =>
+      Board.dropOf(all, was, Board.moveInColumns(was, 'k', to, 1), 'k', NOW);
+
+    expect(dropped('build')).toEqual({
+      action: { kind: 'update', body: { status: 'in_progress', rank: 5 } },
+      patch: { station: 'build', status: 'in_progress', gate: undefined, rank: 5 },
+      to: 'build',
+    });
+    expect(dropped('plan')).toBeUndefined();
   });
 
   it('starts into an empty column with no rank, so forge puts it on top', () => {

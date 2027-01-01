@@ -13,7 +13,7 @@ import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toCreateTicket } from '../components/NewTicketDialog';
 import { Component as BoardPage } from './BoardPage';
-import { proposedTasks } from '../test/helpers';
+import { epicTicket, proposedTasks, taskOf } from '../test/helpers';
 
 const ticket = (over: Partial<TicketSummary>): TicketSummary => ({
   id: over.key ?? 't',
@@ -2267,6 +2267,55 @@ describe('dragging by keyboard', () => {
       { status: 'in_progress', rank: -1 },
       { status: 'in_progress', rank: -1, start_anyway: true },
     ]);
+  });
+
+  describe('of a task in the backlog', () => {
+    const backlog: Partial<TicketSummary> = { title: 'Map the fields', station: 'intake' };
+    const task: TicketSummary = taskOf(epicTicket(), 2, { ...backlog, status: 'ready', rank: 9 });
+
+    beforeEach(() => {
+      const data: TicketSummary[] = [task, ...TICKETS.slice(1)];
+      reply = { ...task, station: 'build', status: 'in_progress' };
+      vi.mocked(fetch).mockImplementation((url) =>
+        Promise.resolve(new Response(JSON.stringify(isList(url) ? { ...LIST, data } : reply))),
+      );
+    });
+
+    it('starts it on Build, with the same request', async () => {
+      await drag('Backlog', /Map the fields/, '{ArrowRight}{ArrowRight}');
+      await waitFor(() => expect(toastText()).toBe('GM-62 moved to Build.'));
+      expect(writes()).toMatchObject([
+        { url: `/api/v1/tickets/${task.id}`, method: 'PATCH', body: { status: 'in_progress' } },
+      ]);
+    });
+
+    it('asks first when it comes too early', async () => {
+      refuseEarlyStarts([linkedTicket()]);
+      const user: User = await drag('Backlog', /Map the fields/, '{ArrowRight}{ArrowRight}');
+      await user.click(await screen.findByRole('button', { name: 'Start anyway' }));
+      await waitFor(() => expect(toastText()).toBe('GM-62 moved to Build.'));
+      expect(writes().at(-1)?.body).toMatchObject({ start_anyway: true });
+    });
+
+    it('refuses it on Plan, and says why', async () => {
+      await drag('Backlog', /Map the fields/, '{ArrowRight}');
+      expect(toastText()).toBe('GM-62 went back. Its epic already has the plan.');
+      expect(writes()).toEqual([]);
+    });
+  });
+
+  it('says on the card that only a person starts a task', async () => {
+    const byHand: Partial<TicketSummary> = { station: 'intake', start_by_hand: true };
+    const task: TicketSummary = taskOf(epicTicket(), 4, { ...byHand, status: 'ready' });
+    vi.mocked(fetch).mockImplementation((url) =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify(isList(url) ? { ...LIST, data: [task, ...TICKETS.slice(1)] } : reply),
+        ),
+      ),
+    );
+    renderBoard();
+    expect((await column('Backlog')).getByText('Start by hand')).toBeInTheDocument();
   });
 
   it('leaves a card dropped on Plan too early in its place on Not now', async () => {

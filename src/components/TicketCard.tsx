@@ -5,6 +5,7 @@ import type { GateKind, Priority, TicketSummary } from '../api/types';
 import {
   isWaitingForChecks,
   isReadyToStart,
+  isStartedByHand,
   standingOf,
   isStopped,
   isWaiting,
@@ -167,6 +168,8 @@ function CardFoot({ ticket, onAsk }: { ticket: TicketSummary; onAsk?: OpenAsk })
       </div>
     );
   if (isWaiting(ticket)) return <CardAsk ticket={ticket} onAsk={onAsk} />;
+  if (isStartedByHand(ticket))
+    return <div className={cx(NOTE, 'text-muted')}>{standingOf(ticket)}</div>;
   if (isReadyToStart(ticket))
     return <div className={cx(NOTE, 'text-ok')}>{standingOf(ticket)}</div>;
   // NOTE: no agent to show while the checks run.
