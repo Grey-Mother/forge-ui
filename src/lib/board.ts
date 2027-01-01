@@ -169,7 +169,7 @@ export const isDone = (t: Pick<TicketSummary, 'status'>): boolean => t.status ==
 /** Out of the factory, shipped or not. */
 export const isOver = (t: Pick<TicketSummary, 'status'>): boolean => isDone(t) || isClosed(t);
 
-const isOne = (count: number): boolean => count === 1;
+export const isOne = (count: number): boolean => count === 1;
 
 /** How many tickets wait for a person, in words. */
 export const needsPerson = (count: number): string =>
@@ -441,6 +441,7 @@ export function partialOutcome(t: Outcome, chosen: PullRequestKey[]): string {
 const PLAIN: [string, string][] = [
   ['it cannot take created', 'it has already been started'],
   ['it cannot take cancelled', 'it cannot be cancelled'],
+  ['has no parts', 'has no tasks'],
   ['in_progress', 'in progress'],
   ['rolled_back', 'rolled back'],
 ];

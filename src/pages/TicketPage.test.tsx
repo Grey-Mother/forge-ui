@@ -2016,6 +2016,128 @@ describe('an epic', () => {
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
   });
 
+  describe('paused and resumed', () => {
+    const press = async (name: string): Promise<HTMLElement> => {
+      const button: HTMLElement = await screen.findByRole('button', { name });
+      await userEvent.setup().click(button);
+
+      return button;
+    };
+
+    it.each<{ name: string; running: number; paused: boolean; next: string; says: string }>([
+      {
+        name: 'Pause',
+        running: 2,
+        paused: false,
+        next: 'Resume',
+        says: 'GM-6 paused. Its 2 running tasks go on.',
+      },
+      {
+        name: 'Pause',
+        running: 1,
+        paused: false,
+        next: 'Resume',
+        says: 'GM-6 paused. Its 1 running task goes on.',
+      },
+      { name: 'Pause', running: 0, paused: false, next: 'Resume', says: 'GM-6 paused.' },
+      { name: 'Resume', running: 2, paused: true, next: 'Pause', says: 'GM-6 resumed.' },
+    ])('says "$says"', async ({ name, running, paused, next, says }) => {
+      const { parts_progress } = epicTicket({}, { running });
+      renderTicket(
+        { ...EPIC, parts_progress, parts_paused: paused },
+        { after: { parts_paused: !paused } },
+      );
+      await press(name);
+      expect(await screen.findByRole('button', { name: next })).toBeEnabled();
+      expect(toastText()).toBe(says);
+      expect(writes()).toEqual([
+        { url: '/api/v1/tickets/t1', method: 'PATCH', body: { parts_paused: !paused } },
+      ]);
+    });
+
+    it('sends a second press nowhere while the first is on its way', async () => {
+      renderTicket(EPIC);
+      const answer = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation((url, init) =>
+        init?.method ? new Promise<Response>(() => undefined) : answer(url, init),
+      );
+      const button: HTMLElement = await press('Pause');
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+      expect(writes()).toHaveLength(1);
+    });
+
+    it("says forge's reason when it refuses", async () => {
+      const description: string = "Ticket 't1' has no parts; only an epic can be paused";
+      renderTicket(EPIC, { refusal: { status: 409, description } });
+      const button: HTMLElement = await press('Pause');
+      await waitFor(() =>
+        expect(toastText()).toBe('GM-6 has no tasks; only an epic can be paused'),
+      );
+      await waitFor(() => expect(button).toBeEnabled());
+      expect(button).toHaveTextContent('Pause');
+    });
+
+    it.each<{ what: string; over: Partial<Ticket>; role: Role }>([
+      { what: 'to a viewer', over: {}, role: 'viewer' },
+      { what: 'on a done epic', over: { status: 'done' }, role: 'admin' },
+      { what: 'on a cancelled epic', over: { status: 'cancelled' }, role: 'admin' },
+    ])('is not offered $what', async ({ over, role }) => {
+      renderTicket({ ...EPIC, ...over }, { role });
+      await region('Tasks');
+      expect(screen.queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('cancelled', () => {
+    const ask = async (running: number, parts_paused: boolean = false) => {
+      const user = userEvent.setup();
+      const { parts_progress } = epicTicket({}, { running });
+      renderTicket({ ...EPIC, parts_progress, parts_paused });
+      await user.click(await screen.findByLabelText('Ticket actions'));
+      await user.click(screen.getByRole('button', { name: 'Cancel ticket' }));
+      const dialog = within(screen.getByRole('dialog', { name: 'Cancel GM-6?' }));
+
+      return { user, dialog };
+    };
+
+    it('says how many tasks go on, and can be paused instead', async () => {
+      const { user, dialog } = await ask(2);
+      expect(dialog.getByText(/^2 of its tasks are running\./)).toHaveTextContent(
+        '2 of its tasks are running. They go on and cost money until you cancel each of them.',
+      );
+      expect(
+        dialog.getByText('No other task starts, and a cancelled epic cannot be started again.'),
+      ).toBeInTheDocument();
+      await user.click(dialog.getByRole('button', { name: 'Pause instead' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(writes().map(({ body }) => body)).toEqual([{ parts_paused: true }]);
+      expect(toastText()).toBe('GM-6 paused. Its 2 running tasks go on.');
+    });
+
+    it.each<{ what: string; running: number; paused: boolean; texts: string[] }>([
+      { what: 'none runs', running: 0, paused: false, texts: [] },
+      {
+        what: 'it is paused already',
+        running: 1,
+        paused: true,
+        texts: [
+          '1 of its tasks is running. It goes on and costs money until you cancel it.',
+          'It is paused already.',
+        ],
+      },
+    ])('offers no pause when $what, and sends the cancel', async ({ running, paused, texts }) => {
+      const { user, dialog } = await ask(running, paused);
+      for (const text of texts) expect(dialog.getByText(text)).toBeInTheDocument();
+      expect(dialog.queryAllByText(/running|paused/)).toHaveLength(texts.length);
+      expect(dialog.queryByRole('button', { name: 'Pause instead' })).not.toBeInTheDocument();
+      expect(dialog.getByRole('button', { name: 'Keep epic' })).toBeInTheDocument();
+      await user.click(dialog.getByRole('button', { name: 'Cancel epic' }));
+      await waitFor(() => expect(toastText()).toBe('GM-6 cancelled.'));
+      expect(writes().map(({ body }) => body)).toEqual([{ status: 'cancelled' }]);
+    });
+  });
+
   it('is named on the page of its task, with the way there', async () => {
     const task: Partial<Ticket> = { ...taskOf(epicTicket({ id: 'epic-6' }), 3), id: 't1' };
     renderTicket({ ...task, station: 'intake', status: 'ready', repositories: [], runs: [] });

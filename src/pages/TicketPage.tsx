@@ -1,4 +1,5 @@
 import { readUnsent, useCan, useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
+import { usePauseEpic } from '../api/queries';
 import { approveWarning, type Unsent } from '../lib/planComments';
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -21,6 +22,7 @@ import { TryAgain } from '../components/TryAgain';
 import { Icon, PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
 import { Who } from '../components/Who';
 import * as Board from '../lib/board';
+import { progressOf, runningText } from '../lib/epics';
 import { ago, cx, dateTime } from '../lib/format';
 import { STATION_LABEL } from '../lib/pipeline';
 import { isAgentPlan, planVersionsOf, type PlanVersion } from '../lib/planVersions';
@@ -98,27 +100,44 @@ function CancelText() {
   );
 }
 
+/** What a cancelled epic leaves running, as forge cancels none of its tasks. */
+function EpicCancelText({ epic }: { epic: Ticket }): ReactNode {
+  const { running } = progressOf(epic);
+
+  return (
+    <div className="grid gap-2 p-4 text-body">
+      {running > 0 && <p>{runningText(running)}</p>}
+      <p>No other task starts, and a cancelled epic cannot be started again.</p>
+      {running > 0 && epic.parts_paused && <p className="text-muted">It is paused already.</p>}
+    </div>
+  );
+}
+
 function CancelButtons({
+  what = 'ticket',
   cancelling,
+  busy = cancelling,
   onKeep,
   onCancel,
+  children,
 }: {
+  what?: 'ticket' | 'epic';
+  /** Something to do in place of the cancel. */
+  children?: ReactNode;
   cancelling: boolean;
+  /** Whether anything is being sent, the cancel or what is in its place. */
+  busy?: boolean;
   onKeep: () => void;
   onCancel: () => void;
 }) {
   return (
     <div className="border-line flex justify-end gap-2 border-t px-4 py-3">
-      <button type="button" className="btn" onClick={onKeep} disabled={cancelling}>
-        Keep ticket
+      <button type="button" className="btn" onClick={onKeep} disabled={busy}>
+        Keep {what}
       </button>
-      <button
-        type="button"
-        className="btn bg-bad text-white"
-        disabled={cancelling}
-        onClick={onCancel}
-      >
-        {cancelling ? 'Cancelling…' : 'Cancel ticket'}
+      {children}
+      <button type="button" className="btn bg-bad text-white" disabled={busy} onClick={onCancel}>
+        {cancelling ? 'Cancelling…' : `Cancel ${what}`}
       </button>
     </div>
   );
@@ -135,6 +154,38 @@ function CancelDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void
     >
       <CancelText />
       <CancelButtons cancelling={cancelling} onKeep={onClose} onCancel={cancel} />
+    </Dialog>
+  );
+}
+
+/** As `CancelDialog`, with a pause in its place while tasks of the epic run. */
+function CancelEpicDialog({ epic, onClose }: { epic: Ticket; onClose: () => void }): ReactNode {
+  const { cancel, cancelling } = useCancel(epic, onClose);
+  const { set, isSending } = usePauseEpic(epic);
+  const canPause: boolean = progressOf(epic).running > 0 && !epic.parts_paused;
+  const busy: boolean = cancelling || isSending;
+
+  return (
+    <Dialog
+      title={`Cancel ${epic.key}?`}
+      onClose={onClose}
+      busy={busy}
+      className="w-[min(460px,94vw)]"
+    >
+      <EpicCancelText epic={epic} />
+      <CancelButtons
+        what="epic"
+        cancelling={cancelling}
+        busy={busy}
+        onKeep={onClose}
+        onCancel={cancel}
+      >
+        {canPause && (
+          <button type="button" className="btn" disabled={busy} onClick={() => set(true, onClose)}>
+            Pause instead
+          </button>
+        )}
+      </CancelButtons>
     </Dialog>
   );
 }
@@ -390,10 +441,16 @@ function TicketDialogs({
 }: Pick<TicketMenu, 'dialog' | 'close' | 'onConfirm'> & {
   ticket: Ticket;
 }): ReactNode {
+  const cancel: ReactNode = Board.isOpenEpic(ticket) ? (
+    <CancelEpicDialog epic={ticket} onClose={close} />
+  ) : (
+    <CancelDialog ticket={ticket} onClose={close} />
+  );
+
   return (
     <>
       {isEdit(dialog) && <EditTicketDialog ticket={ticket} onClose={close} />}
-      {isCancel(dialog) && <CancelDialog ticket={ticket} onClose={close} />}
+      {isCancel(dialog) && cancel}
       {isMerge(dialog) && (
         <ConfirmMergeDialog ticket={ticket} onConfirm={onConfirm} onClose={close} />
       )}

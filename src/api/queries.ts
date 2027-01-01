@@ -25,6 +25,7 @@ import {
 } from '../lib/board';
 import { planDraftOf, settleArtifact, useDrafts, type ArtifactEdit } from '../lib/drafts';
 import { NO_DRAFT, toUnsent, type PlanDraft, type Unsent } from '../lib/planComments';
+import { pausedText } from '../lib/epics';
 import { withSettings, type ModelChange } from '../lib/agentSettings';
 import { useCallback, useMemo, useState } from 'react';
 import type { ColumnId, TicketAction } from '../lib/board';
@@ -965,6 +966,22 @@ export function useTicketAction({
   });
 
   return act;
+}
+
+/** Pauses an epic, so that forge starts no other task of it, or lets it go on. */
+export function usePauseEpic(epic: Ticket) {
+  const act = useTicketAction();
+  const { key } = epic;
+  const set = (parts_paused: boolean, onSettled?: () => void): void => {
+    const said: string = parts_paused ? pausedText(epic) : `${key} resumed.`;
+    const patch = { parts_paused };
+    act.mutate(
+      { ticket: epic, action: { kind: 'update', body: patch }, patch },
+      { onSuccess: () => toast(said), onSettled },
+    );
+  };
+
+  return { set, isSending: act.isPending };
 }
 
 /** `ticketId` when the caller wants the ticket read once it is decided. */

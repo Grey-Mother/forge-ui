@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { useArtifact } from '../api/queries';
+import { useArtifact, useCan, usePauseEpic } from '../api/queries';
 import type { ArtifactSummary, Ticket } from '../api/types';
-import { isOver, needsPerson } from '../lib/board';
+import { isOpenEpic, isOver, needsPerson } from '../lib/board';
 import { progressOf, progressText } from '../lib/epics';
 import { money } from '../lib/format';
 import { sectionText } from '../lib/planSections';
@@ -12,6 +12,24 @@ import { Markdown } from './Markdown';
 import { TaskList } from './TaskList';
 import { latestPlan, ReadProblem } from './TicketPanel';
 import { Icon, StatusBadge } from './ui';
+
+/** Pauses the epic or lets it go on, for someone who may. */
+function PauseButton({ epic }: { epic: Ticket }): ReactNode {
+  const canWrite: boolean = useCan('tickets:write');
+  const { set, isSending } = usePauseEpic(epic);
+  if (!canWrite || !isOpenEpic(epic)) return null;
+
+  return (
+    <button
+      type="button"
+      className="tk-btn tk-line"
+      disabled={isSending}
+      onClick={() => set(!epic.parts_paused)}
+    >
+      {epic.parts_paused ? 'Resume' : 'Pause'}
+    </button>
+  );
+}
 
 function Head({ ticket, actions }: { ticket: Ticket; actions: ReactNode }): ReactNode {
   const { key, title, status } = ticket;
@@ -46,6 +64,7 @@ function Head({ ticket, actions }: { ticket: Ticket; actions: ReactNode }): Reac
             Open plan
           </ArtifactLink>
         )}
+        <PauseButton epic={ticket} />
         {actions}
       </div>
     </header>

@@ -1,7 +1,8 @@
 // What the UI says of an epic and its tasks, which forge's API calls `parent` and `parts`.
 import type { PartsProgress, TicketSummary } from '../api/types';
-import { FACET_VALUES, isClosed, isEpic, isOpenEpic, isOver, needsPerson } from './board';
+import { FACET_VALUES, isClosed, isEpic, isOne, isOpenEpic, isOver, needsPerson } from './board';
 import type { TicketFilter } from './board';
+import { plural } from './format';
 
 type Epic = Pick<TicketSummary, 'parts_progress' | 'parts_paused'>;
 
@@ -131,3 +132,18 @@ export function epicsShown(
     over: shown.filter(isOver),
   };
 }
+
+/** What goes on when an epic is paused. */
+export function pausedText(epic: TicketSummary): string {
+  const { running } = progressOf(epic);
+  const tasks: string = ` Its ${plural(running, 'running task')} ${isOne(running) ? 'goes' : 'go'} on.`;
+  const text: string = `${epic.key} paused.${running > 0 ? tasks : ''}`;
+
+  return text;
+}
+
+/** What goes on when an epic is cancelled, as forge cancels none of its tasks. */
+export const runningText = (running: number): string =>
+  isOne(running)
+    ? '1 of its tasks is running. It goes on and costs money until you cancel it.'
+    : `${running} of its tasks are running. They go on and cost money until you cancel each of them.`;
