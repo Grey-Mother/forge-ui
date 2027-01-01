@@ -548,6 +548,7 @@ function Shipped({ shipped, inFull }: { shipped: TicketSummary[]; inFull: Ticket
 export function Component() {
   const all = useTickets();
   const tickets = all.filter((t) => !Board.isClosed(t));
+  const onBoard: TicketSummary[] = tickets.filter((t) => !Board.isOpenEpic(t));
   const read = useStats();
   const shipped = tickets.filter((t) => t.status === 'done');
   const { tickets: inFull, isPending, failed } = useTicketsInFull(all);
@@ -562,7 +563,7 @@ export function Component() {
         working={tickets.filter(Board.isWorking).length}
         spent={read.data?.spend.reduce((sum, d) => sum + d.cost_usd, 0)}
       />
-      <TheForge tickets={tickets} />
+      <TheForge tickets={onBoard} />
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <NeedsYou tickets={tickets} />
         <WorkingNow tickets={inFull} isPending={isPending} />

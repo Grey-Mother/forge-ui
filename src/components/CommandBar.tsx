@@ -6,6 +6,7 @@ import type { TicketSummary } from '../api/types';
 import * as Board from '../lib/board';
 import { useBackdrop } from '../lib/dismiss';
 import { editTicketDraft } from '../lib/drafts';
+import { progressText } from '../lib/epics';
 import { cx } from '../lib/format';
 import { setPref, usePref } from '../lib/prefs';
 import { partsOf, searchTickets } from '../lib/search';
@@ -98,17 +99,27 @@ function useGroups(q: string): {
 
   const ticketOption = (t: TicketSummary, byCreator: boolean = false): Option => {
     const column = Board.COLUMNS.find(({ id }) => id === Board.columnOf(t));
+    const isOpenEpic: boolean = Board.isOpenEpic(t);
+    const subs: string[] = [
+      ...(isOpenEpic ? [progressText(t)] : []),
+      ...(byCreator ? [`Created by ${nameOf(t.user_id)}`] : []),
+    ];
+
     return {
       id: t.id,
       label: (
         <>
           <Marked text={t.title} words={words} />
-          <span className="sr-only">, {column?.name}</span>
+          <span className="sr-only">, {isOpenEpic ? 'epic' : column?.name}</span>
         </>
       ),
-      sub: byCreator ? `Created by ${nameOf(t.user_id)}` : undefined,
+      ...(subs.length && { sub: subs.join(' · ') }),
       hint: t.key,
-      icon: column && <ColumnIcon id={column.id} color={column.color} />,
+      icon: isOpenEpic ? (
+        <Icon name="rows" />
+      ) : (
+        column && <ColumnIcon id={column.id} color={column.color} />
+      ),
       run: go(`/tickets/${t.id}`),
     };
   };

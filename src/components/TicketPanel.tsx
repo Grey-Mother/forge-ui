@@ -865,16 +865,23 @@ function PlannedTasks({ ticket }: { ticket: TicketSummary }): ReactNode {
 
 const DOT = 'mt-[7px] size-[5px] flex-none rounded-full bg-(--tk-faint)';
 
+const LANE = 'inline-flex items-center gap-1.5 text-[12.5px] font-medium text-(--tk-text)';
+
 function Lane({ ticket }: { ticket: PanelTicket }): ReactNode {
+  if (Board.isOpenEpic(ticket))
+    return (
+      <span className={LANE}>
+        <Icon name="rows" />
+        Epic
+      </span>
+    );
+
   const id: Board.ColumnId | undefined = Board.columnOf(ticket);
   const column: (typeof Board.COLUMNS)[number] | undefined = Board.COLUMNS.find((c) => c.id === id);
   if (!column) return null;
 
   return (
-    <span
-      title={column.does}
-      className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-(--tk-text)"
-    >
+    <span title={column.does} className={LANE}>
       <ColumnIcon id={column.id} color={column.color} />
       {column.name}
     </span>

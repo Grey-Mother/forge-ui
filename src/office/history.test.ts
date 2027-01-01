@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { Stats, Ticket, TicketSummary } from '../api/types';
 import { castOf } from './cast';
 import { caught } from './director';
+import { epicTicket } from '../test/helpers';
+import { isOpenEpic, isWorking } from '../lib/board';
 import { asOf, momentsOf, saysMoment, timelineOf } from './history';
 import { honoursOf } from './honours';
 import { tourOf } from './tour';
@@ -96,6 +98,27 @@ describe('the past', () => {
     expect(asOf(STUCK, when('10:40'))?.status).toBe('failed');
   });
 
+  it('plans an epic, has it wait at the gate, and then leaves it to its tasks', () => {
+    const gate = { ...SHIPPED.gates![1], created: at('09:10'), decided: at('10:00') };
+    const epic = {
+      ...epicTicket({ created: at('08:00') }),
+      runs: [run('plan', '08:30', '08:40', 'failed'), run('plan', '09:00', '09:10')],
+      gates: [gate],
+    } as Ticket;
+
+    const then = (time: string) => {
+      const t = asOf(epic, when(time))!;
+
+      return [t.status, isWorking(t), isOpenEpic(t)];
+    };
+
+    expect(then('08:10')).toEqual(['ready', false, false]);
+    expect(then('08:45')).toEqual(['failed', false, false]);
+    expect(then('09:05')).toEqual(['in_progress', true, false]);
+    expect(then('09:30')).toEqual(['waiting', false, false]);
+    expect(then('10:10')).toEqual(['in_progress', false, true]);
+  });
+
   it('tells what happened, in order', () => {
     const moments = momentsOf([SHIPPED], when('09:15'), when('12:00'));
     expect(moments.map(({ kind }) => kind)).toEqual(
@@ -145,6 +168,8 @@ it('calls a ticket late only when it takes far longer than usual', () => {
   expect(late('10:30')).toBe(0);
   expect(late('10:41')).toBe(1);
   expect(lateOf([STUCK], [STUCK], stats, when('23:00'))).toEqual([]);
+  const epic = { ...working, ...epicTicket(), runs: [run('plan', '09:00', '09:10')] } as Ticket;
+  expect(lateOf([epic], [epic], stats, when('23:00'))).toEqual([]);
 });
 
 it('sees failed checks until the ticket is over', () => {

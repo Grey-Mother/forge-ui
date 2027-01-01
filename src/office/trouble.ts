@@ -1,6 +1,6 @@
 // What goes wrong, for the floor to show: checks that failed, and work that takes far too long.
 import type { Stats, Ticket, TicketSummary } from '../api/types';
-import { isOver, isStopped, isWaitingForChecks } from '../lib/board';
+import { isOpenEpic, isOver, isStopped, isWaitingForChecks } from '../lib/board';
 import type { Room } from './cast';
 
 const MINUTE = 60_000;
@@ -32,6 +32,7 @@ export function lateOf(
   return tickets
     .flatMap((ticket): Late[] => {
       const { station: room, gate } = ticket;
+      if (isOpenEpic(ticket)) return [];
       if (room === 'intake' || isOver(ticket) || isStopped(ticket) || isWaitingForChecks(ticket))
         return [];
       const usual = stats?.stations.find(({ station }) => station === room);
