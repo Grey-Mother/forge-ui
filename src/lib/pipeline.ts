@@ -10,7 +10,8 @@ import type {
   TicketSummary,
 } from '../api/types';
 import { STATIONS } from '../api/types';
-import { isWaitingForChecks } from './board';
+import { isOpenEpic, isWaitingForChecks } from './board';
+import { progressText } from './epics';
 
 export const isUiCheck = (kind?: GateKind): boolean => kind === 'ui_check';
 export const asksChanges = ({ status }: Pick<Gate, 'status'>): boolean =>
@@ -144,8 +145,10 @@ export const channelName = (channel: string): string =>
 /** What happens to the ticket now, in a word or two. */
 export function doingOf(
   t: Pick<TicketSummary, 'station' | 'status' | 'gate' | 'pull_requests'> &
-    Pick<Partial<Ticket>, 'gates'>,
+    Pick<Partial<Ticket>, 'gates' | 'parts_progress' | 'parts_paused'>,
 ): string {
+  // NOTE: forge keeps an open epic in progress at plan, where no agent is on it.
+  if (isOpenEpic(t)) return progressText(t);
   if (isWaitingForChecks(t)) return WAITING_FOR_CHECKS;
   const wasSentBack: boolean = !!t.gates?.some(
     ({ kind, status }) => kind === 'plan_approval' && status === 'changes_requested',

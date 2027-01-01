@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Station, RunSummary, TicketStatus, TicketSummary } from '../api/types';
 import type { ChecksStatus, GateKind, PullRequest, RiskLevel } from '../api/types';
 import type { LinkedTicket, UpdateTicket, Ticket, Gate } from '../api/types';
-import { linkedTicket, proposedTasks } from '../test/helpers';
+import { epicTicket, linkedTicket, proposedTasks, taskOf } from '../test/helpers';
 import * as Board from './board';
 import { doingOf, stationSteps } from './pipeline';
 
@@ -88,6 +88,39 @@ describe('isWaitingForChecks', () => {
     // Without its runs, the build reads as done while forge waits, and as running otherwise.
     if (t.station === 'build' && t.status === 'in_progress')
       expect(stationSteps(t)[2]!.state).toBe(waits ? 'succeeded' : 'running');
+  });
+});
+
+describe('an epic', () => {
+  it.each<{ name: string; epic: TicketSummary; open: boolean; says: string }>([
+    { name: 'open', epic: epicTicket(), open: true, says: '1 of 4 tasks done' },
+    {
+      name: 'paused',
+      epic: epicTicket({ parts_paused: true }),
+      open: true,
+      says: 'Paused, 1 of 4 tasks done',
+    },
+    { name: 'done', epic: epicTicket({ status: 'done' }), open: false, says: 'Done' },
+    {
+      name: 'cancelled',
+      epic: epicTicket({ status: 'cancelled' }),
+      open: false,
+      says: 'Cancelled',
+    },
+  ])('that is $name is never work of its own, and says how far it is', ({ epic, open, says }) => {
+    expect(Board.isEpic(epic)).toBe(true);
+    expect(Board.isOpenEpic(epic)).toBe(open);
+    expect(Board.isWorking(epic)).toBe(false);
+    expect(doingOf(epic)).toBe(says);
+    expect(Board.standingOf(epic)).toBe(says);
+  });
+
+  it('is no ticket from an older forge, and none of its tasks', () => {
+    const planned: TicketSummary = ticket({ station: 'plan', status: 'in_progress' });
+    const task: TicketSummary = taskOf(epicTicket(), 1);
+    expect([planned, task].map(Board.isEpic)).toEqual([false, false]);
+    expect([planned, task].map(Board.isWorking)).toEqual([true, true]);
+    expect([planned, task].map(doingOf)).toEqual(['Planning…', 'Building…']);
   });
 });
 

@@ -70,9 +70,19 @@ export const isWaitingForChecks = (
   t.station === 'build' &&
   !!t.pull_requests?.some((pr) => !pr.merged && pr.checks?.status === 'pending');
 
-/** An agent, or forge itself, works on the ticket now: not while it waits for checks. */
-export const isWorking = (t: Parameters<typeof isWaitingForChecks>[0]): boolean =>
-  t.status === 'in_progress' && !isWaitingForChecks(t);
+/** A ticket that was split into tasks. */
+export const isEpic = (t: Pick<TicketSummary, 'parts_progress'>): boolean => !!t.parts_progress;
+
+/** Its tasks are under way. Forge keeps it `in_progress` at plan, with no agent on it. */
+export const isOpenEpic = (t: Pick<TicketSummary, 'status' | 'parts_progress'>): boolean =>
+  isEpic(t) && !isOver(t);
+
+type Workable = Parameters<typeof isWaitingForChecks>[0] & Pick<TicketSummary, 'parts_progress'>;
+
+/** An agent, or forge itself, works on the ticket now: not while it waits for checks or its tasks. */
+export const isWorking = (t: Workable): boolean =>
+  t.status === 'in_progress' && !isWaitingForChecks(t) && !isOpenEpic(t);
+
 /** Set by `withoutGate`: the ticket waits at a gate, which this person may not decide. */
 interface Withheld {
   isGateWithheld?: boolean;
@@ -84,7 +94,7 @@ export const isStopped = (t: Pick<TicketSummary, 'status' | 'gate'> & Withheld):
 
 /** Where it stands, in a few words. */
 export const standingOf = (
-  t: Pick<TicketSummary, 'station' | 'status' | 'gate' | 'pull_requests' | 'waits_for'> & Withheld,
+  t: Parameters<typeof doingOf>[0] & Pick<TicketSummary, 'waits_for'> & Withheld,
 ): string => {
   if (isStopped(t)) return 'Stopped';
   const standing: string = isReadyToStart(t) ? 'Ready to start' : doingOf(t);
