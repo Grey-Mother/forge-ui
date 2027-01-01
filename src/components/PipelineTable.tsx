@@ -2,8 +2,11 @@ import { useState } from 'react';
 import { STATIONS, type TicketSummary } from '../api/types';
 import { useNameOf } from '../api/queries';
 import { isClosed, isWaiting, isWorking, standingOf } from '../lib/board';
+import { keyHandler } from '../lib/cardPress';
 import { ago, cx } from '../lib/format';
 import { RISK_MEANS, STATION_LABEL, stationSteps, stepLabel, type Step } from '../lib/pipeline';
+import type { Filtering } from './BoardToolbar';
+import { EpicLabel } from './EpicLabel';
 import { Avatar, ColumnIcon, Icon } from './ui';
 
 // NOTE: by the table's own width, which an open ticket beside it takes from.
@@ -69,18 +72,24 @@ interface Opening {
   onOpen: (id: string) => void;
 }
 
-function Row({ ticket, selected, onOpen }: Opening & { ticket: TicketSummary }) {
+type RowView = Opening & Filtering;
+
+function Row({ ticket, selected, onOpen, ...filtering }: RowView & { ticket: TicketSummary }) {
   const nameOf = useNameOf();
+  const open = (): void => onOpen(ticket.id);
   return (
-    <button
-      type="button"
+    // NOTE: no button element, as the label in it is one.
+    <div
+      role="button"
+      tabIndex={0}
       data-ticket
       data-card={ticket.id}
       aria-expanded={selected === ticket.id}
-      onClick={() => onOpen(ticket.id)}
+      onClick={open}
+      onKeyDown={keyHandler(open)}
       className={cx(
         GRID,
-        'hover:bg-panel2 aria-expanded:bg-panel2 min-h-[46px] w-full rounded-lg text-left transition-colors duration-160 @max-[680px]:py-2.5',
+        'hover:bg-panel2 aria-expanded:bg-panel2 min-h-[46px] w-full cursor-pointer rounded-lg text-left transition-colors duration-160 @max-[680px]:py-2.5',
       )}
     >
       <span className="flex min-w-0 items-baseline gap-2.5">
@@ -88,6 +97,7 @@ function Row({ ticket, selected, onOpen }: Opening & { ticket: TicketSummary }) 
           {ticket.key}
         </span>
         <span className="truncate text-subtitle font-medium">{ticket.title}</span>
+        <EpicLabel ticket={ticket} {...filtering} />
       </span>
       <Track ticket={ticket} />
       <span
@@ -113,14 +123,14 @@ function Row({ ticket, selected, onOpen }: Opening & { ticket: TicketSummary }) 
       <span data-extra className="text-muted text-[12.5px]">
         {ago(ticket.modified)}
       </span>
-    </button>
+    </div>
   );
 }
 
 const placeOf = (t: TicketSummary): number => STATIONS.indexOf(t.station);
 
 /** The board's other look: one row per ticket along the stations, the furthest first. */
-export function PipelineTable({ tickets, ...opening }: Opening & { tickets: TicketSummary[] }) {
+export function PipelineTable({ tickets, ...view }: RowView & { tickets: TicketSummary[] }) {
   const [shown, setShown] = useState(PAGE);
   const [showsDone, setShowsDone] = useState(false);
   // NOTE: the done rows stay until they have folded away.
@@ -188,7 +198,7 @@ export function PipelineTable({ tickets, ...opening }: Opening & { tickets: Tick
         >
           <div className="min-h-0">
             {done.map((t) => (
-              <Row key={t.id} ticket={t} {...opening} />
+              <Row key={t.id} ticket={t} {...view} />
             ))}
           </div>
         </div>
@@ -198,7 +208,7 @@ export function PipelineTable({ tickets, ...opening }: Opening & { tickets: Tick
         <div key={page} className={cx(page > 0 && 'tk-unfold')}>
           <div className="min-h-0">
             {rows.slice(page * PAGE, (page + 1) * PAGE).map((t) => (
-              <Row key={t.id} ticket={t} {...opening} />
+              <Row key={t.id} ticket={t} {...view} />
             ))}
           </div>
         </div>

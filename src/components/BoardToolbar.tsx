@@ -27,7 +27,7 @@ const FACET_LABEL: Record<Board.Facet, string> = {
 /** Changes the filter, given as it is at that moment. */
 export type EditFilter = (edit: (filter: Board.TicketFilter) => Board.TicketFilter) => void;
 
-interface Filtering {
+export interface Filtering {
   filter: Board.TicketFilter;
   onFilter: EditFilter;
 }

@@ -2812,6 +2812,10 @@ describe('epics', () => {
     taskOf(EPIC, 2, { title: 'Map the fields', station: 'intake', status: 'ready' }),
     taskOf(OTHER, 1, { title: 'Write the file' }),
   ];
+  const DONE: Partial<TicketSummary> = {
+    status: 'done',
+    parts_progress: { ...EPIC.parts_progress!, done: 4, running: 0 },
+  };
   const ALL: TicketSummary[] = [EPIC, OTHER, ...TASKS, ...TICKETS];
 
   const answerWith = (data: TicketSummary[]): void => {
@@ -2848,6 +2852,112 @@ describe('epics', () => {
     await user.click(await screen.findByRole('button', { name: 'Remove the epic filter GM-999' }));
     expect(address()).toBe('');
     expect(screen.getByText('Retry webhooks')).toBeInTheDocument();
+  });
+
+  describe('the label on a task', () => {
+    const NAME: string = 'GM-6, task 1 of 4. Show only this epic';
+    const label = async (): Promise<HTMLElement> => screen.findByRole('button', { name: NAME });
+    const dragSaid = (): string =>
+      document.querySelector('[aria-live="assertive"]')?.textContent ?? '';
+
+    it.each<{ url: string; rest: string }>([
+      { url: '/', rest: '' },
+      { url: '/?view=pipeline', rest: '&view=pipeline' },
+    ])('shows only its epic at $url, and everything when pressed again', async ({ url, rest }) => {
+      const user: User = userEvent.setup();
+      renderBoard(`${url}${rest ? '&' : '?'}epic=GM-6&epic=GM-7`);
+      expect(await label()).toHaveTextContent('GM-6 · 1/4');
+      expect(await label()).toHaveAttribute('aria-pressed', 'false');
+      await user.click(await label());
+      expect(new URLSearchParams(address()).getAll('epic')).toEqual(['GM-6']);
+      expect(new URLSearchParams(address()).has('ticket')).toBe(false);
+      expect(await label()).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByText('Write the file')).not.toBeInTheDocument();
+      await user.click(await label());
+      expect(new URLSearchParams(address()).has('epic')).toBe(false);
+      expect(screen.getByText('Write the file')).toBeInTheDocument();
+    });
+
+    it.each<{ url: string; key: string }>([
+      { url: '/', key: '{Enter}' },
+      { url: '/', key: ' ' },
+      { url: '/?view=pipeline', key: '{Enter}' },
+      { url: '/?view=pipeline', key: ' ' },
+    ])('takes "$key" at $url, and neither opens nor picks up its card', async ({ url, key }) => {
+      const user: User = userEvent.setup();
+      renderBoard(url);
+      (await label()).focus();
+      await user.keyboard(key);
+      expect(new URLSearchParams(address()).getAll('epic')).toEqual(['GM-6']);
+      expect(new URLSearchParams(address()).has('ticket')).toBe(false);
+      expect(dragSaid()).toBe('');
+    });
+
+    it('starts no drag under a mouse or a finger', async () => {
+      renderBoard();
+      const pressed: HTMLElement = await label();
+      vi.useFakeTimers();
+      try {
+        fireEvent.mouseDown(pressed, { button: 0, clientX: 5, clientY: 5 });
+        fireEvent.mouseMove(document, { clientX: 60, clientY: 60 });
+        fireEvent.mouseUp(document);
+        fireEvent.touchStart(pressed, { touches: [{ clientX: 5, clientY: 5 }] });
+        act(() => void vi.advanceTimersByTime(300));
+        expect(dragSaid()).toBe('');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('leaves Escape to the board, which closes the ticket beside it', async () => {
+      const user: User = userEvent.setup();
+      renderBoard(`/?ticket=${TASKS[0]!.id}`);
+      (await label()).focus();
+      await user.keyboard('{Escape}');
+      expect(address()).toBe('');
+    });
+
+    it('is said with the card, and with the row', async () => {
+      const user: User = userEvent.setup();
+      renderBoard();
+      const card: HTMLElement = (await column('Build')).getByRole('button', {
+        name: /^GM-61 Read the export, task 1 of 4 of epic GM-6\. Building…\./,
+      });
+      expect(card).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Pipeline' }));
+      const row: HTMLElement = screen.getByRole('button', { name: /^GM-61 ?Read the export/ });
+      expect(row).toHaveAccessibleName(expect.stringContaining('GM-6, task 1 of 4'));
+    });
+
+    it('stays whole beside an organization', async () => {
+      const tasks: TicketSummary[] = TASKS.map((t) => ({ ...t, organization: 'acme-labs' }));
+      forgeWith({ data: ORGANIZATIONS }, tasks);
+      renderBoard();
+      const organization: HTMLElement = (await screen.findAllByText('acme-labs'))[0]!;
+      expect(organization).toHaveClass('min-w-0', 'truncate');
+      expect(await label()).toHaveClass('flex-none');
+    });
+  });
+
+  it('says on a done epic’s card that it is one, in the epic’s own words', async () => {
+    const done: TicketSummary = { ...EPIC, ...DONE };
+    answerWith([done, ...TICKETS]);
+    renderBoard();
+    const card: HTMLElement = (await column('Done')).getByRole('button', {
+      name: /^GM-6 Import from Jira, epic, 4 of 4 tasks done\. Done\./,
+    });
+    expect(within(card).getByText('Epic · 4/4')).toBeInTheDocument();
+    expect(within(card).queryByRole('button', { name: /Show only/ })).not.toBeInTheDocument();
+  });
+
+  it.each(['{Enter}', ' '])('opens a row of the list view with "%s"', async (key) => {
+    const user: User = userEvent.setup();
+    renderBoard('/?view=pipeline');
+    const row: HTMLElement = await screen.findByRole('button', { name: /^GM-61 ?Read the export/ });
+    row.focus();
+    await user.keyboard(key);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(new URLSearchParams(address()).get('ticket')).toBe(TASKS[0]!.id);
   });
 
   it('leaves epics out of the filter menu', async () => {

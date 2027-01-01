@@ -15,7 +15,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -34,7 +33,7 @@ import {
   type TicketRead,
 } from '../api/queries';
 import type { ArtifactSummary, TicketSummary } from '../api/types';
-import { BoardToolbar, type EditFilter } from '../components/BoardToolbar';
+import { BoardToolbar, type EditFilter, type Filtering } from '../components/BoardToolbar';
 import { NewTicketPanel, useCreate } from '../components/NewTicketPanel';
 import { PipelineTable } from '../components/PipelineTable';
 import { PlanReader } from '../components/PlanReader';
@@ -43,7 +42,9 @@ import { TicketPanel, latestPlan } from '../components/TicketPanel';
 import { ColumnIcon, Icon } from '../components/ui';
 import * as Board from '../lib/board';
 import { tear, useCardMotion } from '../lib/boardMotion';
+import { keyHandler } from '../lib/cardPress';
 import { editPlanDraft, editTicketDraft, useDrafts, writeChanges } from '../lib/drafts';
+import { epicSaid } from '../lib/epics';
 import { ago, cx } from '../lib/format';
 import { useHighlight } from '../lib/highlight';
 import { closestInLane, laneCoordinates } from '../lib/laneKeys';
@@ -59,41 +60,17 @@ const DRAG_DISTANCE_PX = 6;
 /** How long a finger rests on a card to pick it up, and how far it may slip meanwhile. */
 const HOLD: Dnd.PointerActivationConstraint = { delay: 250, tolerance: DRAG_DISTANCE_PX };
 const PHONE: string = '(max-width: 699px)';
-const isEnter = (e: ReactKeyboardEvent): boolean => e.key === 'Enter';
 
 /** Whether any card is being dragged, by pointer or keyboard. */
 const isDragging = ({ active }: Pick<Dnd.DndContextDescriptor, 'active'>): boolean =>
   active !== null;
 
-type CardKeyHandler = (e: ReactKeyboardEvent<HTMLDivElement>) => void;
-
-/** Enter on the card itself opens it, and Space too where it cannot be dragged. */
-function keyHandler(
-  open: () => void,
-  dragging: boolean,
-  listeners: Dnd.DraggableSyntheticListeners,
-): CardKeyHandler {
-  // NOTE: during a drag the card that was picked up keeps the focus, and Enter must not open it.
-  const onKeyDown: CardKeyHandler = (e) => {
-    // NOTE: dnd-kit would pick the card up for a key pressed on the link or a button in it.
-    if (e.target !== e.currentTarget) return;
-    const isOpener: boolean = isEnter(e) || (!listeners && e.key === ' ');
-    // NOTE: a key held down would open and close it in turns.
-    if (isOpener && e.repeat) return e.preventDefault();
-    const opens: boolean = isOpener && !dragging;
-    if (opens) {
-      e.preventDefault();
-      open();
-    } else listeners?.onKeyDown?.(e);
-  };
-
-  return onKeyDown;
-}
-
 /** What a screen reader says of the card, in place of what is on it. */
 function cardLabel(ticket: TicketSummary, canDrag: boolean): string {
   const links: (string | undefined)[] = [waitsText(ticket), waitedText(ticket)];
-  const said: string = [Board.standingOf(ticket), ...links].filter(Boolean).join('. ');
+  const said: string = [epicSaid(ticket), Board.standingOf(ticket), ...links]
+    .filter(Boolean)
+    .join('. ');
   const keys: string = `Enter opens it${canDrag ? ', Space picks it up to move' : ''}`;
   const label: string = `${ticket.key} ${ticket.title}, ${said}. ${keys}.`;
 
@@ -102,14 +79,14 @@ function cardLabel(ticket: TicketSummary, canDrag: boolean): string {
 
 function SortableCard({
   ticket,
-  q,
+  filter,
+  onFilter,
   selected,
   onOpen,
   onAsk,
   canDrag,
-}: {
+}: Filtering & {
   ticket: TicketSummary;
-  q: string;
   selected: boolean;
   onOpen: (id: string) => void;
   onAsk: OpenAsk;
@@ -144,7 +121,7 @@ function SortableCard({
         sortable.isDragging && 'opacity-30',
       )}
     >
-      <TicketCard ticket={ticket} q={q} onAsk={onAsk} />
+      <TicketCard ticket={ticket} q={filter.q} onAsk={onAsk} filter={filter} onFilter={onFilter} />
     </div>
   );
 }
@@ -603,9 +580,8 @@ function MoreBelow({
 
 type BoardDrag = ReturnType<typeof useBoardDrag>;
 
-interface LanesView {
+interface LanesView extends Filtering {
   board: BoardDrag;
-  filter: Board.TicketFilter;
   /** Whether a filter hides some cards. */
   filtered: boolean;
   /** How many tickets each column holds, filter aside. */
@@ -628,6 +604,7 @@ function LaneCards({
   column,
   board: { byId, columns, active },
   filter,
+  onFilter,
   counts,
   selected,
   onOpen,
@@ -664,7 +641,8 @@ function LaneCards({
               <SortableCard
                 key={id}
                 ticket={ticket}
-                q={filter.q}
+                filter={filter}
+                onFilter={onFilter}
                 selected={id === selected}
                 onOpen={onOpen}
                 onAsk={onAsk}
@@ -1336,12 +1314,19 @@ function TicketBoard() {
               <NoMatches onClear={() => setFilter(() => Board.NO_FILTER)} />
             )}
             {pipeline && (!filtered || shown.length > 0) && (
-              <PipelineTable tickets={shown} selected={open?.id} onOpen={toggle} />
+              <PipelineTable
+                tickets={shown}
+                filter={filter}
+                onFilter={setFilter}
+                selected={open?.id}
+                onOpen={toggle}
+              />
             )}
             {!pipeline && (
               <Lanes
                 board={board}
                 filter={filter}
+                onFilter={setFilter}
                 filtered={filtered}
                 counts={counts}
                 selected={open?.id}

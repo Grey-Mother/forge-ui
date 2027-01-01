@@ -1812,6 +1812,11 @@ dialog.orbit-sheet::backdrop {
   --tk-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
   --tk-lift: 0 24px 48px -24px rgb(0 0 0 / 0.28);
   --tk-ring: 0 0 0 1px var(--color-line);
+  /* An epic's colour, by the number in its key. The ink makes it darker in light and lighter in dark. */
+  --epic-1: color-mix(in oklab, #4a63c9 64%, var(--color-ink));
+  --epic-2: color-mix(in oklab, #9333a8 64%, var(--color-ink));
+  --epic-3: color-mix(in oklab, #0e7490 64%, var(--color-ink));
+  --epic-4: color-mix(in oklab, #a35200 64%, var(--color-ink));
 }
 .dark {
   --tk-text: #c9c9ce;
