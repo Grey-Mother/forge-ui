@@ -1,4 +1,4 @@
-import type { GateDecision } from '../api/types';
+import type { GateDecision, PartsProgress } from '../api/types';
 
 // NOTE: forge refuses a longer list.
 export const WAITS_FOR_MAX: number = 20;
@@ -66,3 +66,15 @@ export const UI_CHECK_BUTTONS: { status: GateDecision; look: string }[] = [
   { status: 'changes_requested', look: 'tk-line' },
   { status: 'rejected', look: 'text-bad ml-auto' },
 ];
+
+// NOTE: as many as `index.css` has as `--epic-1` and on.
+export const EPIC_COLORS: number = 4;
+
+export const NO_PARTS_PROGRESS: PartsProgress = {
+  total: 0,
+  done: 0,
+  cancelled: 0,
+  running: 0,
+  needs_person: 0,
+  cost_usd: 0,
+};

@@ -1,11 +1,11 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Role, Stats, Ticket, TicketSummary } from '../api/types';
-import { signedIn } from '../test/helpers';
+import { epicTicket, signedIn } from '../test/helpers';
 import { Component as HomePage } from './HomePage';
 
 const NOW = new Date(2026, 11, 27, 12);
@@ -78,9 +78,10 @@ interface Served {
   stats?: Stats | null;
   /** The id of a ticket forge cannot read. */
   broken?: string;
+  tickets?: TicketSummary[];
 }
 
-function renderHome({ role, stats = STATS, broken }: Served = {}) {
+function renderHome({ role, stats = STATS, broken, tickets = TICKETS }: Served = {}) {
   vi.stubGlobal(
     'fetch',
     vi.fn<typeof fetch>((url) => {
@@ -88,7 +89,7 @@ function renderHome({ role, stats = STATS, broken }: Served = {}) {
         return Promise.resolve(
           stats ? Response.json(stats) : Response.json({ description: 'No' }, { status: 404 }),
         );
-      const one = TICKETS.find((t) => String(url).endsWith(`/tickets/${t.id}`));
+      const one = tickets.find((t) => String(url).endsWith(`/tickets/${t.id}`));
       if (one)
         return Promise.resolve(
           one.id === broken
@@ -96,7 +97,7 @@ function renderHome({ role, stats = STATS, broken }: Served = {}) {
             : Response.json({ runs: [], gates: [], ...one, ...RUNS[one.id] }),
         );
       return Promise.resolve(
-        Response.json({ data: TICKETS, metadata: { total: TICKETS.length, page: 1, limit: 50 } }),
+        Response.json({ data: tickets, metadata: { total: tickets.length, page: 1, limit: 50 } }),
       );
     }),
   );
@@ -150,6 +151,21 @@ it('counts the tickets of each column, without the cancelled ones', async () => 
     'Review, 1 ticket, 1 waiting for a person',
     'Done, 3 tickets',
   ]);
+});
+
+it('leaves an open epic out of the stream and of what works now', async () => {
+  const working: TicketSummary[] = [6, 7].map((n) => ticket(n, { status: 'in_progress' }));
+  renderHome({ tickets: [epicTicket(), ...working] });
+  const forge = await block('The forge right now');
+  expect(forge.getByRole('button', { name: 'Plan, 0 tickets' })).toBeInTheDocument();
+  expect(forge.getByRole('button', { name: 'Build, 2 tickets' })).toBeInTheDocument();
+  const line: HTMLElement = within(screen.getByRole('banner')).getByRole('button');
+  const lines: string[] = Array.from({ length: 42 }, () => {
+    fireEvent.click(line);
+
+    return line.textContent;
+  });
+  expect(lines).toContain('Two guys working, zero guys talking. Dream team.');
 });
 
 it('lists the tickets of a column on a click, not on hover, and closes again', async () => {

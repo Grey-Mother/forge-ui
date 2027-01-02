@@ -54,9 +54,11 @@ Use the tokens of `src/index.css`. Never write a colour in a component. Each tok
 | Done                                  | `text-ok`                         | `#2f7d32`             | `#6dbf73`             |
 | Failed, or cannot be undone           | `text-bad`                        | `#c62a2f`             | `#f2555a`             |
 | Plan / warning                        | `text-plan` / `text-warn`         | `#0e7490` / `#b7791f` | `#4fb6cc` / `#e3aa4a` |
+| An epic's key, bar and label          | `epicColor(key)`                  | `--epic-1` to `-4`    | the same, lighter     |
 
 - Coral and orange have a brighter value for marks and a darker one for words. Do not write words in the bright one: it is too pale to read. The same goes for `text-warn` in light mode: use it for marks.
 - `--tk-faint` is for lines and marks, never for words that matter.
+- The four epic colours only tell epics apart, so they say nothing of who has to act. They come from the key's number and repeat; the key is always written beside them. A label's ground is 11% of its colour.
 - Colour never stands alone. A word or an icon says the same.
 
 ## Type

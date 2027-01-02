@@ -4,6 +4,7 @@ import { placed } from './desk';
 import { describe, expect, it } from 'vitest';
 import type { Pipeline, PipelineAgent, RunEvent, TicketSummary } from '../api/types';
 import { castOf, countOf, doingIn, reportsIn, type Cast, type Room } from './cast';
+import { epicTicket, taskOf } from '../test/helpers';
 import { numbersOf } from './numbers';
 import { boxOf, linesOf, sheetAt, SHEETS } from './library';
 import { DRIVE, shutOf, wayOf } from './party';
@@ -99,6 +100,17 @@ describe('castOf', () => {
     );
     const before = castOf(line, PIPELINE);
     expect(spotOf(castOf(line.slice(1), PIPELINE, before.desks).cast, 'y:plan')).toBe('queue 1');
+  });
+
+  it('has nobody at a desk for an open epic, but for its task, and for its plan before', () => {
+    const epic: TicketSummary = epicTicket();
+    const task: TicketSummary = taskOf(epic, 1);
+    const open: Cast = castOf([epic, task], PIPELINE).cast;
+    expect(open.members.flatMap((m) => m.ticket?.id ?? [])).toEqual([task.id]);
+    expect(open.unseated).toEqual([]);
+
+    const planned: TicketSummary = ticket(epic.id, { status: 'waiting', gate: gate('2026-01-02') });
+    expect(spotOf(castOf([planned], PIPELINE).cast, `${epic.id}:plan`)).toBe('queue 0');
   });
 
   it('counts the tickets no desk is left for', () => {

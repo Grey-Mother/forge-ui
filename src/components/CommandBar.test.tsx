@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Role, TicketSummary } from '../api/types';
-import { signedIn } from '../test/helpers';
+import { epicTicket, signedIn } from '../test/helpers';
 import { CommandBar } from './CommandBar';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -77,6 +77,14 @@ it('opens the ticket picked with the keys, which go round', async () => {
   await userEvent.keyboard('{ArrowDown}{Enter}');
   expect(where()).toBe('/tickets/t1');
   expect(onClose).toHaveBeenCalled();
+});
+
+it('says how far an open epic is, not that it is being planned', async () => {
+  renderSearch([epicTicket()]);
+  await userEvent.type(screen.getByRole('combobox'), 'jira');
+  const [option] = screen.getAllByRole('option');
+  expect(option).toHaveTextContent('Import from Jira, epic1 of 4 tasks doneGM-6');
+  expect(option).not.toHaveTextContent('Plan');
 });
 
 it('puts a page first when its name starts so, unless a ticket has it in its title', async () => {

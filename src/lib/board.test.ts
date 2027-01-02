@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Station, RunSummary, TicketStatus, TicketSummary } from '../api/types';
 import type { ChecksStatus, GateKind, PullRequest, RiskLevel } from '../api/types';
 import type { LinkedTicket, UpdateTicket, Ticket, Gate } from '../api/types';
-import { linkedTicket, proposedTasks } from '../test/helpers';
+import { epicTicket, linkedTicket, proposedTasks, taskOf } from '../test/helpers';
 import * as Board from './board';
 import { doingOf, stationSteps } from './pipeline';
 
@@ -91,6 +91,39 @@ describe('isWaitingForChecks', () => {
   });
 });
 
+describe('an epic', () => {
+  it.each<{ name: string; epic: TicketSummary; open: boolean; says: string }>([
+    { name: 'open', epic: epicTicket(), open: true, says: '1 of 4 tasks done' },
+    {
+      name: 'paused',
+      epic: epicTicket({ parts_paused: true }),
+      open: true,
+      says: 'Paused, 1 of 4 tasks done',
+    },
+    { name: 'done', epic: epicTicket({ status: 'done' }), open: false, says: 'Done' },
+    {
+      name: 'cancelled',
+      epic: epicTicket({ status: 'cancelled' }),
+      open: false,
+      says: 'Cancelled',
+    },
+  ])('that is $name is never work of its own, and says how far it is', ({ epic, open, says }) => {
+    expect(Board.isEpic(epic)).toBe(true);
+    expect(Board.isOpenEpic(epic)).toBe(open);
+    expect(Board.isWorking(epic)).toBe(false);
+    expect(doingOf(epic)).toBe(says);
+    expect(Board.standingOf(epic)).toBe(says);
+  });
+
+  it('is no ticket from an older forge, and none of its tasks', () => {
+    const planned: TicketSummary = ticket({ station: 'plan', status: 'in_progress' });
+    const task: TicketSummary = taskOf(epicTicket(), 1);
+    expect([planned, task].map(Board.isEpic)).toEqual([false, false]);
+    expect([planned, task].map(Board.isWorking)).toEqual([true, true]);
+    expect([planned, task].map(doingOf)).toEqual(['Planning…', 'Building…']);
+  });
+});
+
 describe('filters', () => {
   it('adds up the values of one facet, and narrows by each other facet', () => {
     const t = ticket({ user_id: 'maya', tags: ['api'] });
@@ -112,6 +145,7 @@ describe('filters', () => {
       q: 'rate limit',
       scope: 'waiting',
       closed: true,
+      epic: ['GM-6', 'GM-7'],
       user: ['maya', 'theo'],
       tag: ['a&b'],
       priority: ['high'],
@@ -123,6 +157,42 @@ describe('filters', () => {
     expect(params.get('view')).toBe('pipeline');
     expect(Board.writeFilter(params, Board.NO_FILTER).toString()).toBe('view=pipeline');
     expect(Board.readFilter(new URLSearchParams('scope=nonsense')).scope).toBe('all');
+  });
+
+  it('narrows to the tasks of the picked epics, and to an epic itself', () => {
+    const epic: TicketSummary = epicTicket();
+    const task: TicketSummary = taskOf(epic, 1);
+    const other: TicketSummary = taskOf(epicTicket({ key: 'GM-7' }), 1);
+    const shown = (keys: string[]): string[] =>
+      [epic, task, other, ticket()]
+        .filter((t) => Board.matchesFilter(t, { epic: keys }))
+        .map(({ key }) => key);
+
+    expect(shown(['GM-6'])).toEqual(['GM-6', 'GM-61']);
+    expect(shown(['GM-6', 'GM-7'])).toEqual(['GM-6', 'GM-61', 'GM-71']);
+    expect(shown(['GM-999'])).toEqual([]);
+    expect(shown([])).toHaveLength(4);
+  });
+
+  it('picks one epic alone, and lets it go when it was alone', () => {
+    const picked = (epic: string[]): string[] =>
+      Board.pickEpic({ ...Board.NO_FILTER, epic }, 'GM-6').epic;
+
+    expect(picked([])).toEqual(['GM-6']);
+    expect(picked(['GM-7'])).toEqual(['GM-6']);
+    expect(picked(['GM-6', 'GM-7'])).toEqual(['GM-6']);
+    expect(picked(['GM-6'])).toEqual([]);
+  });
+
+  it('finds the tasks of an epic by its key', () => {
+    const task: TicketSummary = taskOf(epicTicket(), 1, { key: 'GM-90' });
+    expect(Board.matchesFilter(task, { q: 'gm-6' })).toBe(true);
+    expect(Board.matchesFilter({ ...task, parent: undefined }, { q: 'gm-6' })).toBe(false);
+  });
+
+  it('leaves epics out of the filter menu and of its count', () => {
+    expect(Board.MENU_FACETS).toEqual(['user', 'tag', 'priority', 'risk', 'org']);
+    expect(Board.filterCount({ ...Board.NO_FILTER, epic: ['GM-6'], tag: ['api'] })).toBe(1);
   });
 
   it('matches creator, tag and search text', () => {
@@ -341,6 +411,49 @@ describe('moving a ticket', () => {
       const whole: TicketSummary = atPlanGate({ proposed_parts: [] });
       expect(Board.moveOf(whole)?.to).toBe('build');
       expect(Board.dropHint(whole, 'build')).toBe('Drop to approve the plan');
+    });
+  });
+
+  describe('that is a task in the backlog', () => {
+    const task: TicketSummary = taskOf(epicTicket(), 1, { station: 'intake', status: 'ready' });
+
+    it('starts at Build, as its epic has the plan', () => {
+      expect(Board.moveOf(task)).toEqual({
+        to: 'build',
+        action: { kind: 'update', body: { status: 'in_progress' } },
+        does: 'start it',
+      });
+    });
+
+    it.each<{ column: Board.ColumnId; hint?: string; said?: string }>([
+      { column: 'backlog', hint: undefined, said: undefined },
+      {
+        column: 'plan',
+        hint: 'Its epic already has the plan',
+        said: 'Its epic already has the plan',
+      },
+      { column: 'build', hint: 'Drop to start it', said: 'This starts it' },
+      { column: 'review', hint: 'It has to be built first', said: 'It has to be built first' },
+      { column: 'done', hint: 'It has to be built first', said: 'It has to be built first' },
+    ])('says on $column: $hint', ({ column, hint, said }) => {
+      expect(Board.dropHint(task, column)).toBe(hint);
+      expect(Board.dropSaid(task, column)).toBe(said);
+    });
+
+    it('is an ordinary ticket again once its epic is deleted', () => {
+      const alone: TicketSummary = { ...task, parent: undefined };
+      expect(Board.moveOf(alone)?.to).toBe('plan');
+      expect(Board.dropSaid(alone, 'plan')).toBe('This starts it');
+      expect(Board.dropHint(alone, 'build')).toBe('It needs a plan first');
+    });
+
+    it('says when only a person starts it, until someone did', () => {
+      const byHand: TicketSummary = { ...task, start_by_hand: true };
+      expect(Board.standingOf(byHand)).toBe('Start by hand');
+      expect(Board.standingOf(task)).toBe('Ready');
+      expect(Board.standingOf({ ...byHand, station: 'build', status: 'in_progress' })).toBe(
+        'Building…',
+      );
     });
   });
 
@@ -630,6 +743,22 @@ describe('order', () => {
       patch: { station: 'plan', status: 'in_progress', gate: undefined, rank: -4 },
       to: 'plan',
     });
+  });
+
+  it('starts a task at the place it was dropped in Build', () => {
+    const over: Partial<TicketSummary> = { station: 'intake', status: 'ready', rank: 5 };
+    const task: TicketSummary = taskOf(epicTicket(), 1, over);
+    const all: TicketSummary[] = [task, ...tickets];
+    const was: Board.ColumnMap = Board.toColumns(all);
+    const dropped = (to: Board.ColumnId): ReturnType<typeof Board.dropOf> =>
+      Board.dropOf(all, was, Board.moveInColumns(was, task.id, to, 1), task.id, NOW);
+
+    expect(dropped('build')).toEqual({
+      action: { kind: 'update', body: { status: 'in_progress', rank: 5 } },
+      patch: { station: 'build', status: 'in_progress', gate: undefined, rank: 5 },
+      to: 'build',
+    });
+    expect(dropped('plan')).toBeUndefined();
   });
 
   it('starts into an empty column with no rank, so forge puts it on top', () => {

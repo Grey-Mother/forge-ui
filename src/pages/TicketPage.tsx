@@ -1,10 +1,12 @@
 import { readUnsent, useCan, useDeleteTicket, useTicket, useTicketAction } from '../api/queries';
+import { usePauseEpic } from '../api/queries';
 import { approveWarning, type Unsent } from '../lib/planComments';
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import type { ArtifactSummary } from '../api/types';
 import type { GateKind, LinkedTicket, OpenGate, Station, Ticket } from '../api/types';
 import { ArtifactLink } from '../components/ArtifactLink';
+import { EpicPage } from '../components/EpicPage';
 import { ConfirmMergeDialog } from '../components/ConfirmMergeDialog';
 import { Dialog } from '../components/Dialog';
 import { EditTicketDialog } from '../components/EditTicketDialog';
@@ -20,6 +22,7 @@ import { TryAgain } from '../components/TryAgain';
 import { Icon, PriorityTag, RiskBadge, StatusBadge, Tag } from '../components/ui';
 import { Who } from '../components/Who';
 import * as Board from '../lib/board';
+import { progressOf, runningText } from '../lib/epics';
 import { ago, cx, dateTime } from '../lib/format';
 import { STATION_LABEL } from '../lib/pipeline';
 import { isAgentPlan, planVersionsOf, type PlanVersion } from '../lib/planVersions';
@@ -97,27 +100,46 @@ function CancelText() {
   );
 }
 
+/** What a cancelled epic leaves running, as forge cancels none of its tasks. */
+function EpicCancelText({ epic }: { epic: Ticket }): ReactNode {
+  const { running } = progressOf(epic);
+
+  return (
+    <div className="grid gap-2 p-4 text-body">
+      {Board.isAny(running) && <p>{runningText(running)}</p>}
+      <p>No other task starts, and a cancelled epic cannot be started again.</p>
+      {Board.isAny(running) && epic.parts_paused && (
+        <p className="text-muted">It is paused already.</p>
+      )}
+    </div>
+  );
+}
+
 function CancelButtons({
+  what = 'ticket',
   cancelling,
+  busy = cancelling,
   onKeep,
   onCancel,
+  children,
 }: {
+  what?: 'ticket' | 'epic';
+  /** Something to do in place of the cancel. */
+  children?: ReactNode;
   cancelling: boolean;
+  /** Whether anything is being sent, the cancel or what is in its place. */
+  busy?: boolean;
   onKeep: () => void;
   onCancel: () => void;
 }) {
   return (
-    <div className="border-line flex justify-end gap-2 border-t px-4 py-3">
-      <button type="button" className="btn" onClick={onKeep} disabled={cancelling}>
-        Keep ticket
+    <div className="border-line flex flex-wrap justify-end gap-2 border-t px-4 py-3">
+      <button type="button" className="btn" onClick={onKeep} disabled={busy}>
+        Keep {what}
       </button>
-      <button
-        type="button"
-        className="btn bg-bad text-white"
-        disabled={cancelling}
-        onClick={onCancel}
-      >
-        {cancelling ? 'Cancelling…' : 'Cancel ticket'}
+      {children}
+      <button type="button" className="btn bg-bad text-white" disabled={busy} onClick={onCancel}>
+        {cancelling ? 'Cancelling…' : `Cancel ${what}`}
       </button>
     </div>
   );
@@ -134,6 +156,38 @@ function CancelDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void
     >
       <CancelText />
       <CancelButtons cancelling={cancelling} onKeep={onClose} onCancel={cancel} />
+    </Dialog>
+  );
+}
+
+/** As `CancelDialog`, with a pause in its place while tasks of the epic run. */
+function CancelEpicDialog({ epic, onClose }: { epic: Ticket; onClose: () => void }): ReactNode {
+  const { cancel, cancelling } = useCancel(epic, onClose);
+  const { set, isSending } = usePauseEpic(epic);
+  const canPause: boolean = Board.isAny(progressOf(epic).running) && !epic.parts_paused;
+  const busy: boolean = cancelling || isSending;
+
+  return (
+    <Dialog
+      title={`Cancel ${epic.key}?`}
+      onClose={onClose}
+      busy={busy}
+      className="w-[min(460px,94vw)]"
+    >
+      <EpicCancelText epic={epic} />
+      <CancelButtons
+        what="epic"
+        cancelling={cancelling}
+        busy={busy}
+        onKeep={onClose}
+        onCancel={cancel}
+      >
+        {canPause && (
+          <button type="button" className="btn" disabled={busy} onClick={() => set(true, onClose)}>
+            Pause instead
+          </button>
+        )}
+      </CancelButtons>
     </Dialog>
   );
 }
@@ -389,10 +443,16 @@ function TicketDialogs({
 }: Pick<TicketMenu, 'dialog' | 'close' | 'onConfirm'> & {
   ticket: Ticket;
 }): ReactNode {
+  const cancel: ReactNode = Board.isOpenEpic(ticket) ? (
+    <CancelEpicDialog epic={ticket} onClose={close} />
+  ) : (
+    <CancelDialog ticket={ticket} onClose={close} />
+  );
+
   return (
     <>
       {isEdit(dialog) && <EditTicketDialog ticket={ticket} onClose={close} />}
-      {isCancel(dialog) && <CancelDialog ticket={ticket} onClose={close} />}
+      {isCancel(dialog) && cancel}
       {isMerge(dialog) && (
         <ConfirmMergeDialog ticket={ticket} onConfirm={onConfirm} onClose={close} />
       )}
@@ -516,9 +576,11 @@ function LinkedPanel({ name, tickets }: { name: string; tickets?: LinkedTicket[]
   );
 }
 
-/** Whether a plan run is still to come or under way. */
-const willPlan = ({ station, status }: Ticket): boolean =>
-  (station === 'intake' || station === 'plan') && (status === 'ready' || status === 'in_progress');
+/** Whether a plan run is still to come or under way. A task has its epic's plan. */
+const willPlan = ({ station, status, parent }: Ticket): boolean =>
+  !parent &&
+  (station === 'intake' || station === 'plan') &&
+  (status === 'ready' || status === 'in_progress');
 
 /** Where the plan will look: the ticket's own organization, when forge names it. */
 const plannedIn = ({ organization }: Ticket): string =>
@@ -640,9 +702,40 @@ function Details({ ticket }: { ticket: Ticket }) {
   );
 }
 
-export function Component() {
+/** Which task of which epic the ticket is, with the way there. */
+function EpicOf({ parent, part_number }: Pick<Ticket, 'parent' | 'part_number'>): ReactNode {
+  if (!parent || !part_number) return null;
+
+  return (
+    <p className="text-muted text-[12.5px]">
+      Task {part_number} of {parent.parts_total} of{' '}
+      <Link
+        to={`/tickets/${parent.id}`}
+        className="text-ink underline-offset-2 [overflow-wrap:anywhere] hover:underline"
+      >
+        {parent.key}: {parent.title}
+      </Link>
+    </p>
+  );
+}
+
+export function Component(): ReactNode {
   const { id = '' } = useParams();
-  const ticket = useTicket(id);
+  const ticket: Ticket = useTicket(id);
+  if (!Board.isEpic(ticket)) return <TicketView ticket={ticket} />;
+
+  return (
+    <EpicPage ticket={ticket} actions={<Actions key={id} ticket={ticket} />}>
+      <Description text={ticket.description} />
+      <Made ticket={ticket} />
+      <LinkedPanel name="Waits for" tickets={ticket.waits_for} />
+      <LinkedPanel name="Waited for by" tickets={ticket.waited_for_by} />
+      <Details ticket={ticket} />
+    </EpicPage>
+  );
+}
+
+function TicketView({ ticket }: { ticket: Ticket }): ReactNode {
   const { gate } = ticket;
   const canDecide: boolean = useCan('gates:decide');
   // Follows the ticket as forge moves it, until a run or a station is picked here or in a link.
@@ -669,6 +762,7 @@ export function Component() {
           / <span className="text-ink font-semibold">{ticket.key}</span>
         </nav>
         <h1 className="text-display font-bold text-balance">{ticket.title}</h1>
+        <EpicOf {...ticket} />
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
           <State ticket={ticket} onDecide={canDecide ? decide : undefined} />
           {plan && (

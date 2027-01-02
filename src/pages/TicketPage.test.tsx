@@ -2,7 +2,7 @@ import { planComment, stubPlanComments, type ForgeComments } from '../test/helpe
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import type { OpenGate, PlanComment, Station } from '../api/types';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { UNSENT_UNREAD } from '../lib/planComments';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
@@ -23,9 +23,14 @@ import { ToastProbe, meAs, screenshot, signedIn, toastText, writes } from '../te
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toUpdateTicket } from '../components/EditTicketDialog';
-import type { LinkedTicket, Page } from '../api/types';
+import type { LinkedTicket, Page, TicketSummary } from '../api/types';
 import { Component as TicketPage } from './TicketPage';
-import { proposedTasks } from '../test/helpers';
+import { epicTicket, proposedTasks, taskOf, ticketPart } from '../test/helpers';
+
+interface Refusal {
+  status: number;
+  description: string;
+}
 
 const TICKET: Ticket = {
   id: 't1',
@@ -98,8 +103,11 @@ function renderTicket(
     role,
     comments = [],
     refuse = {},
+    content = '# The plan\n\nAdd a **limit** per key.',
   }: {
-    refusal?: { status: number; description: string };
+    /** What its plan says, or the status that reading it fails with. */
+    content?: string | number;
+    refusal?: Refusal;
     /** Or the status that reading the ticket then fails with. */
     after?: Partial<Ticket> | number;
     /**
@@ -134,6 +142,10 @@ function renderTicket(
       if (url.endsWith('/users/me'))
         return Promise.resolve(new Response(JSON.stringify(meAs(role ?? 'admin'))));
       const artifactId = /\/v1\/artifacts\/([^/]+)$/.exec(url)?.[1];
+      if (artifactId && typeof content === 'number')
+        return Promise.resolve(
+          new Response(JSON.stringify({ description: 'Forge is down' }), { status: content }),
+        );
       if (artifactId)
         return Promise.resolve(
           new Response(
@@ -141,7 +153,7 @@ function renderTicket(
               ...ticket.artifacts?.find((a) => a.id === artifactId),
               content: ticket.artifacts?.some((a) => a.id === artifactId && a.type === 'image')
                 ? 'data:image/png;base64,iVBORw0KGgo='
-                : '# The plan\n\nAdd a **limit** per key.',
+                : content,
             }),
           ),
         );
@@ -1903,6 +1915,306 @@ describe('the links of a ticket', () => {
     renderTicket({ station: 'intake', status: 'ready', waits_for });
     expect(await screen.findByText('Ready to start')).toBeInTheDocument();
     expect(writes()).toEqual([]);
+  });
+});
+
+describe('an epic', () => {
+  const TASK_ID: string = crypto.randomUUID();
+  const PLAN: ArtifactSummary = {
+    id: crypto.randomUUID(),
+    type: 'plan',
+    name: 'Plan for GM-6',
+    user_id: '*',
+    created: TICKET.created,
+    modified: TICKET.modified,
+  };
+  const waiting: Partial<TicketPart> = { station: 'intake', status: 'ready' };
+  const PARTS: TicketPart[] = [
+    ticketPart({ number: 4, key: 'GM-64', title: 'Tell people', ...waiting, waits_for: [1, 2, 3] }),
+    ticketPart({ id: TASK_ID, title: 'Read the export', station: 'deploy', status: 'done' }),
+    ticketPart({ number: 2, key: 'GM-62', title: 'Map the fields' }),
+    ticketPart({
+      number: 3,
+      key: 'GM-63',
+      title: 'Show it',
+      needs_person: true,
+      status: 'waiting',
+    }),
+    ticketPart({ number: 5, key: 'GM-65', title: 'Turn it on', ...waiting, start_by_hand: true }),
+    ticketPart({ number: 6, key: 'GM-66', title: 'Clean up', ...waiting, waits_for: [1] }),
+    ticketPart({ number: 7, key: 'GM-67', title: 'Old way', status: 'cancelled' }),
+    ticketPart({ number: 8, key: 'GM-68', title: 'New way', ...waiting, waits_for: [1, 7] }),
+  ];
+  const EPIC: Partial<Ticket> = {
+    ...epicTicket({}, { needs_person: 2, running: 2 }),
+    id: 't1',
+    dod: ['The import runs'],
+    runs: [TICKET.runs[0]!],
+    parts: PARTS,
+    artifacts: [PLAN],
+  };
+  const region = async (name: string): Promise<Within> =>
+    within(await screen.findByRole('region', { name }));
+
+  it('lists its tasks in order, and no run flow', async () => {
+    renderTicket(EPIC);
+    const tasks: Within = await region('Tasks');
+    const rows: (string | null)[][] = tasks
+      .getAllByRole('listitem')
+      .map((row) => [...row.children].map(({ textContent }) => textContent));
+    expect(rows).toEqual([
+      ['1', 'api', 'GM-61 Read the export', 'Done'],
+      ['2', 'api', 'GM-62 Map the fields', 'Building…'],
+      ['3', 'api', 'GM-63 Show it', 'Needs a person'],
+      ['4', 'api', 'GM-64 Tell people', 'Not started, waits for 2 and 3'],
+      ['5', 'api', 'GM-65 Turn it on', 'Not started, start by hand'],
+      ['6', 'api', 'GM-66 Clean up', 'Not started'],
+      ['7', 'api', 'GM-67 Old way', 'Cancelled'],
+      // NOTE: forge starts a task only when those it waits for are done, and a cancelled one never is.
+      ['8', 'api', 'GM-68 New way', 'Not started, waits for 7'],
+    ]);
+    expect(tasks.getByRole('link', { name: 'GM-61 Read the export' })).toHaveAttribute(
+      'href',
+      `/tickets/${TASK_ID}`,
+    );
+    expect(screen.queryByRole('region', { name: 'Pipeline' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Planning…')).not.toBeInTheDocument();
+  });
+
+  it('says how far it is, what it cost, and opens its plan', async () => {
+    const user: UserEvent = userEvent.setup();
+    renderTicket({ ...EPIC, parts_paused: true });
+    expect(await screen.findByText('1 of 4 tasks done')).toBeInTheDocument();
+    expect(screen.getByText('2 need a person')).toBeInTheDocument();
+    expect(screen.getByText('Paused')).toBeInTheDocument();
+    expect(screen.getByText('with its plan').parentElement).toHaveTextContent(
+      '$12.50 with its plan',
+    );
+    await user.click(screen.getByRole('button', { name: 'Open plan' }));
+    expect(screen.getByRole('dialog', { name: PLAN.name })).toBeInTheDocument();
+  });
+
+  it('has Done when from its plan', async () => {
+    renderTicket(EPIC, { content: '# Import\n\n## Done when\n\n- Links are kept\n\n## Steps' });
+    const done: Within = await region('Done when');
+    expect(done.getByText('Reading the plan…')).toBeInTheDocument();
+    expect(await done.findByText('Links are kept')).toBeInTheDocument();
+    expect(done.queryByText('The import runs')).not.toBeInTheDocument();
+  });
+
+  it.each<{ what: string; over: Partial<Ticket> }>([
+    { what: 'its plan has none', over: {} },
+    { what: 'it has no plan', over: { artifacts: [] } },
+  ])('has Done when from the ticket when $what', async ({ over }) => {
+    renderTicket({ ...EPIC, ...over });
+    const done: Within = await region('Done when');
+    expect(await done.findByText('The import runs')).toBeInTheDocument();
+    expect(done.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('has Done when from the ticket when its plan cannot be read, and says why', async () => {
+    const user: UserEvent = userEvent.setup();
+    renderTicket(EPIC, { content: 404 });
+    const done: Within = await region('Done when');
+    expect(await done.findByRole('alert', {}, { timeout: 5000 })).toHaveTextContent(
+      'Forge is down',
+    );
+    expect(done.getByText('The import runs')).toBeInTheDocument();
+    const reads = (): number =>
+      vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith(`/artifacts/${PLAN.id}`))
+        .length;
+
+    const before: number = reads();
+    const answer: typeof fetch = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url, init) =>
+      String(url).endsWith(`/artifacts/${PLAN.id}`)
+        ? new Promise(() => undefined)
+        : answer(url, init),
+    );
+
+    await user.click(done.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    expect(done.getByRole('alert')).toHaveTextContent('Forge is down');
+    expect(done.getByText('The import runs')).toBeInTheDocument();
+  });
+
+  describe('paused and resumed', () => {
+    const press = async (name: string): Promise<HTMLElement> => {
+      const button: HTMLElement = await screen.findByRole('button', { name });
+      await userEvent.setup().click(button);
+
+      return button;
+    };
+
+    it.each<{ name: string; running: number; paused: boolean; next: string; says: string }>([
+      {
+        name: 'Pause',
+        running: 2,
+        paused: false,
+        next: 'Resume',
+        says: 'GM-6 paused. Its 2 running tasks go on.',
+      },
+      {
+        name: 'Pause',
+        running: 1,
+        paused: false,
+        next: 'Resume',
+        says: 'GM-6 paused. Its 1 running task goes on.',
+      },
+      { name: 'Pause', running: 0, paused: false, next: 'Resume', says: 'GM-6 paused.' },
+      { name: 'Resume', running: 2, paused: true, next: 'Pause', says: 'GM-6 resumed.' },
+    ])('says "$says"', async ({ name, running, paused, next, says }) => {
+      const { parts_progress } = epicTicket({}, { running });
+      renderTicket(
+        { ...EPIC, parts_progress, parts_paused: paused },
+        { after: { parts_paused: !paused } },
+      );
+      await press(name);
+      expect(await screen.findByRole('button', { name: next })).toBeEnabled();
+      expect(toastText()).toBe(says);
+      expect(writes()).toEqual([
+        { url: '/api/v1/tickets/t1', method: 'PATCH', body: { parts_paused: !paused } },
+      ]);
+    });
+
+    it('sends a second press nowhere while the first is on its way', async () => {
+      renderTicket(EPIC);
+      const answer: typeof fetch = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation((url, init) =>
+        init?.method ? new Promise<Response>(() => undefined) : answer(url, init),
+      );
+
+      const button: HTMLElement = await press('Pause');
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+      expect(writes()).toHaveLength(1);
+    });
+
+    it('shows it in the list at once, whatever a poll says, until forge refuses', async () => {
+      const qc: QueryClient = renderTicket(EPIC);
+      const button: HTMLElement = await screen.findByRole('button', { name: 'Pause' });
+      const listed: TicketSummary = { ...TICKET, ...EPIC, parts_paused: false };
+      const isPaused = (): boolean | undefined =>
+        qc.getQueryData<TicketSummary[]>(['tickets'])?.[0]?.parts_paused;
+
+      qc.setQueryData(['tickets'], [listed]);
+      let land: (list: TicketSummary[]) => void = () => undefined;
+      const polled: Promise<unknown> = qc
+        .fetchQuery({
+          queryKey: ['tickets'],
+          queryFn: () => new Promise<TicketSummary[]>((resolve) => (land = resolve)),
+          staleTime: 0,
+        })
+        .catch(() => undefined);
+
+      let reply: (response: Response) => void = () => undefined;
+      const sent: Promise<Response> = new Promise((resolve) => (reply = resolve));
+      const answer: typeof fetch = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation((url, init) => (init?.method ? sent : answer(url, init)));
+
+      fireEvent.click(button);
+      await waitFor(() => expect(isPaused()).toBe(true));
+      land([listed]);
+      await act(() => polled);
+      expect(isPaused()).toBe(true);
+      const body: string = JSON.stringify({ description: 'Forge is busy' });
+      reply(new Response(body, { status: 409 }));
+      await waitFor(() => expect(isPaused()).toBe(false));
+      expect(toastText()).toBe('Forge is busy');
+    });
+
+    it("says forge's reason when it refuses", async () => {
+      const description: string = "Ticket 't1' has no parts; only an epic can be paused";
+      renderTicket(EPIC, { refusal: { status: 409, description } });
+      const button: HTMLElement = await press('Pause');
+      await waitFor(() =>
+        expect(toastText()).toBe('GM-6 has no tasks; only an epic can be paused'),
+      );
+      await waitFor(() => expect(button).toBeEnabled());
+      expect(button).toHaveTextContent('Pause');
+    });
+
+    it.each<{ what: string; over: Partial<Ticket>; role: Role }>([
+      { what: 'to a viewer', over: {}, role: 'viewer' },
+      { what: 'on a done epic', over: { status: 'done' }, role: 'admin' },
+      { what: 'on a cancelled epic', over: { status: 'cancelled' }, role: 'admin' },
+    ])('is not offered $what', async ({ over, role }) => {
+      renderTicket({ ...EPIC, ...over }, { role });
+      await region('Tasks');
+      expect(screen.queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('cancelled', () => {
+    const ask = async (
+      running: number,
+      parts_paused: boolean = false,
+      options: Parameters<typeof renderTicket>[1] = {},
+    ): Promise<{ user: UserEvent; dialog: Within }> => {
+      const user: UserEvent = userEvent.setup();
+      const { parts_progress } = epicTicket({}, { running });
+      renderTicket({ ...EPIC, parts_progress, parts_paused }, options);
+      await user.click(await screen.findByLabelText('Ticket actions'));
+      await user.click(screen.getByRole('button', { name: 'Cancel ticket' }));
+      const dialog: Within = within(screen.getByRole('dialog', { name: 'Cancel GM-6?' }));
+
+      return { user, dialog };
+    };
+
+    it('says how many tasks go on, and can be paused instead', async () => {
+      const { user, dialog } = await ask(2);
+      expect(dialog.getByText(/^2 of its tasks are running\./)).toHaveTextContent(
+        '2 of its tasks are running. They go on and cost money until you cancel each of them.',
+      );
+      expect(
+        dialog.getByText('No other task starts, and a cancelled epic cannot be started again.'),
+      ).toBeInTheDocument();
+      await user.click(dialog.getByRole('button', { name: 'Pause instead' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(writes().map(({ body }) => body)).toEqual([{ parts_paused: true }]);
+      expect(toastText()).toBe('GM-6 paused. Its 2 running tasks go on.');
+    });
+
+    it("closes with forge's reason when the pause is refused", async () => {
+      const refusal: Refusal = { status: 409, description: 'Forge is busy' };
+      const { user, dialog } = await ask(2, false, { refusal });
+      await user.click(dialog.getByRole('button', { name: 'Pause instead' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(writes().map(({ body }) => body)).toEqual([{ parts_paused: true }]);
+      expect(toastText()).toBe('Forge is busy');
+    });
+
+    it.each<{ what: string; running: number; paused: boolean; texts: string[] }>([
+      { what: 'none runs', running: 0, paused: false, texts: [] },
+      {
+        what: 'it is paused already',
+        running: 1,
+        paused: true,
+        texts: [
+          '1 of its tasks is running. It goes on and costs money until you cancel it.',
+          'It is paused already.',
+        ],
+      },
+    ])('offers no pause when $what, and sends the cancel', async ({ running, paused, texts }) => {
+      const { user, dialog } = await ask(running, paused);
+      for (const text of texts) expect(dialog.getByText(text)).toBeInTheDocument();
+      expect(dialog.queryAllByText(/running|paused/)).toHaveLength(texts.length);
+      expect(dialog.queryByRole('button', { name: 'Pause instead' })).not.toBeInTheDocument();
+      expect(dialog.getByRole('button', { name: 'Keep epic' })).toBeInTheDocument();
+      await user.click(dialog.getByRole('button', { name: 'Cancel epic' }));
+      await waitFor(() => expect(toastText()).toBe('GM-6 cancelled.'));
+      expect(writes().map(({ body }) => body)).toEqual([{ status: 'cancelled' }]);
+    });
+  });
+
+  it('is named on the page of its task, with the way there', async () => {
+    const epic: TicketSummary = epicTicket();
+    const task: Partial<Ticket> = { ...taskOf(epic, 3), id: 't1' };
+    renderTicket({ ...task, station: 'intake', status: 'ready', repositories: [], runs: [] });
+    const link: HTMLElement = await screen.findByRole('link', { name: 'GM-6: Import from Jira' });
+    expect(link).toHaveAttribute('href', `/tickets/${epic.id}`);
+    expect(link.parentElement).toHaveTextContent('Task 3 of 4 of GM-6: Import from Jira');
+    expect((await region('Repositories')).getByText('None.')).toBeInTheDocument();
   });
 });
 

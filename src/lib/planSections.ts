@@ -6,6 +6,8 @@ const FOR_BUILDER: RegExp = /^(current state|changes per repository|steps|tests)
 export const isForBuilder = (title: string): boolean => FOR_BUILDER.test(title.trim());
 
 const HEADING: RegExp = /^##(?=\s)/;
+/** One of the first or second level: where a section ends. */
+const ANY_HEADING: RegExp = /^##?(?=\s)/;
 
 export interface Heading {
   line: number;
@@ -14,7 +16,7 @@ export interface Heading {
 
 /** A heading's words, without the `#`s that may close it. A regex for both is slow on many spaces. */
 function headingText(line: string): string {
-  const text: string = line.replace(HEADING, '').trim();
+  const text: string = line.replace(ANY_HEADING, '').trim();
   let end: number = text.length;
   while (text[end - 1] === '#') end -= 1;
   const words: string = text.slice(0, end).trimEnd();
@@ -23,17 +25,38 @@ function headingText(line: string): string {
   return isClosed ? words : text;
 }
 
-/** The plan's sections: its headings of the second level, by their line in its Markdown. */
-export function sectionsOf(markdown: string): Heading[] {
+function headingsOf(markdown: string, mark: RegExp): Heading[] {
   let fenced: boolean = false;
   const headings: Heading[] = [];
   markdown.split('\n').forEach((text, i) => {
     if (/^\s*(```|~~~)/.test(text)) fenced = !fenced;
-    const found: string = !fenced && HEADING.test(text) ? headingText(text) : '';
+    const found: string = !fenced && mark.test(text) ? headingText(text) : '';
     if (found) headings.push({ line: i + 1, text: found.replace(/[`*_]/g, '') });
   });
 
   return headings;
+}
+
+/** The plan's sections: its headings of the second level, by their line in its Markdown. */
+export const sectionsOf = (markdown: string): Heading[] => headingsOf(markdown, HEADING);
+
+/** The Markdown under the heading `title`, in any case, or nothing when there is none. */
+export function sectionText(markdown: string, title: string): string | undefined {
+  const named: string = title.toLowerCase();
+  const start: Heading | undefined = sectionsOf(markdown).find(
+    ({ text }) => text.toLowerCase() === named,
+  );
+
+  if (!start) return undefined;
+  const end: Heading | undefined = headingsOf(markdown, ANY_HEADING).find(
+    ({ line }) => line > start.line,
+  );
+
+  const until: number | undefined = end && end.line - 1;
+  const lines: string[] = markdown.split('\n').slice(start.line, until);
+  const text: string | undefined = lines.join('\n').trim() || undefined;
+
+  return text;
 }
 
 interface HastNode {

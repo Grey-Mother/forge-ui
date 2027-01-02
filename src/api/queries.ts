@@ -25,9 +25,11 @@ import {
 } from '../lib/board';
 import { planDraftOf, settleArtifact, useDrafts, type ArtifactEdit } from '../lib/drafts';
 import { NO_DRAFT, toUnsent, type PlanDraft, type Unsent } from '../lib/planComments';
+import { pausedText } from '../lib/epics';
 import { withSettings, type ModelChange } from '../lib/agentSettings';
 import { useCallback, useMemo, useState } from 'react';
 import type { ColumnId, TicketAction } from '../lib/board';
+import { isAny } from '../lib/board';
 import { RUN_LOG_POLL_MS, RUN_LOG_SETTLE_MS } from '../lib/constants';
 import { namesByEmail } from '../lib/people';
 import { leaveEverywhere } from '../lib/signIn';
@@ -143,7 +145,6 @@ export const useCan = (permission: Permission): boolean =>
 /** Every hook that changes a ticket carries this key, so the polls can tell one is in flight. */
 const TICKET_MUTATION = ['tickets', 'change'] as const;
 const NO_POLL = false;
-const isAny = (count: number): boolean => count > 0;
 const isLast = (count: number): boolean => count === 1;
 
 export interface Refetching {
@@ -371,7 +372,7 @@ export interface TicketRead {
 }
 
 /** Why the last read of `id` failed, until one succeeds: a query with no data drops it on asking again. */
-function useLastError(
+export function useLastError(
   id: string | undefined,
   error: Error | null,
   hasData: boolean,
@@ -965,6 +966,29 @@ export function useTicketAction({
   });
 
   return act;
+}
+
+export interface PauseEpic {
+  set: (parts_paused: boolean, onSettled?: () => void) => void;
+  isSending: boolean;
+}
+
+/** Pauses an epic, so that forge starts no other task of it, or lets it go on. */
+export function usePauseEpic(epic: Ticket): PauseEpic {
+  const act: ReturnType<typeof useTicketAction> = useTicketAction();
+  const { key } = epic;
+  const set: PauseEpic['set'] = (parts_paused, onSettled) => {
+    const said: string = parts_paused ? pausedText(epic) : `${key} resumed.`;
+    const patch: { parts_paused: boolean } = { parts_paused };
+    act.mutate(
+      { ticket: epic, action: { kind: 'update', body: patch }, patch },
+      { onSuccess: () => toast(said), onSettled },
+    );
+  };
+
+  const pause: PauseEpic = { set, isSending: act.isPending };
+
+  return pause;
 }
 
 /** `ticketId` when the caller wants the ticket read once it is decided. */

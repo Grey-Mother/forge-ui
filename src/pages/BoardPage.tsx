@@ -15,7 +15,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -34,16 +33,19 @@ import {
   type TicketRead,
 } from '../api/queries';
 import type { ArtifactSummary, TicketSummary } from '../api/types';
-import { BoardToolbar, type EditFilter } from '../components/BoardToolbar';
+import { BoardToolbar, type EditFilter, type Filtering } from '../components/BoardToolbar';
+import { EpicsLine } from '../components/EpicsLine';
 import { NewTicketPanel, useCreate } from '../components/NewTicketPanel';
 import { PipelineTable } from '../components/PipelineTable';
 import { PlanReader } from '../components/PlanReader';
 import { TicketCard, type OpenAsk } from '../components/TicketCard';
 import { TicketPanel, latestPlan } from '../components/TicketPanel';
-import { ColumnIcon, Icon } from '../components/ui';
+import { ColumnIcon, Icon, Waiting } from '../components/ui';
 import * as Board from '../lib/board';
 import { tear, useCardMotion } from '../lib/boardMotion';
+import { keyHandler } from '../lib/cardPress';
 import { editPlanDraft, editTicketDraft, useDrafts, writeChanges } from '../lib/drafts';
+import { epicSaid, epicsShown, type EpicsShown } from '../lib/epics';
 import { ago, cx } from '../lib/format';
 import { useHighlight } from '../lib/highlight';
 import { closestInLane, laneCoordinates } from '../lib/laneKeys';
@@ -59,41 +61,18 @@ const DRAG_DISTANCE_PX = 6;
 /** How long a finger rests on a card to pick it up, and how far it may slip meanwhile. */
 const HOLD: Dnd.PointerActivationConstraint = { delay: 250, tolerance: DRAG_DISTANCE_PX };
 const PHONE: string = '(max-width: 699px)';
-const isEnter = (e: ReactKeyboardEvent): boolean => e.key === 'Enter';
 
 /** Whether any card is being dragged, by pointer or keyboard. */
 const isDragging = ({ active }: Pick<Dnd.DndContextDescriptor, 'active'>): boolean =>
   active !== null;
 
-type CardKeyHandler = (e: ReactKeyboardEvent<HTMLDivElement>) => void;
-
-/** Enter on the card itself opens it, and Space too where it cannot be dragged. */
-function keyHandler(
-  open: () => void,
-  dragging: boolean,
-  listeners: Dnd.DraggableSyntheticListeners,
-): CardKeyHandler {
-  // NOTE: during a drag the card that was picked up keeps the focus, and Enter must not open it.
-  const onKeyDown: CardKeyHandler = (e) => {
-    // NOTE: dnd-kit would pick the card up for a key pressed on the link or a button in it.
-    if (e.target !== e.currentTarget) return;
-    const isOpener: boolean = isEnter(e) || (!listeners && e.key === ' ');
-    // NOTE: a key held down would open and close it in turns.
-    if (isOpener && e.repeat) return e.preventDefault();
-    const opens: boolean = isOpener && !dragging;
-    if (opens) {
-      e.preventDefault();
-      open();
-    } else listeners?.onKeyDown?.(e);
-  };
-
-  return onKeyDown;
-}
-
 /** What a screen reader says of the card, in place of what is on it. */
 function cardLabel(ticket: TicketSummary, canDrag: boolean): string {
   const links: (string | undefined)[] = [waitsText(ticket), waitedText(ticket)];
-  const said: string = [Board.standingOf(ticket), ...links].filter(Boolean).join('. ');
+  const said: string = [epicSaid(ticket), Board.standingOf(ticket), ...links]
+    .filter(Boolean)
+    .join('. ');
+
   const keys: string = `Enter opens it${canDrag ? ', Space picks it up to move' : ''}`;
   const label: string = `${ticket.key} ${ticket.title}, ${said}. ${keys}.`;
 
@@ -102,14 +81,14 @@ function cardLabel(ticket: TicketSummary, canDrag: boolean): string {
 
 function SortableCard({
   ticket,
-  q,
+  filter,
+  onFilter,
   selected,
   onOpen,
   onAsk,
   canDrag,
-}: {
+}: Filtering & {
   ticket: TicketSummary;
-  q: string;
   selected: boolean;
   onOpen: (id: string) => void;
   onAsk: OpenAsk;
@@ -144,7 +123,7 @@ function SortableCard({
         sortable.isDragging && 'opacity-30',
       )}
     >
-      <TicketCard ticket={ticket} q={q} onAsk={onAsk} />
+      <TicketCard ticket={ticket} q={filter.q} onAsk={onAsk} filter={filter} onFilter={onFilter} />
     </div>
   );
 }
@@ -462,24 +441,7 @@ function announcementsOf({ byId, active }: Pick<BoardDrag, 'byId' | 'active'>): 
   return announcements;
 }
 
-const isOne = (count: number): boolean => count === 1;
-const needsPerson = (count: number): string =>
-  `${count} ${isOne(count) ? 'needs' : 'need'} a person`;
-
 type Column = (typeof Board.COLUMNS)[number];
-
-/** A person's turn, with how many tickets wait for it. */
-function Waiting({ count }: { count: number }) {
-  return (
-    <span
-      title={needsPerson(count)}
-      className="inline-flex items-baseline gap-1 font-mono text-caption font-medium text-(--tk-ask)"
-    >
-      <Icon name="person" size={16} className="shrink-0 self-center" />
-      {count}
-    </span>
-  );
-}
 
 function LaneHead({
   column,
@@ -589,7 +551,7 @@ function MoreBelow({
     <div className="pointer-events-none absolute inset-x-0 bottom-3 z-2 flex justify-center">
       <button
         type="button"
-        title={`${count} more below${waiting ? `, ${needsPerson(waiting)}` : ''}`}
+        title={`${count} more below${waiting ? `, ${Board.needsPerson(waiting)}` : ''}`}
         onClick={onMore}
         className="tk-pop animate-pop pointer-events-auto inline-flex h-[30px] items-center gap-[7px] rounded-lg px-3 text-[12.5px] font-medium whitespace-nowrap"
       >
@@ -603,13 +565,14 @@ function MoreBelow({
 
 type BoardDrag = ReturnType<typeof useBoardDrag>;
 
-interface LanesView {
+interface LanesView extends Filtering {
   board: BoardDrag;
-  filter: Board.TicketFilter;
   /** Whether a filter hides some cards. */
   filtered: boolean;
   /** How many tickets each column holds, filter aside. */
   counts: Record<Board.ColumnId, number>;
+  /** Whether the line above has an epic, so that a board without cards is not a new one. */
+  hasOpenEpic: boolean;
   /** The ticket open beside the board. */
   selected?: string;
   onOpen: (id: string) => void;
@@ -628,7 +591,9 @@ function LaneCards({
   column,
   board: { byId, columns, active },
   filter,
+  onFilter,
   counts,
+  hasOpenEpic,
   selected,
   onOpen,
   onAsk,
@@ -664,7 +629,8 @@ function LaneCards({
               <SortableCard
                 key={id}
                 ticket={ticket}
-                q={filter.q}
+                filter={filter}
+                onFilter={onFilter}
                 selected={id === selected}
                 onOpen={onOpen}
                 onAsk={onAsk}
@@ -673,7 +639,7 @@ function LaneCards({
             )
           );
         })}
-        {!total && column.id === 'backlog' && onNew && (
+        {!total && !hasOpenEpic && column.id === 'backlog' && onNew && (
           <button type="button" onClick={onNew} className="tk-card min-h-0 text-left">
             <span className="tk-blob size-[18px]" />
             <span className="text-subtitle font-medium">Write the first ticket</span>
@@ -1126,8 +1092,12 @@ function useShown(tickets: TicketSummary[], filter: Board.TicketFilter) {
   const me: string = useMe()?.email ?? '';
   const nameOf = useNameOf();
   const isOnBoard = (t: TicketSummary): boolean => filter.closed || !Board.isClosed(t);
-  const isShown = (t: TicketSummary): boolean =>
-    isOnBoard(t) && Board.inScope(t, filter.scope, me) && Board.matchesFilter(t, filter, nameOf);
+  const shownBy =
+    (by: Board.TicketFilter) =>
+    (t: TicketSummary): boolean =>
+      isOnBoard(t) && Board.inScope(t, by.scope, me) && Board.matchesFilter(t, by, nameOf);
+
+  const isShown: (t: TicketSummary) => boolean = shownBy(filter);
 
   const onBoard: TicketSummary[] = tickets.filter(isOnBoard);
   const shown: TicketSummary[] = onBoard.filter(isShown);
@@ -1140,7 +1110,14 @@ function useShown(tickets: TicketSummary[], filter: Board.TicketFilter) {
     done: columns.done.length,
   };
 
-  return { isShown, shown, filtered: shown.length !== onBoard.length, counts };
+  return {
+    isShown,
+    // NOTE: picking an epic dims the others in the line, and never hides them.
+    isInLine: shownBy({ ...filter, epic: [] }),
+    shown,
+    filtered: shown.length !== onBoard.length,
+    counts,
+  };
 }
 
 type BoardView = ReturnType<typeof useBoardView>;
@@ -1263,6 +1240,10 @@ function SidePanel({
   );
 }
 
+/** The column of the ticket beside the board. An open epic is in none. */
+const columnOfOpen = (open?: TicketSummary): Board.ColumnId | undefined =>
+  open && !Board.isOpenEpic(open) ? Board.columnOf(open) : undefined;
+
 type OpenTicket = (id: string) => void;
 
 // NOTE: a drop that approves reads the comments first, and the person may be off the board by then.
@@ -1281,10 +1262,16 @@ function TicketBoard() {
   const tickets: TicketSummary[] = useTickets();
   const canWrite: boolean = useCan('tickets:write');
   const canDecide: boolean = useCan('gates:decide');
+  // NOTE: an open epic is in the line above the columns, and in none of them.
+  const onLanes: TicketSummary[] = useMemo(
+    () => tickets.filter((t) => !Board.isOpenEpic(t)),
+    [tickets],
+  );
+
   // NOTE: kept between renders: a dropped order shows only as long as the list is the same one.
   const movable: TicketSummary[] = useMemo(
-    () => (canDecide ? tickets : tickets.map(Board.withoutGate)),
-    [tickets, canDecide],
+    () => (canDecide ? onLanes : onLanes.map(Board.withoutGate)),
+    [onLanes, canDecide],
   );
 
   const view: BoardView = useBoardView();
@@ -1293,7 +1280,9 @@ function TicketBoard() {
   const page = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const sky = useRef<HTMLDivElement>(null);
-  const { isShown, shown, filtered, counts } = useShown(tickets, filter);
+  const { isShown, isInLine, shown, filtered, counts } = useShown(onLanes, filter);
+  const line: EpicsShown = epicsShown(tickets, isInLine, filter);
+  const epics: TicketSummary[] = tickets.filter(Board.isEpic);
   const beside: Beside = useBeside(tickets, view);
   const { open, plan, isReaderOpen } = beside;
   const answers: Answers = useAnswers(page, sky, view, drafts.ticket);
@@ -1320,7 +1309,8 @@ function TicketBoard() {
       <div inert={isReaderOpen} className="flex min-h-0 flex-1 flex-col gap-4">
         <BoardToolbar
           covered={isReaderOpen}
-          tickets={tickets}
+          tickets={onLanes}
+          epics={epics}
           filter={filter}
           onFilter={setFilter}
           pipeline={pipeline}
@@ -1330,20 +1320,29 @@ function TicketBoard() {
         />
         <div className="relative flex min-h-0 flex-1 gap-6">
           <div ref={body} className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <EpicsLine {...line} filter={filter} onFilter={setFilter} />
             {pipeline && filtered && !shown.length && (
               <NoMatches onClear={() => setFilter(() => Board.NO_FILTER)} />
             )}
             {pipeline && (!filtered || shown.length > 0) && (
-              <PipelineTable tickets={shown} selected={open?.id} onOpen={toggle} />
+              <PipelineTable
+                tickets={shown}
+                filter={filter}
+                onFilter={setFilter}
+                selected={open?.id}
+                onOpen={toggle}
+              />
             )}
             {!pipeline && (
               <Lanes
                 board={board}
                 filter={filter}
+                onFilter={setFilter}
                 filtered={filtered}
                 counts={counts}
                 selected={open?.id}
-                openColumn={beside.isWriting ? NEW : open && Board.columnOf(open)}
+                openColumn={beside.isWriting ? NEW : columnOfOpen(open)}
+                hasOpenEpic={line.hasOpen}
                 onOpen={toggle}
                 onAsk={openAsk}
                 onNew={onNew}

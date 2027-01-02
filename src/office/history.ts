@@ -53,6 +53,8 @@ export function asOf(ticket: Ticket, at: number): TicketSummary | undefined {
     station,
     status,
     pull_requests: undefined,
+    // NOTE: until its plan is approved it is no epic yet, and someone plans it.
+    parts_progress: undefined,
   });
 
   const gate: Gate | undefined = gates.findLast((g) => ms(g.created) <= at);
@@ -68,7 +70,7 @@ export function asOf(ticket: Ticket, at: number): TicketSummary | undefined {
   if (ms(run.finished) > at) return now;
   const isRetried: boolean = ms(runs[index + 1]?.created) - ms(run.finished) < RETRY_MS;
   if (didFail(run)) return isRetried ? now : was(run.station, 'failed');
-  if (run.station !== 'build') return now;
+  if (run.station !== 'build') return { ...now, parts_progress: ticket.parts_progress };
   // Built, and the review has not begun: it waits for its checks.
   const checks = { status: 'pending' as const, failed: [] };
 

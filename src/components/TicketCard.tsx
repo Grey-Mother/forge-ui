@@ -1,21 +1,25 @@
-import type { ReactNode, SyntheticEvent } from 'react';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useCan, useNameOf, useSeveralOrganizations } from '../api/queries';
 import type { GateKind, Priority, TicketSummary } from '../api/types';
 import {
   isWaitingForChecks,
   isReadyToStart,
+  isStartedByHand,
   standingOf,
   isStopped,
   isWaiting,
   isWorking,
   isClosed,
 } from '../lib/board';
+import { hold } from '../lib/cardPress';
 import { cx, dateTime, shortDay } from '../lib/format';
 import { waitedText, waitsText } from '../lib/links';
 import { RISK_MEANS, doingOf } from '../lib/pipeline';
 import { rem } from '../lib/scale';
 import { swarm } from '../lib/swarm';
+import type { Filtering } from './BoardToolbar';
+import { EpicLabel } from './EpicLabel';
 import { InlineMarkdown } from './Markdown';
 import { Avatar, Icon } from './ui';
 
@@ -49,9 +53,6 @@ function PriorityLevel({ prio }: { prio: Priority }) {
     </span>
   );
 }
-
-/** The board's card opens the ticket beside it, so what has a press of its own keeps it from the card. */
-const hold = (e: SyntheticEvent) => e.stopPropagation();
 
 function CardTop({ ticket: { id, key, risk, priority } }: { ticket: TicketSummary }) {
   return (
@@ -167,6 +168,8 @@ function CardFoot({ ticket, onAsk }: { ticket: TicketSummary; onAsk?: OpenAsk })
       </div>
     );
   if (isWaiting(ticket)) return <CardAsk ticket={ticket} onAsk={onAsk} />;
+  if (isStartedByHand(ticket))
+    return <div className={cx(NOTE, 'text-muted')}>{standingOf(ticket)}</div>;
   if (isReadyToStart(ticket))
     return <div className={cx(NOTE, 'text-ok')}>{standingOf(ticket)}</div>;
   // NOTE: no agent to show while the checks run.
@@ -207,7 +210,8 @@ export function TicketCard({
   ticket,
   q = '',
   onAsk,
-}: {
+  ...filtering
+}: Partial<Filtering> & {
   ticket: TicketSummary;
   q?: string;
   /** Without it, as on a card being dragged, what the ticket waits for is only text. */
@@ -240,9 +244,12 @@ export function TicketCard({
         <Avatar name={ticket.user_id} label={nameOf(ticket.user_id)} size={18} initials />
         <span className="sr-only">by {nameOf(ticket.user_id)},</span>
         <time dateTime={ticket.created}>{shortDay(ticket.created)}</time>
-        {organization && (
-          <span className="ml-auto truncate font-mono text-[11.5px]">{organization}</span>
-        )}
+        <span className="ml-auto flex min-w-0 items-center gap-[7px]">
+          {organization && (
+            <span className="min-w-0 truncate font-mono text-[11.5px]">{organization}</span>
+          )}
+          <EpicLabel ticket={ticket} {...filtering} />
+        </span>
       </span>
       <CardFoot ticket={ticket} onAsk={onAsk} />
     </>

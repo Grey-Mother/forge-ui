@@ -3,7 +3,7 @@ import { screen, type BoundFunctions, type queries } from '@testing-library/reac
 import type { ArtifactImage, ArtifactSummary, PlanComment } from '../api/types';
 import type { QueryClient } from '@tanstack/react-query';
 import { createQueryClient } from '../api/queries';
-import type { ProposedPart } from '../api/types';
+import type { PartsProgress, ProposedPart, TicketPart } from '../api/types';
 import { useToast } from '../lib/toast';
 import { vi } from 'vitest';
 
@@ -94,6 +94,62 @@ export const proposedTasks = (): ProposedPart[] => [
     waits_for: [1],
   }),
 ];
+
+const progress = (over: Partial<PartsProgress>): PartsProgress => ({
+  total: 4,
+  done: 1,
+  cancelled: 0,
+  running: 1,
+  needs_person: 0,
+  cost_usd: 12.5,
+  ...over,
+});
+
+/** An open epic as forge lists it: in progress at plan, with no run on it. */
+export const epicTicket = (
+  over: Partial<TicketSummary> = {},
+  parts: Partial<PartsProgress> = {},
+): TicketSummary =>
+  listedTicket({
+    title: 'Import from Jira',
+    station: 'plan',
+    status: 'in_progress',
+    parts_paused: false,
+    parts_progress: progress(parts),
+    ...over,
+  });
+
+/** Task `number` of an epic, which is being built. */
+export const taskOf = (
+  epic: TicketSummary,
+  number: number,
+  over: Partial<TicketSummary> = {},
+): TicketSummary =>
+  listedTicket({
+    key: `${epic.key}${number}`,
+    title: `Task ${number}`,
+    parent: {
+      id: epic.id,
+      key: epic.key,
+      title: epic.title,
+      status: epic.status,
+      parts_total: epic.parts_progress?.total ?? 0,
+    },
+    part_number: number,
+    start_by_hand: false,
+    ...over,
+  });
+
+/** A task as its epic has it, which is being built. */
+export const ticketPart = (over: Partial<TicketPart> = {}): TicketPart => ({
+  ...proposedTask(),
+  id: crypto.randomUUID(),
+  key: 'GM-61',
+  status: 'in_progress',
+  station: 'build',
+  needs_person: false,
+  ...over,
+});
 
 /** An image of the board at desktop size, as a ticket has it. */
 export const screenshot = (

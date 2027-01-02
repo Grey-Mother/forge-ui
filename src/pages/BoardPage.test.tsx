@@ -3,17 +3,17 @@ import type { DecideGate, OpenGate, PullRequest, RunSummary } from '../api/types
 import type { CreateTicket, LinkedTicket, Page, PlanComment } from '../api/types';
 import { planComment, stubPlanComments } from '../test/helpers';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { ArtifactSummary, Gate, Role, Ticket, TicketSummary } from '../api/types';
 import { linkedTicket, refuseEarlyStarts, type Within } from '../test/helpers';
 import { StartAnywayDialog } from '../components/StartAnywayDialog';
 import { toCreateTicket } from '../components/NewTicketDialog';
 import { Component as BoardPage } from './BoardPage';
-import { proposedTasks } from '../test/helpers';
+import { epicTicket, proposedTasks, taskOf } from '../test/helpers';
 
 const ticket = (over: Partial<TicketSummary>): TicketSummary => ({
   id: over.key ?? 't',
@@ -2269,6 +2269,55 @@ describe('dragging by keyboard', () => {
     ]);
   });
 
+  describe('of a task in the backlog', () => {
+    const backlog: Partial<TicketSummary> = { title: 'Map the fields', station: 'intake' };
+    const task: TicketSummary = taskOf(epicTicket(), 2, { ...backlog, status: 'ready', rank: 9 });
+
+    beforeEach(() => {
+      const data: TicketSummary[] = [task, ...TICKETS.slice(1)];
+      reply = { ...task, station: 'build', status: 'in_progress' };
+      vi.mocked(fetch).mockImplementation((url) =>
+        Promise.resolve(new Response(JSON.stringify(isList(url) ? { ...LIST, data } : reply))),
+      );
+    });
+
+    it('starts it on Build, with the same request', async () => {
+      await drag('Backlog', /Map the fields/, '{ArrowRight}{ArrowRight}');
+      await waitFor(() => expect(toastText()).toBe('GM-62 moved to Build.'));
+      expect(writes()).toMatchObject([
+        { url: `/api/v1/tickets/${task.id}`, method: 'PATCH', body: { status: 'in_progress' } },
+      ]);
+    });
+
+    it('asks first when it comes too early', async () => {
+      refuseEarlyStarts([linkedTicket()]);
+      const user: User = await drag('Backlog', /Map the fields/, '{ArrowRight}{ArrowRight}');
+      await user.click(await screen.findByRole('button', { name: 'Start anyway' }));
+      await waitFor(() => expect(toastText()).toBe('GM-62 moved to Build.'));
+      expect(writes().at(-1)?.body).toMatchObject({ start_anyway: true });
+    });
+
+    it('refuses it on Plan, and says why', async () => {
+      await drag('Backlog', /Map the fields/, '{ArrowRight}');
+      expect(toastText()).toBe('GM-62 went back. Its epic already has the plan.');
+      expect(writes()).toEqual([]);
+    });
+  });
+
+  it('says on the card that only a person starts a task', async () => {
+    const byHand: Partial<TicketSummary> = { station: 'intake', start_by_hand: true };
+    const task: TicketSummary = taskOf(epicTicket(), 4, { ...byHand, status: 'ready' });
+    vi.mocked(fetch).mockImplementation((url) =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify(isList(url) ? { ...LIST, data: [task, ...TICKETS.slice(1)] } : reply),
+        ),
+      ),
+    );
+    renderBoard();
+    expect((await column('Backlog')).getByText('Start by hand')).toBeInTheDocument();
+  });
+
   it('leaves a card dropped on Plan too early in its place on Not now', async () => {
     refuseEarlyStarts([linkedTicket()]);
     const user: User = await drag('Backlog', /Dark theme/, '{ArrowRight}');
@@ -2752,5 +2801,394 @@ describe('what a new ticket waits for', () => {
     expect(await screen.findByRole('form', { name: 'New ticket' })).toBeInTheDocument();
     expect((await column('Backlog')).getByText('Dark theme')).toBeInTheDocument();
     expect(screen.queryByRole('combobox', PICKER)).toBeNull();
+  });
+});
+
+describe('epics', () => {
+  const EPIC: TicketSummary = epicTicket();
+  const OTHER: TicketSummary = epicTicket({ key: 'GM-7', title: 'Audit log export' });
+  const TASKS: TicketSummary[] = [
+    taskOf(EPIC, 1, { title: 'Read the export' }),
+    taskOf(EPIC, 2, { title: 'Map the fields', station: 'intake', status: 'ready' }),
+    taskOf(OTHER, 1, { title: 'Write the file' }),
+  ];
+  const DONE: Partial<TicketSummary> = {
+    status: 'done',
+    parts_progress: { ...EPIC.parts_progress!, done: 4, running: 0 },
+  };
+  const DROPPED: Partial<TicketSummary> = {
+    id: crypto.randomUUID(),
+    key: 'GM-9',
+    status: 'cancelled',
+  };
+
+  const REPORTS: Partial<TicketSummary> = {
+    id: crypto.randomUUID(),
+    key: 'GM-8',
+    title: 'Reports',
+  };
+
+  const ALL: TicketSummary[] = [EPIC, OTHER, ...TASKS, ...TICKETS];
+
+  const answerWith = (data: TicketSummary[]): void => {
+    const metadata: Page<TicketSummary>['metadata'] = { ...LIST.metadata, total: data.length };
+    vi.mocked(fetch).mockImplementation((url) =>
+      Promise.resolve(new Response(JSON.stringify(isList(url) ? { metadata, data } : reply))),
+    );
+  };
+
+  /** The titles of the cards on the board, or of the rows of the list view. */
+  const shownTitles = (): string[] =>
+    screen.getAllByRole('heading', { level: 3 }).map(({ textContent }) => textContent);
+
+  beforeEach(() => answerWith(ALL));
+
+  it('shows only the tasks of the epics in the URL, each with a chip that says its title', async () => {
+    const user: User = userEvent.setup();
+    renderBoard('/?epic=GM-6&epic=GM-7');
+    const chip: HTMLElement = await screen.findByRole('button', {
+      name: 'Remove the epic filter GM-7 Audit log export',
+    });
+    expect(chip).toHaveAttribute('title', 'Audit log export');
+    expect(shownTitles()).toEqual(
+      expect.arrayContaining(['Read the export', 'Map the fields', 'Write the file']),
+    );
+    expect(screen.queryByText('Retry webhooks')).not.toBeInTheDocument();
+    await user.click(chip);
+    expect(address()).toBe('?epic=GM-6');
+    expect(screen.queryByText('Write the file')).not.toBeInTheDocument();
+  });
+
+  it('shows no ticket for an epic it does not know, and a chip to drop it', async () => {
+    const user: User = userEvent.setup();
+    renderBoard('/?epic=GM-999');
+    await user.click(await screen.findByRole('button', { name: 'Remove the epic filter GM-999' }));
+    expect(address()).toBe('');
+    expect(screen.getByText('Retry webhooks')).toBeInTheDocument();
+  });
+
+  describe('the line above the board', () => {
+    const line = async (): Promise<Within> =>
+      within(await screen.findByRole('region', { name: 'Epics' }));
+
+    const noLine = (): void =>
+      expect(screen.queryByRole('region', { name: 'Epics' })).not.toBeInTheDocument();
+
+    const epics = (): string[] => new URLSearchParams(address()).getAll('epic');
+    const openList = async (user: User): Promise<Within> => {
+      await user.click((await line()).getByRole('button', { name: /^Epics/ }));
+
+      const list: Within = within(screen.getByRole('dialog', { name: 'Epics' }));
+
+      return list;
+    };
+
+    it('has the open epics on the board and in the list view', async () => {
+      const user: User = userEvent.setup();
+      const needy: TicketSummary = {
+        ...OTHER,
+        parts_progress: { ...OTHER.parts_progress!, needs_person: 2 },
+      };
+      answerWith([EPIC, needy, ...TASKS]);
+      renderBoard();
+      const names: string[] = [
+        'GM-7 Audit log export, 1 of 4 tasks done, 2 need a person',
+        'GM-6 Import from Jira, 1 of 4 tasks done',
+      ];
+      const chips = async (): Promise<(string | null)[]> =>
+        (await line())
+          .getAllByRole('button', { name: /^GM-/ })
+          .map((chip) => chip.getAttribute('aria-label'));
+
+      expect(await chips()).toEqual(names);
+      expect((await line()).getAllByText('1/4')).toHaveLength(2);
+      await user.keyboard('v');
+      expect(screen.getByRole('region', { name: 'All tickets by station' })).toBeInTheDocument();
+      expect(await chips()).toEqual(names);
+    });
+
+    it.each<{ what: string; tickets: TicketSummary[] }>([
+      { what: 'no epics', tickets: TICKETS },
+      { what: 'only done ones', tickets: [{ ...EPIC, ...DONE }, ...TICKETS] },
+    ])('is not there with $what', async ({ tickets }) => {
+      answerWith(tickets);
+      renderBoard();
+      await column('Plan');
+      noLine();
+    });
+
+    it('takes open epics out of the columns and the counts', async () => {
+      answerWith([{ ...EPIC, status: 'waiting' }, OTHER, ...TICKETS]);
+      renderBoard();
+      expect((await column('Plan')).getAllByRole('heading', { level: 3 })).toHaveLength(1);
+      expect((await column('Plan')).queryByText('Import from Jira')).not.toBeInTheDocument();
+      expect(screen.getByText('1 plan')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Needs approval2' })).toBeInTheDocument();
+    });
+
+    it('does not ask for the first ticket when there are only epics', async () => {
+      answerWith([EPIC]);
+      renderBoard();
+      await line();
+      expect(screen.queryByText('Write the first ticket')).not.toBeInTheDocument();
+    });
+
+    it('shows one epic alone, whatever was picked, and everything when pressed again', async () => {
+      const user: User = userEvent.setup();
+      renderBoard('/?epic=GM-6&epic=GM-7');
+      const chip: HTMLElement = (await line()).getByRole('button', { name: /^GM-6 / });
+      await user.click(chip);
+      expect(epics()).toEqual(['GM-6']);
+      expect(chip).toHaveAttribute('aria-pressed', 'true');
+      expect((await line()).getByRole('button', { name: /^GM-7 / })).toHaveClass('opacity-55');
+      expect(screen.queryByText('Write the file')).not.toBeInTheDocument();
+      await user.click(chip);
+      expect(epics()).toEqual([]);
+      expect(screen.getByText('Write the file')).toBeInTheDocument();
+    });
+
+    it('follows the search, and keeps what is picked', async () => {
+      const user: User = userEvent.setup();
+      renderBoard('/?epic=GM-7&q=fields');
+      expect((await line()).getAllByRole('button', { name: /^GM-/ })).toHaveLength(2);
+      await user.click((await line()).getByRole('button', { name: /^GM-7 / }));
+      expect((await line()).getAllByRole('button', { name: /^GM-/ })).toHaveLength(1);
+      await user.type(screen.getByRole('searchbox', { name: 'Search tickets' }), ' nowhere');
+      const list: Within = await openList(user);
+      expect((await line()).getByRole('button', { name: /^Epics/ })).toHaveTextContent('Epics 0');
+      expect(list.getByText('No epics match')).toBeInTheDocument();
+    });
+
+    it('hides the chips that do not fit, from the keyboard too', async () => {
+      const top: MockInstance<() => number> = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get');
+      // NOTE: jsdom lays nothing out: here the second chip is the first to wrap.
+      let wrapped: string = 'GM-7 ';
+      top.mockImplementation(function (this: HTMLElement): number {
+        const isWrapped: boolean = !!this.getAttribute('aria-label')?.startsWith(wrapped);
+        const offset: number = isWrapped ? 36 : 0;
+
+        return offset;
+      });
+
+      const measures: ((entries: []) => void)[] = [];
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(measure: (entries: []) => void) {
+            measures.push(measure);
+          }
+          observe(): void {}
+          disconnect(): void {}
+        },
+      );
+
+      try {
+        renderBoard();
+        const chips: Within = await line();
+        expect(chips.getByRole('button', { name: /^GM-6 / })).not.toHaveClass('invisible');
+        expect(chips.getByTitle('Audit log export')).toHaveClass('invisible');
+        wrapped = 'none';
+        act(() => measures.forEach((measure) => measure([])));
+        expect(chips.getByTitle('Audit log export')).not.toHaveClass('invisible');
+      } finally {
+        top.mockRestore();
+      }
+    });
+
+    it('lists every epic, and any number can be picked there', async () => {
+      const user: User = userEvent.setup();
+      const done: TicketSummary = { ...EPIC, ...DONE, ...REPORTS };
+      const dropped: TicketSummary = { ...done, ...DROPPED };
+      answerWith([done, dropped, ...ALL]);
+      renderBoard();
+      const list: Within = await openList(user);
+      const groups: (string | null)[] = list
+        .getAllByRole('group')
+        .map((group) => group.getAttribute('aria-label'));
+      expect(groups).toEqual(['Open', 'Done']);
+      expect(list.getByRole('link', { name: 'Open the page of GM-8' })).toHaveAttribute(
+        'href',
+        `/tickets/${REPORTS.id}`,
+      );
+      await user.click(list.getByRole('button', { name: /^Import from Jira/ }));
+      await user.click(list.getByRole('button', { name: /^Audit log export/ }));
+      expect(epics()).toEqual(['GM-6', 'GM-7']);
+      expect(screen.getAllByRole('button', { name: /^Remove the epic filter/ })).toHaveLength(2);
+      expect(screen.getByText('Map the fields')).toBeInTheDocument();
+      expect(screen.getByText('Write the file')).toBeInTheDocument();
+      expect(screen.queryByText('Retry webhooks')).not.toBeInTheDocument();
+      await user.click(list.getByRole('button', { name: /^Audit log export/ }));
+      expect(epics()).toEqual(['GM-6']);
+    });
+
+    it('opens its list with Enter, and Escape closes only the list', async () => {
+      const user: User = userEvent.setup();
+      renderBoard(`/?ticket=${TASKS[0]!.id}`);
+      const button: HTMLElement = (await line()).getByRole('button', { name: /^Epics/ });
+      button.focus();
+      await user.keyboard('{Enter}{Tab}');
+      expect(screen.getByRole('link', { name: 'Open the page of GM-6' })).toHaveFocus();
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog', { name: 'Epics' })).not.toBeInTheDocument();
+      expect(button).toHaveFocus();
+      expect(new URLSearchParams(address()).has('ticket')).toBe(true);
+    });
+
+    it.each<{ at: string }>([{ at: '/?' }, { at: '/?view=pipeline&' }])(
+      'shows a cancelled epic at $at with the closed',
+      async ({ at }) => {
+        const cancelled: TicketSummary = {
+          ...EPIC,
+          ...DROPPED,
+        };
+        answerWith([OTHER, cancelled, ...TICKETS]);
+        renderBoard(at);
+        await line();
+        expect(screen.queryByText('Epic · 1/4')).not.toBeInTheDocument();
+        cleanup();
+        const user: User = userEvent.setup();
+        renderBoard(`${at}closed=1`);
+        expect(await screen.findByText('Epic · 1/4')).toBeInTheDocument();
+        const list: Within = await openList(user);
+        expect(list.getByRole('group', { name: 'Cancelled' })).toBeInTheDocument();
+      },
+    );
+
+    it('opens an epic by link as one, and not as a ticket being planned', async () => {
+      reply = { ...EPIC, runs: [] };
+      renderBoard(`/?ticket=${EPIC.id}`);
+      const panel: Within = await openTicket();
+      expect(panel.getByText('1 of 4 tasks done')).toBeInTheDocument();
+      expect(panel.getByText('Epic')).toBeInTheDocument();
+      expect(panel.queryByText('Plan')).not.toBeInTheDocument();
+      expect(panel.queryByText('Planning…')).not.toBeInTheDocument();
+    });
+
+    it('has no row in the list view while it is open', async () => {
+      renderBoard('/?view=pipeline');
+      await line();
+      expect(await screen.findByText('Map the fields')).toBeInTheDocument();
+      expect(screen.queryByText('Epic · 1/4')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('the label on a task', () => {
+    const NAME: string = 'GM-6, task 1 of 4. Show only this epic';
+    const label = async (): Promise<HTMLElement> => screen.findByRole('button', { name: NAME });
+    const dragSaid = (): string =>
+      document.querySelector('[aria-live="assertive"]')?.textContent ?? '';
+
+    it.each<{ url: string; rest: string }>([
+      { url: '/', rest: '' },
+      { url: '/?view=pipeline', rest: '&view=pipeline' },
+    ])('shows only its epic at $url, and everything when pressed again', async ({ url, rest }) => {
+      const user: User = userEvent.setup();
+      renderBoard(`${url}${rest ? '&' : '?'}epic=GM-6&epic=GM-7`);
+      expect(await label()).toHaveTextContent('GM-6 · 1/4');
+      expect(await label()).toHaveAttribute('aria-pressed', 'false');
+      await user.click(await label());
+      expect(new URLSearchParams(address()).getAll('epic')).toEqual(['GM-6']);
+      expect(new URLSearchParams(address()).has('ticket')).toBe(false);
+      expect(await label()).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByText('Write the file')).not.toBeInTheDocument();
+      await user.click(await label());
+      expect(new URLSearchParams(address()).has('epic')).toBe(false);
+      expect(screen.getByText('Write the file')).toBeInTheDocument();
+    });
+
+    it.each<{ url: string; key: string }>([
+      { url: '/', key: '{Enter}' },
+      { url: '/', key: ' ' },
+      { url: '/?view=pipeline', key: '{Enter}' },
+      { url: '/?view=pipeline', key: ' ' },
+    ])('takes "$key" at $url, and neither opens nor picks up its card', async ({ url, key }) => {
+      const user: User = userEvent.setup();
+      renderBoard(url);
+      (await label()).focus();
+      await user.keyboard(key);
+      expect(new URLSearchParams(address()).getAll('epic')).toEqual(['GM-6']);
+      expect(new URLSearchParams(address()).has('ticket')).toBe(false);
+      expect(dragSaid()).toBe('');
+    });
+
+    it('starts no drag under a mouse or a finger', async () => {
+      renderBoard();
+      const pressed: HTMLElement = await label();
+      vi.useFakeTimers();
+      try {
+        fireEvent.mouseDown(pressed, { button: 0, clientX: 5, clientY: 5 });
+        fireEvent.mouseMove(document, { clientX: 60, clientY: 60 });
+        fireEvent.mouseUp(document);
+        fireEvent.touchStart(pressed, { touches: [{ clientX: 5, clientY: 5 }] });
+        act(() => void vi.advanceTimersByTime(300));
+        expect(dragSaid()).toBe('');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('leaves Escape to the board, which closes the ticket beside it', async () => {
+      const user: User = userEvent.setup();
+      renderBoard(`/?ticket=${TASKS[0]!.id}`);
+      (await label()).focus();
+      await user.keyboard('{Escape}');
+      expect(address()).toBe('');
+    });
+
+    it('is said with the card, and with the row', async () => {
+      const user: User = userEvent.setup();
+      renderBoard();
+      const card: HTMLElement = (await column('Build')).getByRole('button', {
+        name: /^GM-61 Read the export, task 1 of 4 of epic GM-6\. Building…\./,
+      });
+      expect(card).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Pipeline' }));
+      const row: HTMLElement = screen.getByRole('button', { name: /^GM-61 ?Read the export/ });
+      expect(row).toHaveAccessibleName(expect.stringContaining('GM-6, task 1 of 4'));
+    });
+
+    it('stays whole beside an organization', async () => {
+      const tasks: TicketSummary[] = TASKS.map((t) => ({ ...t, organization: 'acme-labs' }));
+      forgeWith({ data: ORGANIZATIONS }, tasks);
+      renderBoard();
+      const organization: HTMLElement = (await screen.findAllByText('acme-labs'))[0]!;
+      expect(organization).toHaveClass('min-w-0', 'truncate');
+      expect(await label()).toHaveClass('flex-none');
+    });
+  });
+
+  it('says on a done epic’s card that it is one, in the epic’s own words', async () => {
+    const done: TicketSummary = { ...EPIC, ...DONE };
+    answerWith([done, ...TICKETS]);
+    renderBoard();
+    const card: HTMLElement = (await column('Done')).getByRole('button', {
+      name: /^GM-6 Import from Jira, epic, 4 of 4 tasks done\. Done\./,
+    });
+    expect(within(card).getByText('Epic · 4/4')).toBeInTheDocument();
+    expect(within(card).queryByRole('button', { name: /Show only/ })).not.toBeInTheDocument();
+  });
+
+  it.each<{ key: string }>([{ key: '{Enter}' }, { key: ' ' }])(
+    'opens a row of the list view with "$key"',
+    async ({ key }) => {
+      const user: User = userEvent.setup();
+      renderBoard('/?view=pipeline');
+      const row: HTMLElement = await screen.findByRole('button', {
+        name: /^GM-61 ?Read the export/,
+      });
+      row.focus();
+      await user.keyboard(key);
+      expect(row).toHaveAttribute('aria-expanded', 'true');
+      expect(new URLSearchParams(address()).get('ticket')).toBe(TASKS[0]!.id);
+    },
+  );
+
+  it('leaves epics out of the filter menu', async () => {
+    const user: User = userEvent.setup();
+    renderBoard();
+    await user.click(await screen.findByRole('button', { name: 'Filter' }));
+    const menu: Within = within(screen.getByRole('dialog', { name: 'Filter the board' }));
+    expect(menu.getByRole('group', { name: 'creator' })).toBeInTheDocument();
+    expect(menu.queryByRole('group', { name: 'epic' })).not.toBeInTheDocument();
   });
 });
