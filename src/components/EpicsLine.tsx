@@ -213,12 +213,11 @@ function EpicsList({
   );
 }
 
-export function EpicsLine({
-  hasOpen,
+function EpicsMenu({
   open,
   over,
   ...filtering
-}: Filtering & EpicsShown): ReactNode {
+}: Filtering & Omit<EpicsShown, 'hasOpen'>): ReactNode {
   const [isOpen, setIsOpen]: [boolean, (on: boolean) => void] = useState(false);
   const [close]: [() => void, unknown] = useState(() => () => setIsOpen(false));
   const box: RefObject<HTMLDivElement | null> = useDismiss(isOpen, close);
@@ -227,27 +226,38 @@ export function EpicsLine({
     setIsOpen(next);
   };
 
+  return (
+    <div ref={box} className="flex-none">
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        aria-haspopup="dialog"
+        onClick={toggle}
+        className="aria-expanded:bg-panel2 inline-flex h-[30px] items-center gap-1.5 rounded-[7px] px-2 text-[12.5px] font-medium hover:bg-(--tk-hover)"
+      >
+        Epics <span className="text-muted font-mono text-caption">{open.length}</span>
+        <Icon name="chevron" size={10} className="text-muted rotate-90" />
+      </button>
+      {isOpen && <EpicsList open={open} over={over} {...filtering} />}
+    </div>
+  );
+}
+
+export function EpicsLine({
+  hasOpen,
+  open,
+  over,
+  ...filtering
+}: Filtering & EpicsShown): ReactNode {
   if (!hasOpen) return null;
 
   return (
     <section
       aria-label="Epics"
       // NOTE: raised only for its list, as the ticket beside the board lies over the line.
-      className={cx('relative mb-2.5 flex h-[30px] flex-none gap-1.5', isOpen && 'z-20')}
+      className="relative mb-2.5 flex h-[30px] flex-none gap-1.5 has-[[aria-expanded=true]]:z-20"
     >
-      <div ref={box} className="flex-none">
-        <button
-          type="button"
-          aria-expanded={isOpen}
-          aria-haspopup="dialog"
-          onClick={toggle}
-          className="aria-expanded:bg-panel2 inline-flex h-[30px] items-center gap-1.5 rounded-[7px] px-2 text-[12.5px] font-medium hover:bg-(--tk-hover)"
-        >
-          Epics <span className="text-muted font-mono text-caption">{open.length}</span>
-          <Icon name="chevron" size={10} className="text-muted rotate-90" />
-        </button>
-        {isOpen && <EpicsList open={open} over={over} {...filtering} />}
-      </div>
+      <EpicsMenu open={open} over={over} {...filtering} />
       <Chips open={open} {...filtering} />
     </section>
   );

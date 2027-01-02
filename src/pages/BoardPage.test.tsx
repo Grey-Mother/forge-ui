@@ -2821,11 +2821,13 @@ describe('epics', () => {
     key: 'GM-9',
     status: 'cancelled',
   };
+
   const REPORTS: Partial<TicketSummary> = {
     id: crypto.randomUUID(),
     key: 'GM-8',
     title: 'Reports',
   };
+
   const ALL: TicketSummary[] = [EPIC, OTHER, ...TASKS, ...TICKETS];
 
   const answerWith = (data: TicketSummary[]): void => {
@@ -2967,6 +2969,7 @@ describe('epics', () => {
 
         return offset;
       });
+
       const measures: ((entries: []) => void)[] = [];
       vi.stubGlobal(
         'ResizeObserver',
@@ -2978,6 +2981,7 @@ describe('epics', () => {
           disconnect(): void {}
         },
       );
+
       try {
         renderBoard();
         const chips: Within = await line();

@@ -74,6 +74,7 @@ export function EpicLabel({
   const label: string | undefined = taskLabel(ticket);
   if (isEpic(ticket) && !isOpenEpic(ticket))
     return <PlainLabel epicKey={key} text={`Epic · ${shareText(ticket)}`} />;
+
   if (!parent || !label) return null;
   if (!filter || !onFilter) return <PlainLabel epicKey={parent.key} text={label} />;
 

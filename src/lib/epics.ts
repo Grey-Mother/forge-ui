@@ -1,16 +1,8 @@
 // NOTE: forge's API calls an epic `parent` and its tasks `parts`.
-import {
-  FACET_VALUES,
-  isAny,
-  isClosed,
-  isEpic,
-  isOne,
-  isOpenEpic,
-  isOver,
-  needsPerson,
-} from './board';
+import { FACET_VALUES, needsPerson, isOpenEpic, isClosed } from './board';
 import type { PartsProgress, TicketSummary } from '../api/types';
 import { EPIC_COLORS, NO_PARTS_PROGRESS } from './constants';
+import { isEpic, isOver, isAny, isOne } from './board';
 import type { TicketFilter } from './board';
 import { plural } from './format';
 

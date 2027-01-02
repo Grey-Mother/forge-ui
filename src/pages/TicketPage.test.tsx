@@ -2096,6 +2096,7 @@ describe('an epic', () => {
       const listed: TicketSummary = { ...TICKET, ...EPIC, parts_paused: false };
       const isPaused = (): boolean | undefined =>
         qc.getQueryData<TicketSummary[]>(['tickets'])?.[0]?.parts_paused;
+
       qc.setQueryData(['tickets'], [listed]);
       let land: (list: TicketSummary[]) => void = () => undefined;
       const polled: Promise<unknown> = qc
@@ -2105,6 +2106,7 @@ describe('an epic', () => {
           staleTime: 0,
         })
         .catch(() => undefined);
+
       let reply: (response: Response) => void = () => undefined;
       const sent: Promise<Response> = new Promise((resolve) => (reply = resolve));
       const answer: typeof fetch = vi.mocked(fetch).getMockImplementation()!;

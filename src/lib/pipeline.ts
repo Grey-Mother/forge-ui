@@ -153,6 +153,7 @@ export function doingOf(
 
     return progress;
   }
+
   if (isWaitingForChecks(t)) return WAITING_FOR_CHECKS;
   const wasSentBack: boolean = !!t.gates?.some(
     ({ kind, status }) => kind === 'plan_approval' && status === 'changes_requested',
