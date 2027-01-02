@@ -746,11 +746,12 @@ describe('order', () => {
   });
 
   it('starts a task at the place it was dropped in Build', () => {
-    const task = taskOf(epicTicket(), 1, { id: 'k', station: 'intake', status: 'ready', rank: 5 });
-    const all = [task, ...tickets];
-    const was = Board.toColumns(all);
-    const dropped = (to: Board.ColumnId) =>
-      Board.dropOf(all, was, Board.moveInColumns(was, 'k', to, 1), 'k', NOW);
+    const over: Partial<TicketSummary> = { station: 'intake', status: 'ready', rank: 5 };
+    const task: TicketSummary = taskOf(epicTicket(), 1, over);
+    const all: TicketSummary[] = [task, ...tickets];
+    const was: Board.ColumnMap = Board.toColumns(all);
+    const dropped = (to: Board.ColumnId): ReturnType<typeof Board.dropOf> =>
+      Board.dropOf(all, was, Board.moveInColumns(was, task.id, to, 1), task.id, NOW);
 
     expect(dropped('build')).toEqual({
       action: { kind: 'update', body: { status: 'in_progress', rank: 5 } },

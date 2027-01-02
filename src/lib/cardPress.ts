@@ -1,14 +1,14 @@
 import type { DraggableSyntheticListeners } from '@dnd-kit/core';
 import type { KeyboardEvent, SyntheticEvent } from 'react';
 
-/** A card opens its ticket, so what has a press of its own keeps it from the card. */
+// NOTE: a card opens its ticket, so what has a press of its own keeps it from the card.
 export const hold = (e: SyntheticEvent): void => e.stopPropagation();
 
 const isEnter = (e: KeyboardEvent): boolean => e.key === 'Enter';
 
 type CardKeyHandler = (e: KeyboardEvent<HTMLDivElement>) => void;
 
-/** Enter on the card itself opens it, and Space too where it cannot be dragged. */
+// NOTE: Space opens a card only where it cannot be dragged, as it picks up the others.
 export function keyHandler(
   open: () => void,
   dragging: boolean = false,

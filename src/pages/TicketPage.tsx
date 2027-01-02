@@ -106,9 +106,11 @@ function EpicCancelText({ epic }: { epic: Ticket }): ReactNode {
 
   return (
     <div className="grid gap-2 p-4 text-body">
-      {running > 0 && <p>{runningText(running)}</p>}
+      {Board.isAny(running) && <p>{runningText(running)}</p>}
       <p>No other task starts, and a cancelled epic cannot be started again.</p>
-      {running > 0 && epic.parts_paused && <p className="text-muted">It is paused already.</p>}
+      {Board.isAny(running) && epic.parts_paused && (
+        <p className="text-muted">It is paused already.</p>
+      )}
     </div>
   );
 }
@@ -131,7 +133,7 @@ function CancelButtons({
   onCancel: () => void;
 }) {
   return (
-    <div className="border-line flex justify-end gap-2 border-t px-4 py-3">
+    <div className="border-line flex flex-wrap justify-end gap-2 border-t px-4 py-3">
       <button type="button" className="btn" onClick={onKeep} disabled={busy}>
         Keep {what}
       </button>
@@ -162,7 +164,7 @@ function CancelDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void
 function CancelEpicDialog({ epic, onClose }: { epic: Ticket; onClose: () => void }): ReactNode {
   const { cancel, cancelling } = useCancel(epic, onClose);
   const { set, isSending } = usePauseEpic(epic);
-  const canPause: boolean = progressOf(epic).running > 0 && !epic.parts_paused;
+  const canPause: boolean = Board.isAny(progressOf(epic).running) && !epic.parts_paused;
   const busy: boolean = cancelling || isSending;
 
   return (

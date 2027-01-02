@@ -148,7 +148,11 @@ export function doingOf(
     Pick<Partial<Ticket>, 'gates' | 'parts_progress' | 'parts_paused'>,
 ): string {
   // NOTE: forge keeps an open epic in progress at plan, where no agent is on it.
-  if (isOpenEpic(t)) return progressText(t);
+  if (isOpenEpic(t)) {
+    const progress: string = progressText(t);
+
+    return progress;
+  }
   if (isWaitingForChecks(t)) return WAITING_FOR_CHECKS;
   const wasSentBack: boolean = !!t.gates?.some(
     ({ kind, status }) => kind === 'plan_approval' && status === 'changes_requested',

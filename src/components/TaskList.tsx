@@ -28,6 +28,7 @@ const isTicket = (task: Task): task is TicketPart => 'id' in task;
 function leftOf({ waits_for, start_by_hand }: TicketPart, tasks: Task[]): string {
   const isLeft = (number: number): boolean =>
     tasks.some((task) => task.number === number && isTicket(task) && !isDone(task));
+
   const left: number[] = waits_for.filter(isLeft);
   const start: string =
     left.length || start_by_hand ? `, ${startOf({ waits_for: left, start_by_hand })}` : '';

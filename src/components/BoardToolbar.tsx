@@ -236,7 +236,8 @@ function ChipText({ facet, value, title }: Picked): ReactNode {
 /** The picked filters, each a click from gone. */
 function FilterChips({ epics, filter, onFilter }: Filtering & { epics: TicketSummary[] }) {
   const textOf = useFacetText();
-  const titles: Map<string, string> = new Map(epics.map((t) => [t.key, t.title]));
+  const entries: [string, string][] = epics.map((t) => [t.key, t.title]);
+  const titles: Map<string, string> = new Map(entries);
   const picked: Picked[] = Board.FACETS.flatMap((facet) =>
     filter[facet].map((value) => ({
       facet,
@@ -244,6 +245,7 @@ function FilterChips({ epics, filter, onFilter }: Filtering & { epics: TicketSum
       ...(Board.isEpicFacet(facet) && { title: titles.get(value) }),
     })),
   );
+
   if (!picked.length && !filter.closed) return null;
   const chip: string =
     'bg-panel2 hover:text-ink inline-flex h-[26px] flex-none items-center gap-[7px] rounded-md pr-2 pl-2.5 text-[12.5px] font-medium whitespace-nowrap';

@@ -169,6 +169,8 @@ export const isDone = (t: Pick<TicketSummary, 'status'>): boolean => t.status ==
 /** Out of the factory, shipped or not. */
 export const isOver = (t: Pick<TicketSummary, 'status'>): boolean => isDone(t) || isClosed(t);
 
+export const isAny = (count: number): boolean => count > 0;
+
 export const isOne = (count: number): boolean => count === 1;
 
 /** How many tickets wait for a person, in words. */
@@ -213,7 +215,9 @@ function approveMove(gate: OpenGate, to: ColumnId, does: string): Move {
  */
 export function moveOf(t: Movable): Move | undefined {
   if (isBacklog(t)) {
-    return isTask(t) ? START_TASK : START;
+    const start: Move = isTask(t) ? START_TASK : START;
+
+    return start;
   }
 
   if (waitsAt(t, 'plan', 'plan_approval')) {
@@ -300,24 +304,27 @@ function refusalOf(t: Movable, column: ColumnId): string {
   if (t.status === 'done' || isClosed(t)) return 'This ticket is finished';
   if (isStopped(t)) return 'It stopped. Open it to try again';
 
-  if (isBacklog(t) && isTask(t) && TASK_NEEDS[column]) return TASK_NEEDS[column];
+  const needs: string | undefined = isBacklog(t) && isTask(t) ? TASK_NEEDS[column] : undefined;
+  const refusal: string = needs ?? skippedOf(from, column) ?? waitOf(t, from);
 
-  return skippedOf(from, column) ?? waitOf(t, from);
+  return refusal;
 }
 
 /** What a drop on `column` does, or why it is refused; nothing for the ticket's own column. */
 export function dropHint(t: Movable, column: ColumnId): string | undefined {
   if (column === columnOf(t)) return undefined;
-  if (!dropsOn(t, column)) return refusalOf(t, column);
+  const does: string | undefined = isBacklog(t) ? START_DOES : DROP_DOES[column];
+  const hint: string | undefined = dropsOn(t, column) ? does : refusalOf(t, column);
 
-  return isBacklog(t) ? START_DOES : DROP_DOES[column];
+  return hint;
 }
 
 /** What a drop on `column` did, or why it did not, for who cannot see the card land. */
 export function dropSaid(t: Movable, column: ColumnId): string | undefined {
-  if (!dropsOn(t, column)) return dropHint(t, column);
+  const did: string | undefined = isBacklog(t) ? STARTED : DROPPED[column];
+  const said: string | undefined = dropsOn(t, column) ? did : dropHint(t, column);
 
-  return isBacklog(t) ? STARTED : DROPPED[column];
+  return said;
 }
 
 /** Whether dropping the ticket on `column` makes its move. */
@@ -668,7 +675,9 @@ export interface TicketFilter extends Record<Facet, string[]> {
 function epicKeysOf(t: TicketSummary): string[] {
   if (t.parent) return [t.parent.key];
 
-  return isEpic(t) ? [t.key] : [];
+  const keys: string[] = isEpic(t) ? [t.key] : [];
+
+  return keys;
 }
 
 /** A ticket's values of each facet. Forge counts a ticket without a risk as the highest level. */

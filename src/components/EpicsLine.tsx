@@ -1,18 +1,17 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import type { CSSProperties, ReactNode, RefObject } from 'react';
-import { Link } from 'react-router';
-import type { TicketSummary } from '../api/types';
-import { isClosed, isDone, pickEpic, toggleFacet } from '../lib/board';
 import { doneShare, epicColor, epicText, progressOf, shareText } from '../lib/epics';
+import { isAny, isClosed, isDone, pickEpic, toggleFacet } from '../lib/board';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { TicketSummary } from '../api/types';
+import type { Filtering } from './BoardToolbar';
 import type { EpicsShown } from '../lib/epics';
 import { useDismiss } from '../lib/dismiss';
-import { cx } from '../lib/format';
-import type { Filtering } from './BoardToolbar';
 import { Icon, Waiting } from './ui';
+import { Link } from 'react-router';
+import { cx } from '../lib/format';
 
 const KEY: string = 'flex-none font-mono text-micro font-medium';
 
-/** How much of an epic is done, as a bar. What is beside it says the same in words. */
 export function EpicBar({
   epic,
   className,
@@ -33,27 +32,29 @@ export function EpicBar({
   );
 }
 
-/** What an epic needs of a person, and whether it is paused. */
 function Notes({ epic }: { epic: TicketSummary }): ReactNode {
   const { needs_person } = progressOf(epic);
 
   return (
     <>
-      {needs_person > 0 && <Waiting count={needs_person} />}
+      {isAny(needs_person) && <Waiting count={needs_person} />}
       {epic.parts_paused && <span className="text-muted flex-none">Paused</span>}
     </>
   );
 }
 
-/** How many of the chips in `box` are on its first line; the others are wrapped out of sight. */
 function useWhole(box: RefObject<HTMLDivElement | null>, chips: string): number {
-  const [whole, setWhole] = useState(Infinity);
+  const [whole, setWhole]: [number, (count: number) => void] = useState(Infinity);
   useLayoutEffect(() => {
     const held: HTMLDivElement | null = box.current;
     if (!held) return;
     const all: HTMLElement[] = [...held.querySelectorAll<HTMLElement>('button')];
-    const measure = (): void =>
-      setWhole(all.filter((chip) => chip.offsetTop === all[0]?.offsetTop).length);
+    const isOnFirst = (chip: HTMLElement): boolean => chip.offsetTop === all[0]?.offsetTop;
+    const measure = (): void => {
+      const count: number = all.filter(isOnFirst).length;
+      setWhole(count);
+    };
+
     measure();
     if (!globalThis.ResizeObserver) return;
     // NOTE: the chips too, as they grow when the font arrives or a number changes.
@@ -68,7 +69,6 @@ function useWhole(box: RefObject<HTMLDivElement | null>, chips: string): number 
 
 const RING: string = 'inset 0 0 0 1.5px';
 
-/** An open epic in the line: a press shows it alone, or everything again. */
 function Chip({
   epic,
   filter,
@@ -89,7 +89,7 @@ function Chip({
       onClick={() => onFilter((f) => pickEpic(f, key))}
       className={cx(
         'inline-flex h-[30px] max-w-full flex-none items-center gap-2 rounded-[7px] bg-(--tk-lane) px-2.5 text-[12.5px] whitespace-nowrap transition-opacity hover:bg-(--tk-hover)',
-        filter.epic.length > 0 && !picked && 'opacity-55',
+        isAny(filter.epic.length) && !picked && 'opacity-55',
         // NOTE: no focus and no voice, but still its size, so the next measure is right.
         hidden && 'invisible',
       )}
@@ -106,7 +106,7 @@ function Chip({
 }
 
 function Chips({ open, filter, onFilter }: Filtering & { open: TicketSummary[] }): ReactNode {
-  const box = useRef<HTMLDivElement>(null);
+  const box: RefObject<HTMLDivElement | null> = useRef<HTMLDivElement>(null);
   const keys: string = open.map(({ key }) => key).join();
   const whole: number = useWhole(box, keys);
 
@@ -119,9 +119,48 @@ function Chips({ open, filter, onFilter }: Filtering & { open: TicketSummary[] }
   );
 }
 
-/** An epic in the list: its key opens its page, and the rest picks it beside the others. */
+function PageLink({ id, epicKey }: { id: string; epicKey: string }): ReactNode {
+  return (
+    <Link
+      to={`/tickets/${id}`}
+      aria-label={`Open the page of ${epicKey}`}
+      title="Open the epic’s page"
+      className={cx(KEY, 'underline-offset-2 hover:underline')}
+      style={{ color: epicColor(epicKey) }}
+    >
+      {epicKey}
+    </Link>
+  );
+}
+
+function PickButton({
+  epic,
+  picked,
+  onFilter,
+}: Pick<Filtering, 'onFilter'> & { epic: TicketSummary; picked: boolean }): ReactNode {
+  const { key, title } = epic;
+
+  return (
+    <button
+      type="button"
+      aria-pressed={picked}
+      aria-label={epicText(epic)}
+      title={title}
+      onClick={() => onFilter((f) => toggleFacet(f, 'epic', key))}
+      className="flex h-full min-w-0 flex-1 items-center gap-2.5 text-left text-[12.5px]"
+    >
+      <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
+      <Notes epic={epic} />
+      <EpicBar epic={epic} className="w-16" />
+      <span className="text-muted min-w-7 text-right font-mono text-caption">
+        {shareText(epic)}
+      </span>
+    </button>
+  );
+}
+
 function Row({ epic, filter, onFilter }: Filtering & { epic: TicketSummary }): ReactNode {
-  const { id, key, title } = epic;
+  const { id, key } = epic;
   const picked: boolean = filter.epic.includes(key);
 
   return (
@@ -132,30 +171,8 @@ function Row({ epic, filter, onFilter }: Filtering & { epic: TicketSummary }): R
       )}
     >
       <span className="w-3 flex-none">{picked && <Icon name="check" size={12} />}</span>
-      <Link
-        to={`/tickets/${id}`}
-        aria-label={`Open the page of ${key}`}
-        title="Open the epic’s page"
-        className={cx(KEY, 'underline-offset-2 hover:underline')}
-        style={{ color: epicColor(key) }}
-      >
-        {key}
-      </Link>
-      <button
-        type="button"
-        aria-pressed={picked}
-        aria-label={epicText(epic)}
-        title={title}
-        onClick={() => onFilter((f) => toggleFacet(f, 'epic', key))}
-        className="flex h-full min-w-0 flex-1 items-center gap-2.5 text-left text-[12.5px]"
-      >
-        <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
-        <Notes epic={epic} />
-        <EpicBar epic={epic} className="w-16" />
-        <span className="text-muted min-w-7 text-right font-mono text-caption">
-          {shareText(epic)}
-        </span>
-      </button>
+      <PageLink id={id} epicKey={key} />
+      <PickButton epic={epic} picked={picked} onFilter={onFilter} />
     </div>
   );
 }
@@ -177,7 +194,6 @@ function Group({
   );
 }
 
-/** Every epic the filter leaves, to pick any number of them. */
 function EpicsList({
   open,
   over,
@@ -197,16 +213,20 @@ function EpicsList({
   );
 }
 
-/** The open epics in one line above the board, and a list of all of them. */
 export function EpicsLine({
   hasOpen,
   open,
   over,
   ...filtering
 }: Filtering & EpicsShown): ReactNode {
-  const [isOpen, setIsOpen] = useState(false);
-  const [close] = useState(() => () => setIsOpen(false));
+  const [isOpen, setIsOpen]: [boolean, (on: boolean) => void] = useState(false);
+  const [close]: [() => void, unknown] = useState(() => () => setIsOpen(false));
   const box: RefObject<HTMLDivElement | null> = useDismiss(isOpen, close);
+  const toggle = (): void => {
+    const next: boolean = !isOpen;
+    setIsOpen(next);
+  };
+
   if (!hasOpen) return null;
 
   return (
@@ -220,7 +240,7 @@ export function EpicsLine({
           type="button"
           aria-expanded={isOpen}
           aria-haspopup="dialog"
-          onClick={() => setIsOpen(!isOpen)}
+          onClick={toggle}
           className="aria-expanded:bg-panel2 inline-flex h-[30px] items-center gap-1.5 rounded-[7px] px-2 text-[12.5px] font-medium hover:bg-(--tk-hover)"
         >
           Epics <span className="text-muted font-mono text-caption">{open.length}</span>

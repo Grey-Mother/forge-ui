@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import type { TicketSummary } from '../api/types';
 import { epicTicket, listedTicket, taskOf } from '../test/helpers';
+import type { TicketSummary } from '../api/types';
+import { describe, expect, it } from 'vitest';
 import * as Epics from './epics';
 
 describe('what an epic and its tasks are called', () => {
@@ -96,12 +96,14 @@ describe('the line of epics', () => {
   });
 });
 
-it.each<{ key: string; color: string }>([
-  { key: 'GM-300', color: 'var(--epic-1)' },
-  { key: 'GM-201', color: 'var(--epic-2)' },
-  { key: 'GM-6', color: 'var(--epic-3)' },
-  { key: 'GM-7', color: 'var(--epic-4)' },
-  { key: 'imported', color: 'var(--epic-1)' },
-])('gives $key always the same colour', ({ key, color }) => {
-  expect(Epics.epicColor(key)).toBe(color);
+describe('the colour of an epic', () => {
+  it.each<{ key: string; color: string }>([
+    { key: 'GM-300', color: 'var(--epic-1)' },
+    { key: 'GM-201', color: 'var(--epic-2)' },
+    { key: 'GM-6', color: 'var(--epic-3)' },
+    { key: 'GM-7', color: 'var(--epic-4)' },
+    { key: 'imported', color: 'var(--epic-1)' },
+  ])('gives $key always the same colour', ({ key, color }) => {
+    expect(Epics.epicColor(key)).toBe(color);
+  });
 });

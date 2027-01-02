@@ -103,13 +103,14 @@ describe('castOf', () => {
   });
 
   it('has nobody at a desk for an open epic, but for its task, and for its plan before', () => {
-    const epic = epicTicket({ id: 'epic' });
-    const open = castOf([epic, taskOf(epic, 1, { id: 'task' })], PIPELINE).cast;
-    expect(open.members.flatMap((m) => m.ticket?.id ?? [])).toEqual(['task']);
+    const epic: TicketSummary = epicTicket();
+    const task: TicketSummary = taskOf(epic, 1);
+    const open: Cast = castOf([epic, task], PIPELINE).cast;
+    expect(open.members.flatMap((m) => m.ticket?.id ?? [])).toEqual([task.id]);
     expect(open.unseated).toEqual([]);
 
-    const planned = ticket('epic', { status: 'waiting', gate: gate('2026-01-02') });
-    expect(spotOf(castOf([planned], PIPELINE).cast, 'epic:plan')).toBe('queue 0');
+    const planned: TicketSummary = ticket(epic.id, { status: 'waiting', gate: gate('2026-01-02') });
+    expect(spotOf(castOf([planned], PIPELINE).cast, `${epic.id}:plan`)).toBe('queue 0');
   });
 
   it('counts the tickets no desk is left for', () => {

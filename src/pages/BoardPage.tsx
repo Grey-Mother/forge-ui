@@ -72,6 +72,7 @@ function cardLabel(ticket: TicketSummary, canDrag: boolean): string {
   const said: string = [epicSaid(ticket), Board.standingOf(ticket), ...links]
     .filter(Boolean)
     .join('. ');
+
   const keys: string = `Enter opens it${canDrag ? ', Space picks it up to move' : ''}`;
   const label: string = `${ticket.key} ${ticket.title}, ${said}. ${keys}.`;
 
@@ -1095,6 +1096,7 @@ function useShown(tickets: TicketSummary[], filter: Board.TicketFilter) {
     (by: Board.TicketFilter) =>
     (t: TicketSummary): boolean =>
       isOnBoard(t) && Board.inScope(t, by.scope, me) && Board.matchesFilter(t, by, nameOf);
+
   const isShown: (t: TicketSummary) => boolean = shownBy(filter);
 
   const onBoard: TicketSummary[] = tickets.filter(isOnBoard);

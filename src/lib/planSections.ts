@@ -46,14 +46,17 @@ export function sectionText(markdown: string, title: string): string | undefined
   const start: Heading | undefined = sectionsOf(markdown).find(
     ({ text }) => text.toLowerCase() === named,
   );
+
   if (!start) return undefined;
   const end: Heading | undefined = headingsOf(markdown, ANY_HEADING).find(
     ({ line }) => line > start.line,
   );
-  const lines: string[] = markdown.split('\n').slice(start.line, end && end.line - 1);
-  const text: string = lines.join('\n').trim();
 
-  return text || undefined;
+  const until: number | undefined = end && end.line - 1;
+  const lines: string[] = markdown.split('\n').slice(start.line, until);
+  const text: string | undefined = lines.join('\n').trim() || undefined;
+
+  return text;
 }
 
 interface HastNode {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Stats, Ticket, TicketSummary } from '../api/types';
+import type { Gate, RunSummary, Station, Stats, Ticket, TicketSummary } from '../api/types';
 import { castOf } from './cast';
 import { caught } from './director';
 import { epicTicket } from '../test/helpers';
@@ -12,7 +12,12 @@ import { newsOf, nextScene } from './tv';
 
 const at = (time: string): string => `2026-01-05T${time}:00Z`;
 const when = (time: string): number => Date.parse(at(time));
-const run = (station: string, from: string, to?: string, status = 'succeeded') => ({
+const run = (
+  station: Station,
+  from: string,
+  to?: string,
+  status: RunSummary['status'] = 'succeeded',
+): RunSummary => ({
   id: `${station}${from}`,
   station,
   status,
@@ -99,17 +104,19 @@ describe('the past', () => {
   });
 
   it('plans an epic, has it wait at the gate, and then leaves it to its tasks', () => {
-    const gate = { ...SHIPPED.gates![1], created: at('09:10'), decided: at('10:00') };
-    const epic = {
+    const gate: Gate = { ...SHIPPED.gates![1]!, created: at('09:10'), decided: at('10:00') };
+    const epic: Ticket = {
+      ...SHIPPED,
       ...epicTicket({ created: at('08:00') }),
       runs: [run('plan', '08:30', '08:40', 'failed'), run('plan', '09:00', '09:10')],
       gates: [gate],
-    } as Ticket;
+    };
 
-    const then = (time: string) => {
-      const t = asOf(epic, when(time))!;
+    const then = (time: string): [string, boolean, boolean] => {
+      const t: TicketSummary = asOf(epic, when(time))!;
+      const state: [string, boolean, boolean] = [t.status, isWorking(t), isOpenEpic(t)];
 
-      return [t.status, isWorking(t), isOpenEpic(t)];
+      return state;
     };
 
     expect(then('08:10')).toEqual(['ready', false, false]);
@@ -168,7 +175,7 @@ it('calls a ticket late only when it takes far longer than usual', () => {
   expect(late('10:30')).toBe(0);
   expect(late('10:41')).toBe(1);
   expect(lateOf([STUCK], [STUCK], stats, when('23:00'))).toEqual([]);
-  const epic = { ...working, ...epicTicket(), runs: [run('plan', '09:00', '09:10')] } as Ticket;
+  const epic: Ticket = { ...STUCK, ...epicTicket(), runs: [run('plan', '09:00', '09:10')] };
   expect(lateOf([epic], [epic], stats, when('23:00'))).toEqual([]);
 });
 
